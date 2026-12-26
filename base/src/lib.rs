@@ -1,0 +1,22 @@
+//! O que os programas têm em comum: a janela, as cores, o realce que desliza, os arquivos e as
+//! miniaturas. Quem desenha e move é o `smooth-compose`.
+pub mod art;
+pub mod field;
+pub mod files;
+pub mod ground;
+pub mod ink;
+pub mod halo;
+pub mod menu;
+pub mod ops;
+pub mod pic;
+pub mod pick;
+pub mod shell;
+pub mod theme;
+pub mod win;
+
+use smooth_compose::{Align, TextStyle};
+use smooth_shapes::color::Color;
+
+pub fn style(size: f32, weight: u16, color: Color, align: Align) -> TextStyle {
+    TextStyle { size, weight, align, color, wrap: false }
+}

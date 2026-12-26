@@ -1,0 +1,310 @@
+//! O que há nas pastas. Só leitura: nada aqui cria, muda ou apaga arquivo; isso é com `ops`.
+use std::cmp::Ordering;
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use windows::core::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::Storage::FileSystem::*;
+use windows::Win32::System::Com::*;
+use windows::Win32::System::Time::*;
+use windows::Win32::UI::Shell::*;
+
+const HIDDEN: u32 = 0x2;
+const SYSTEM: u32 = 0x4;
+/// O conteúdo está na nuvem: abrir o arquivo faria baixar.
+const AWAY: u32 = 0x1000 | 0x40000 | 0x400000;
+
+/// Imagens que o Windows sabe ler; as últimas dependem de extensões da loja dele.
+const PHOTOS: [&str; 16] = ["jpg", "jpeg", "jpe", "jfif", "png", "bmp", "dib", "gif", "tif", "tiff", "ico", "webp", "heic", "heif", "avif", "jxl"];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub name: String,
+    pub path: PathBuf,
+    pub dir: bool,
+    pub size: u64,
+    /// Data de modificação como FILETIME.
+    pub time: u64,
+    pub cloud: bool,
+}
+
+impl Entry {
+    pub fn ext(&self) -> String {
+        if self.dir {
+            return String::new();
+        }
+        self.path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default()
+    }
+    /// O visualizador sabe abrir.
+    pub fn photo(&self) -> bool {
+        PHOTOS.contains(&self.ext().as_str())
+    }
+    pub fn kind(&self) -> String {
+        match (self.dir, self.ext()) {
+            (true, _) => "Pasta".into(),
+            (_, e) if e.is_empty() => "Arquivo".into(),
+            (_, e) => e.to_uppercase(),
+        }
+    }
+}
+
+/// O segundo valor diz se é um link para outro lugar.
+fn entry(d: &std::fs::DirEntry) -> Option<(Entry, bool)> {
+    let e = make(d.path(), d.metadata().ok()?)?;
+    Some((e, d.file_type().is_ok_and(|t| t.is_symlink())))
+}
+/// Um item só, como apareceria na pasta dele.
+pub fn one(p: &Path) -> Option<Entry> {
+    make(p.to_path_buf(), std::fs::symlink_metadata(p).ok()?)
+}
+fn make(path: PathBuf, m: std::fs::Metadata) -> Option<Entry> {
+    let a = m.file_attributes();
+    if a & (HIDDEN | SYSTEM) != 0 {
+        return None;
+    }
+    // Um atalho de pasta (junção, link) conta como pasta.
+    let dir = a & 0x10 != 0;
+    Some(Entry { name: path.file_name()?.to_string_lossy().into_owned(), path, dir, size: m.file_size(), time: m.last_write_time(), cloud: a & AWAY != 0 })
+}
+
+pub fn list(p: &Path) -> std::io::Result<Vec<Entry>> {
+    Ok(std::fs::read_dir(p)?.flatten().filter_map(|d| entry(&d)).map(|e| e.0).collect())
+}
+
+/// Procura pelo nome em todas as subpastas. `found` recebe os achados aos poucos e diz se continua.
+pub fn search(root: &Path, query: &str, mut found: impl FnMut(Vec<Entry>) -> bool) {
+    let q = plain(query);
+    let mut todo = std::collections::VecDeque::from([root.to_path_buf()]);
+    let mut out = vec![];
+    let mut last = std::time::Instant::now();
+    while let Some(p) = todo.pop_front() {
+        for (e, link) in std::fs::read_dir(&p).into_iter().flatten().flatten().filter_map(|d| entry(&d)) {
+            // Não entra em links, que podem dar voltas.
+            if e.dir && !link {
+                todo.push_back(e.path.clone());
+            }
+            if plain(&e.name).contains(&q) {
+                out.push(e);
+            }
+        }
+        if last.elapsed().as_millis() > 120 {
+            last = std::time::Instant::now();
+            if !found(std::mem::take(&mut out)) {
+                return;
+            }
+        }
+    }
+    found(out);
+}
+
+/// Minúsculas e sem acentos, para a busca achar "Relatório" com "relatorio".
+pub fn plain(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+            'ú' | 'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            'ñ' => 'n',
+            c => c,
+        })
+        .collect()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sort {
+    Name,
+    Time,
+    Size,
+}
+
+/// "foto 2" antes de "foto 10", como o Windows faz.
+fn natural(a: &str, b: &str) -> Ordering {
+    unsafe { StrCmpLogicalW(&HSTRING::from(a), &HSTRING::from(b)) }.cmp(&0)
+}
+/// Pastas sempre na frente, e as de programas (`.cache`) depois das outras. `down` inverte a ordem.
+pub fn sort(v: &mut [Entry], by: Sort, down: bool) {
+    v.sort_by(|a, b| {
+        let o = match by {
+            Sort::Name => natural(&a.name, &b.name),
+            Sort::Time => a.time.cmp(&b.time).then_with(|| natural(&b.name, &a.name)),
+            Sort::Size => a.size.cmp(&b.size).then_with(|| natural(&b.name, &a.name)),
+        };
+        let dot = |e: &Entry| e.dir && e.name.starts_with('.');
+        b.dir.cmp(&a.dir).then(dot(a).cmp(&dot(b))).then(if down { o.reverse() } else { o })
+    });
+}
+
+pub fn size(n: u64) -> String {
+    const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let (mut v, mut i) = (n as f64, 0);
+    while v >= 1000.0 && i < 4 {
+        v /= 1024.0;
+        i += 1;
+    }
+    let s = if i == 0 || v >= 100.0 { format!("{v:.0}") } else { format!("{v:.1}") };
+    format!("{} {}", s.trim_end_matches(".0").replace('.', ","), U[i])
+}
+
+fn local(t: u64) -> Option<SYSTEMTIME> {
+    unsafe {
+        let f = FILETIME { dwLowDateTime: t as u32, dwHighDateTime: (t >> 32) as u32 };
+        let (mut u, mut l) = (SYSTEMTIME::default(), SYSTEMTIME::default());
+        FileTimeToSystemTime(&f, &mut u).ok()?;
+        SystemTimeToTzSpecificLocalTime(None, &u, &mut l).ok()?;
+        Some(l)
+    }
+}
+pub fn when(t: u64) -> String {
+    const DAY: u64 = 864_000_000_000;
+    if t == 0 {
+        return String::new();
+    }
+    let Some(d) = local(t) else { return String::new() };
+    let now = unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() };
+    let now = (now.dwHighDateTime as u64) << 32 | now.dwLowDateTime as u64;
+    let same = |t: u64| local(t).is_some_and(|n| (n.wYear, n.wMonth, n.wDay) == (d.wYear, d.wMonth, d.wDay));
+    let at = format!("{:02}:{:02}", d.wHour, d.wMinute);
+    if same(now) {
+        format!("Hoje {at}")
+    } else if same(now.saturating_sub(DAY)) {
+        format!("Ontem {at}")
+    } else {
+        format!("{:02}/{:02}/{} {at}", d.wDay, d.wMonth, d.wYear)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Place {
+    pub name: String,
+    pub path: PathBuf,
+    pub icon: char,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct Drive {
+    pub name: String,
+    pub path: PathBuf,
+    pub icon: char,
+    /// Livre e total, quando o disco responde.
+    pub room: Option<(u64, u64)>,
+}
+
+pub fn places() -> Vec<Place> {
+    let one = |name: &str, id: &GUID, icon: char| {
+        let p = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.ok()?;
+        let path = PathBuf::from(unsafe { p.to_hstring() }.to_os_string());
+        unsafe { CoTaskMemFree(Some(p.0 as _)) };
+        path.is_dir().then(|| Place { name: name.into(), path, icon })
+    };
+    [
+        one("Início", &FOLDERID_Profile, '\u{E80F}'),
+        one("Área de Trabalho", &FOLDERID_Desktop, '\u{E7F4}'),
+        one("Downloads", &FOLDERID_Downloads, '\u{E896}'),
+        one("Documentos", &FOLDERID_Documents, '\u{E8A5}'),
+        one("Imagens", &FOLDERID_Pictures, '\u{E8B9}'),
+        one("Músicas", &FOLDERID_Music, '\u{E8D6}'),
+        one("Vídeos", &FOLDERID_Videos, '\u{E8B2}'),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// Pode demorar com discos de rede ou parados; chamar fora da thread da janela.
+pub fn drives() -> Vec<Drive> {
+    let all = unsafe { GetLogicalDrives() };
+    let mut out = vec![];
+    for i in (0..26).filter(|i| all >> i & 1 == 1) {
+        let letter = (b'A' + i as u8) as char;
+        let root = format!("{letter}:\\");
+        let h = HSTRING::from(&root);
+        let kind = unsafe { GetDriveTypeW(&h) };
+        let (icon, plain) = match kind {
+            2 => ('\u{E88E}', "Removível"),
+            4 => ('\u{E968}', "Rede"),
+            5 => ('\u{E958}', "Disco óptico"),
+            _ => ('\u{EDA2}', "Disco local"),
+        };
+        let mut label = [0u16; 64];
+        let named = unsafe { GetVolumeInformationW(&h, Some(&mut label), None, None, None, None) }.is_ok();
+        // Um leitor vazio não é lugar nenhum.
+        if !named && kind != 4 && kind != 3 {
+            continue;
+        }
+        let n = label.iter().position(|c| *c == 0).unwrap_or(0);
+        let name = if n > 0 { String::from_utf16_lossy(&label[..n]) } else { plain.into() };
+        let (mut free, mut total) = (0, 0);
+        let ok = unsafe { GetDiskFreeSpaceExW(&h, Some(&mut free), Some(&mut total), None) }.is_ok() && total > 0;
+        out.push(Drive { name: format!("{name} ({letter}:)"), path: root.into(), icon, room: ok.then_some((free, total)) });
+    }
+    out
+}
+
+/// Para onde aponta um atalho `.lnk`, se for uma pasta.
+pub fn shortcut(p: &Path) -> Option<PathBuf> {
+    unsafe {
+        let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        l.cast::<IPersistFile>().ok()?.Load(&HSTRING::from(p.as_os_str()), STGM_READ).ok()?;
+        let mut buf = [0u16; 1024];
+        l.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
+        let n = buf.iter().position(|c| *c == 0)?;
+        let t = PathBuf::from(String::from_utf16_lossy(&buf[..n]));
+        t.is_dir().then_some(t)
+    }
+}
+
+/// Abre com o programa que o Windows usa para esse tipo. Devolve se deu certo.
+pub fn open(p: &Path) -> bool {
+    let wide: Vec<u16> = p.as_os_str().encode_wide().chain([0]).collect();
+    let dir: Vec<u16> = p.parent().unwrap_or(p).as_os_str().encode_wide().chain([0]).collect();
+    let r = unsafe { ShellExecuteW(None, PCWSTR::null(), PCWSTR(wide.as_ptr()), None, PCWSTR(dir.as_ptr()), windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL) };
+    r.0 as usize > 32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn e(name: &str, dir: bool, size: u64) -> Entry {
+        Entry { name: name.into(), path: name.into(), dir, size, time: size, cloud: false }
+    }
+    #[test]
+    fn pastas_primeiro_e_numeros_em_ordem() {
+        let mut v = vec![e("foto 10.jpg", false, 1), e("foto 2.jpg", false, 5), e("zebra", true, 0)];
+        sort(&mut v, Sort::Name, false);
+        assert_eq!(v.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["zebra", "foto 2.jpg", "foto 10.jpg"]);
+        sort(&mut v, Sort::Size, true);
+        assert_eq!(v.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["zebra", "foto 2.jpg", "foto 10.jpg"]);
+        sort(&mut v, Sort::Size, false);
+        assert_eq!(v[1].name, "foto 10.jpg");
+    }
+    #[test]
+    fn busca_sem_acento() {
+        assert_eq!(plain("Relatório AÇÃO"), "relatorio acao");
+        assert!(plain("Área de Trabalho").contains(&plain("area")));
+    }
+    #[test]
+    fn tamanhos() {
+        assert_eq!(size(0), "0 B");
+        assert_eq!(size(1536), "1,5 KB");
+        assert_eq!(size(5 << 30), "5 GB");
+    }
+    #[test]
+    fn acha_nas_subpastas_e_nao_muda_nada() {
+        let d = std::env::temp_dir().join(format!("smooth-files-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("a/b")).unwrap();
+        std::fs::write(d.join("a/b/Relatório final.txt"), "x").unwrap();
+        let mut n = vec![];
+        search(&d, "relatorio", |v| {
+            n.extend(v);
+            true
+        });
+        assert_eq!(n.len(), 1);
+        assert_eq!(list(&d).unwrap().len(), 1);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+}
