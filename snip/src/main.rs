@@ -169,6 +169,7 @@ impl Snip {
     }
     fn shoot(&mut self, d: &mut Desk<Self>) -> Result<()> {
         let shot = if cfg!(debug_assertions) { fake(d) } else { grab::screen() };
+        win::unseen(d.hwnd, false);
         let shot = match shot {
             Ok(s) => s,
             Err(e) => {
@@ -186,6 +187,11 @@ impl Snip {
                 None => (None, None),
             },
             |app, d, (img, color)| {
+                // Chamada só para capturar, e a pessoa desistiu: não sobra uma janela vazia.
+                if std::mem::take(&mut d.late) && img.is_none() && color.is_none() {
+                    let _ = unsafe { PostMessageW(Some(d.hwnd), WM_CLOSE, Default::default(), Default::default()) };
+                    return Ok(());
+                }
                 win::show(d.hwnd);
                 if let Some(c) = color {
                     let _ = ops::put_text(d.hwnd, &c);
@@ -266,7 +272,10 @@ impl Program for Snip {
         win::accept(d.hwnd);
         let arg = std::env::args_os().nth(1);
         match arg {
-            Some(a) if a == "--agora" => d.timer(SHOOT, 60),
+            Some(a) if a == "--agora" => {
+                d.late = true;
+                d.timer(SHOOT, 60);
+            }
             Some(a) => s.load(d, vec![a.into()])?,
             None => {}
         }
@@ -401,6 +410,7 @@ impl Program for Snip {
                     return Ok(());
                 }
                 // Sai da frente e dá tempo de a tela se refazer sem a janela.
+                win::unseen(d.hwnd, true);
                 let _ = unsafe { ShowWindow(d.hwnd, SW_HIDE) };
                 d.timer(SHOOT, 220 + self.wait * 1000);
                 Ok(())

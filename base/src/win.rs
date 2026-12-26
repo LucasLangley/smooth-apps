@@ -471,6 +471,14 @@ pub fn show(h: HWND) {
         let _ = SetForegroundWindow(h);
     }
 }
+/// Some e volta sem animação, e não sai em capturas de tela.
+pub fn unseen(h: HWND, on: bool) {
+    unsafe {
+        let quick = BOOL::from(on);
+        let _ = DwmSetWindowAttribute(h, DWMWA_TRANSITIONS_FORCEDISABLED, &quick as *const _ as _, 4);
+        let _ = SetWindowDisplayAffinity(h, if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE });
+    }
+}
 /// Dá para ver a janela: nem escondida nem minimizada.
 pub fn seen(h: HWND) -> bool {
     unsafe { IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() }

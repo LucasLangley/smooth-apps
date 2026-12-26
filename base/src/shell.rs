@@ -344,6 +344,8 @@ pub struct Desk<P: Program> {
     /// Que trecho da parte que rola está desenhado: onde começa e quanto mede.
     slice: (f32, f32),
     quit: bool,
+    /// A janela começa escondida; quem a mostra é o programa.
+    pub late: bool,
     store: bool,
     saved: BTreeMap<String, String>,
 }
@@ -472,6 +474,7 @@ impl<P: Program> Desk<P> {
             dirty: true,
             slice: (0.0, 0.0),
             quit: false,
+            late: false,
             store: false,
             saved,
         };
@@ -1167,9 +1170,11 @@ fn start<P: Program>() -> Result<()> {
         let mut h = Host { app, d };
         h.refresh(false)?;
         h.d.redraw(&mut h.app)?;
-        let hwnd = h.d.hwnd;
+        let (hwnd, late) = (h.d.hwnd, h.d.late);
         HOST.with(|a| *a.borrow_mut() = Some(Box::new(h)));
-        let _ = ShowWindow(hwnd, SW_SHOWDEFAULT);
+        if !late {
+            let _ = ShowWindow(hwnd, SW_SHOWDEFAULT);
+        }
         pump();
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
