@@ -322,6 +322,7 @@ impl Notes {
             let spare = self.tabs.get(self.at).is_some_and(|t| t.path.is_none() && !t.doc.dirty() && t.doc.end() == Pos::default());
             if spare {
                 self.tabs[self.at] = t;
+                self.chars.0 = u64::MAX;
                 to = Some(self.at);
             } else {
                 self.tabs.push(t);
@@ -412,6 +413,7 @@ impl Notes {
     }
     fn shut(&mut self, d: &mut Desk<Self>, i: usize) -> Result<()> {
         self.tabs.remove(i);
+        self.chars.0 = u64::MAX;
         if self.tabs.is_empty() {
             let t = self.blank();
             self.tabs.push(t);
@@ -452,6 +454,7 @@ impl Notes {
                 let (s, enc) = decode(&b);
                 (t.eol, _) = ending(&s);
                 (t.doc, t.enc, t.stamp, t.y) = (Doc::new(&s), enc, stamp(p), y);
+                self.chars.0 = u64::MAX;
                 (t.caret, t.anchor) = (t.doc.clamp(t.caret), t.doc.clamp(t.anchor));
                 self.fresh(d)
             }
@@ -888,6 +891,7 @@ impl Program for Notes {
                     return self.shut(d, i);
                 }
                 self.tabs.remove(i);
+                self.chars.0 = u64::MAX;
                 self.at -= usize::from(self.at > i);
                 self.searched.1 = usize::MAX;
                 self.show(d)

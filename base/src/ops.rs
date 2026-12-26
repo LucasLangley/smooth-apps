@@ -10,7 +10,6 @@ use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::*;
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
 use windows::Win32::UI::Shell::*;
-use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
@@ -131,7 +130,7 @@ pub fn id(p: &Path) -> Result<*mut ITEMIDLIST> {
     unsafe { SHParseDisplayName(&HSTRING::from(p.as_os_str()), None, &mut out, 0, None)? };
     Ok(out)
 }
-fn array(v: &[PathBuf]) -> Result<IShellItemArray> {
+pub(crate) fn array(v: &[PathBuf]) -> Result<IShellItemArray> {
     let mut ids = Ids(vec![]);
     for p in v {
         ids.0.push(id(p)?);
@@ -287,47 +286,6 @@ pub fn properties(h: HWND, v: &[PathBuf]) -> Result<()> {
     }
 }
 
-thread_local! {
-    /// O menu do Windows que está aberto; os submenus dele são desenhados por mensagens.
-    static NATIVE: std::cell::RefCell<Option<IContextMenu3>> = const { std::cell::RefCell::new(None) };
-}
-/// Repassa uma mensagem ao menu do Windows, se ele estiver aberto.
-pub fn menu_message(m: u32, w: WPARAM, l: LPARAM) -> Option<LRESULT> {
-    if ![WM_INITMENUPOPUP, WM_DRAWITEM, WM_MEASUREITEM, WM_MENUCHAR].contains(&m) {
-        return None;
-    }
-    let c = NATIVE.with_borrow(|c| c.clone())?;
-    let mut r = LRESULT(0);
-    unsafe { c.HandleMenuMsg2(m, w, l, Some(&mut r)).ok()? };
-    Some(if m == WM_INITMENUPOPUP { LRESULT(0) } else { r })
-}
-fn context(v: &[PathBuf]) -> Result<(IContextMenu, HMENU)> {
-    unsafe {
-        let c: IContextMenu = array(v)?.BindToHandler(None, &BHID_SFUIObject)?;
-        let menu = CreatePopupMenu()?;
-        c.QueryContextMenu(menu, 0, 1, 0x7fff, CMF_NORMAL).ok()?;
-        Ok((c, menu))
-    }
-}
-/// O menu completo do Windows, com o que os outros programas põem nele.
-pub fn native_menu(h: HWND, v: &[PathBuf], at: POINT) -> Result<()> {
-    unsafe {
-        let (c, menu) = context(v)?;
-        NATIVE.set(c.cast().ok());
-        let _ = SetForegroundWindow(h);
-        let id = TrackPopupMenuEx(menu, (TPM_RETURNCMD | TPM_RIGHTBUTTON).0, at.x, at.y, h, None).0;
-        NATIVE.set(None);
-        let r = if id > 0 {
-            let i = CMINVOKECOMMANDINFO { cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32, hwnd: h, lpVerb: PCSTR((id - 1) as usize as _), nShow: SW_SHOWNORMAL.0, ..Default::default() };
-            c.InvokeCommand(&i)
-        } else {
-            Ok(())
-        };
-        let _ = DestroyMenu(menu);
-        r
-    }
-}
-
 /// Avisa a janela quando algo muda numa pasta. Guarda o número para desligar depois.
 pub fn watch(h: HWND, p: &Path) -> u32 {
     unsafe {
@@ -419,8 +377,7 @@ mod tests {
         put(&both, false).unwrap();
         assert!(ours() && any_held());
         assert_eq!(held(), Some((both.clone(), false)));
-        let (_menu, m) = context(&both).unwrap();
-        assert!(unsafe { GetMenuItemCount(Some(m)) } > 3);
+        assert!(crate::native::Shell::open(HWND::default(), &both, false).unwrap().read(None).len() > 3);
         let op = Op::Copy(both.clone(), b.clone());
         assert!(run(&op, 0, true).unwrap());
         assert!(op.after().iter().all(|p| exists(p)) && both.iter().all(|p| exists(p)));

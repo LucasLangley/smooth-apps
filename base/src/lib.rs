@@ -7,6 +7,7 @@ pub mod ground;
 pub mod ink;
 pub mod halo;
 pub mod menu;
+pub mod native;
 pub mod ops;
 pub mod pic;
 pub mod pick;

@@ -82,9 +82,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-ask"
+version = "0.1.0"
+dependencies = [
+ "windows",
+]
+
+[[package]]
 name = "smooth-base"
 version = "0.3.0"
 dependencies = [
+ "smooth-ask",
  "smooth-compose",
  "smooth-motion",
  "smooth-shapes",
@@ -133,9 +141,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-dialog"
+version = "0.1.0"
+dependencies = [
+ "smooth-ask",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
 name = "smooth-files"
 version = "0.3.0"
 dependencies = [
+ "smooth-ask",
  "smooth-base",
  "smooth-compose",
  "smooth-motion",

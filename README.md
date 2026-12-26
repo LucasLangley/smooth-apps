@@ -28,6 +28,8 @@ powershell -ExecutionPolicy Bypass -File .\instalar.ps1
 
 O instalador vale só para o seu usuário e não pede administrador. Ele copia os programas para `%LOCALAPPDATA%\Programs\Smooth Apps`, cria os atalhos no menu Iniciar e faz **pastas, discos e Win+E** abrirem no Smooth Files. Para deixar as pastas com o Explorador, acrescente `-SemPastas`.
 
+Para que as janelas de **abrir e salvar dos outros programas** também sejam o Smooth Files, acrescente `-ComJanela`; para voltar às do Windows, rode de novo com `-SemJanela`. É opcional porque o Windows passa a carregar uma biblioteca nossa, sem assinatura digital, dentro de cada programa que abre essas janelas. Continuam com a janela do Windows: programas de 32 bits, os abertos como administrador, os que usam a janela antiga e os que põem controles próprios nela. A exceção é o Edge, em que o atalho extra dele não aparece.
+
 Fotos, músicas e textos continuam no programa que você já usa. Para mudar, procure o Smooth Photos, o Smooth Play ou o Smooth Notes em **Configurações → Aplicativos → Aplicativos padrão**: o Windows só deixa a própria pessoa fazer essa escolha.
 
 Os programas não têm assinatura digital, então o Windows pode avisar que não conhece o autor. Também dá para usar sem instalar: cada `.exe` funciona sozinho.
@@ -46,7 +48,7 @@ Os programas não têm assinatura digital, então o Windows pode avisar que não
 
 ## O que ainda falta
 
-Esta é a primeira versão. Os testes automáticos passam, mas estas partes ainda foram pouco usadas no dia a dia: gravação pelo microfone, teclas de mídia, arrastar arquivos entre programas, alarme tocando com a janela fechada e troca de resolução pelas Configurações. Se algo falhar, abra uma *issue*.
+Os testes automáticos passam, mas estas partes ainda foram pouco usadas no dia a dia: gravação pelo microfone, teclas de mídia, arrastar arquivos entre programas, alarme tocando com a janela fechada e troca de resolução pelas Configurações. Se algo falhar, abra uma *issue*.
 
 "Mostrar na pasta" de outros programas, como navegadores, ainda abre o Explorador.
 
@@ -61,7 +63,7 @@ powershell -ExecutionPolicy Bypass -File .\empacotar.ps1
 
 O segundo comando compila tudo e deixa os programas e o instalador em `dist`. Fora do `--release`, os programas só fingem mexer na área de transferência e nos ajustes do Windows.
 
-Cada programa tem a sua pasta (`photos`, `tasks`, `calc`, `notes`, `clock`, `snip`, `play`, `voice`, `paint`, `term` e `sets`), o Smooth Files é a raiz e `base` é o que todos têm em comum.
+Cada programa tem a sua pasta (`photos`, `tasks`, `calc`, `notes`, `clock`, `snip`, `play`, `voice`, `paint`, `term` e `sets`), o Smooth Files é a raiz e `base` é o que todos têm em comum. `ask` pede ao Smooth Files uma escolha de arquivo e `dialog` é a biblioteca que os outros programas carregam.
 
 ## Licença e créditos
 

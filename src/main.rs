@@ -3,6 +3,7 @@
 #![windows_subsystem = "windows"]
 mod app;
 mod page;
+mod sheet;
 mod target;
 
 use smooth_base::{art, field, files, halo, ops, theme, win};
@@ -29,6 +30,7 @@ pub fn pump() {
         while let Some(e) = win::next() {
             if e == win::Ev::Closing {
                 app.save();
+                app.hush();
                 // Solta o que desenha antes da janela em que desenha.
                 return a.take().map(|a| a.hwnd);
             }
@@ -61,7 +63,14 @@ fn run() -> Result<()> {
         let o = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
         let _queue = CreateDispatcherQueueController(o)?;
         OleInitialize(None)?;
-        let app = app::App::new(std::env::args_os().nth(1).map(Into::into))?;
+        let arg = std::env::args_os().nth(1);
+        // Outro programa quer que alguém escolha um arquivo.
+        let app = if arg.as_deref() == Some(smooth_ask::FLAG.as_ref()) {
+            let Some(r) = smooth_ask::Request::read(std::io::stdin().lines().map_while(std::result::Result::ok)) else { return Ok(()) };
+            app::App::new(None, Some(r))?
+        } else {
+            app::App::new(arg.map(Into::into), None)?
+        };
         APP.with(|a| *a.borrow_mut() = Some(app));
         if let Some(h) = with(|a| a.hwnd) {
             let _ = RegisterDragDrop(h, &target::Target::new(h));
@@ -145,7 +154,7 @@ mod tests {
             let o = DispatcherQueueOptions { dwSize: size_of::<DispatcherQueueOptions>() as u32, threadType: DQTYPE_THREAD_CURRENT, apartmentType: DQTAT_COM_STA };
             let _queue = CreateDispatcherQueueController(o).unwrap();
             OleInitialize(None).unwrap();
-            let app = app::App::new(Some(here.clone())).unwrap();
+            let app = app::App::new(Some(here.clone()), None).unwrap();
             let h = app.hwnd;
             APP.with(|a| *a.borrow_mut() = Some(app));
             let there = |p: &Path| ops::exists(p);

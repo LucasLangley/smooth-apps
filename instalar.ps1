@@ -2,10 +2,14 @@
 #
 #   powershell -ExecutionPolicy Bypass -File instalar.ps1               instala
 #   powershell -ExecutionPolicy Bypass -File instalar.ps1 -SemPastas    instala, e as pastas seguem abrindo no Explorador
+#   powershell -ExecutionPolicy Bypass -File instalar.ps1 -ComJanela    e as janelas de abrir e salvar dos outros programas passam a ser o Smooth Files
+#   powershell -ExecutionPolicy Bypass -File instalar.ps1 -SemJanela    essas janelas voltam a ser as do Windows
 #   powershell -ExecutionPolicy Bypass -File instalar.ps1 -Remover      desfaz tudo
 param(
     [switch]$Remover,
     [switch]$SemPastas,
+    [switch]$ComJanela,
+    [switch]$SemJanela,
     # Só para testes: outro lugar para os arquivos, para os atalhos e para o registro.
     [string]$Destino = (Join-Path $env:LOCALAPPDATA 'Programs\Smooth Apps'),
     [string]$Atalhos = (Join-Path ([Environment]::GetFolderPath('Programs')) 'Smooth Apps'),
@@ -15,6 +19,10 @@ $ErrorActionPreference = 'Stop'
 $user = [Microsoft.Win32.Registry]::CurrentUser
 $classes = "$Chave\Classes"
 $newWindow = "$classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}"
+
+# As janelas comuns de abrir e de salvar.
+$dialogs = '{DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7}', '{C0B4E2F3-BA21-4773-8DBA-335EC946EB8B}'
+$dll = 'Smooth Dialog.dll'
 
 $apps = @(
     @{ Name = 'Smooth Files'; About = 'Gerenciador de arquivos' }
@@ -90,6 +98,30 @@ function Set-Folders([string]$exe) {
     Set-Value "$newWindow\shell\OpenNewWindow\command" 'DelegateExecute' ''
 }
 
+function Test-Dialog { [string](Get-Value "$classes\CLSID\$($dialogs[0])\InprocServer32" '') -like "*\$dll" }
+function Restore-Dialog {
+    foreach ($id in $dialogs) {
+        if ([string](Get-Value "$classes\CLSID\$id\InprocServer32" '') -like "*\$dll") {
+            $user.DeleteSubKeyTree("$classes\CLSID\$id\InprocServer32", $false)
+            Remove-Empty "$classes\CLSID\$id"
+        }
+    }
+}
+function Set-Dialog([string]$path) {
+    foreach ($id in $dialogs) {
+        Set-Value "$classes\CLSID\$id\InprocServer32" '' $path
+        Set-Value "$classes\CLSID\$id\InprocServer32" 'ThreadingModel' 'Apartment'
+    }
+}
+# Um programa aberto pode estar usando a biblioteca: ela sai do caminho e é apagada na próxima vez.
+function Clear-Dialog {
+    Get-ChildItem $Destino -Filter 'Smooth Dialog*.velha' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+    $old = Join-Path $Destino $dll
+    if (-not (Test-Path $old)) { return }
+    Remove-Item $old -Force -ErrorAction SilentlyContinue
+    if (Test-Path $old) { Move-Item $old (Join-Path $Destino "Smooth Dialog $(Get-Date -Format yyyyMMddHHmmss).velha") }
+}
+
 $open = @(Get-Process -Name 'Smooth *' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (Split-Path $_.Path) -eq $Destino })
 if ($open) {
     Write-Host "Feche antes: $((($open | ForEach-Object Name) | Sort-Object -Unique) -join ', ')"
@@ -98,6 +130,8 @@ if ($open) {
 
 if ($Remover) {
     Restore-Folders
+    Restore-Dialog
+    Clear-Dialog
     foreach ($a in $apps | Where-Object { $_.Types }) {
         Remove-Value "$Chave\RegisteredApplications" $a.Name
         $user.DeleteSubKeyTree("$classes\$($a.Name -replace ' ', '.')", $false)
@@ -114,6 +148,7 @@ if ($Remover) {
     }
     Update-Shell
     Write-Host 'Pronto: os programas Smooth saíram e as pastas voltaram a abrir no Explorador.'
+    if (Get-ChildItem $Destino -Filter '*.velha' -ErrorAction SilentlyContinue) { Write-Host "Sobrou em $Destino um arquivo que outro programa ainda usa; pode apagar a pasta depois de reiniciar." }
     exit 0
 }
 
@@ -144,13 +179,21 @@ foreach ($a in $apps) {
         Set-Value "$Chave\RegisteredApplications" $a.Name $can
     }
 }
+# Quem já usava continua usando, a não ser que peça para sair.
+$dialog = ($ComJanela -or (Test-Dialog)) -and -not $SemJanela
+if ($PSScriptRoot -ne $Destino -and (Test-Path (Join-Path $PSScriptRoot $dll))) {
+    Clear-Dialog
+    Copy-Item (Join-Path $PSScriptRoot $dll) (Join-Path $Destino $dll) -Force
+}
+Restore-Dialog
+if ($dialog -and (Test-Path (Join-Path $Destino $dll))) { Set-Dialog (Join-Path $Destino $dll) }
 if ($PSScriptRoot -ne $Destino) { Copy-Item $PSCommandPath (Join-Path $Destino 'instalar.ps1') -Force }
 Restore-Folders
 if (-not $SemPastas) { Set-Folders (Join-Path $Destino 'Smooth Files.exe') }
 
 $gone = "$Chave\Microsoft\Windows\CurrentVersion\Uninstall\Smooth Apps"
 Set-Value $gone 'DisplayName' 'Smooth Apps'
-Set-Value $gone 'DisplayVersion' '1.0.0'
+Set-Value $gone 'DisplayVersion' '1.1.0'
 Set-Value $gone 'DisplayIcon' (Join-Path $Destino 'Smooth Files.exe')
 Set-Value $gone 'InstallLocation' $Destino
 Set-Value $gone 'UninstallString' "powershell.exe -ExecutionPolicy Bypass -File `"$(Join-Path $Destino 'instalar.ps1')`" -Remover"
@@ -159,3 +202,4 @@ Set-Value $gone 'NoRepair' 1
 Update-Shell
 Write-Host "Pronto: $($apps.Count) programas em $Destino"
 if (-not $SemPastas) { Write-Host 'Pastas e Win+E agora abrem no Smooth Files.' }
+if (Test-Dialog) { Write-Host 'As janelas de abrir e salvar dos outros programas agora são o Smooth Files.' }

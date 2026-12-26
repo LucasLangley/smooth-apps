@@ -23,7 +23,12 @@ O instalador faz pastas, discos e `Win+E` abrirem nele; a Lixeira, o Painel de C
 | botão do meio numa pasta | abre em outra aba |
 | Ctrl+1, Ctrl+2 | grade, lista |
 | Ctrl+F, Esc | ir para a busca, limpar |
+| Ctrl+L, Alt+D, F4, clique no caminho | escrever o caminho; Tab completa |
 | F5 | ler a pasta de novo |
+
+**Mais opções do Windows**, no menu do botão direito, mostra o menu completo do Windows, com o que os outros programas acrescentam, no mesmo vidro.
+
+Ele também é a janela de **abrir e salvar** dos programas Smooth e, com `-ComJanela` no instalador, a dos outros programas. Ela lembra a última pasta usada em cada programa.
 
 Arrastar move dentro do mesmo disco e copia entre discos; Ctrl sempre copia e Shift sempre move.
 

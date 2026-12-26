@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = [".", "base", "photos", "tasks", "calc", "notes", "clock", "snip", "play", "voice", "paint", "term", "sets", "vendor/*"]
+members = [".", "base", "ask", "dialog", "photos", "tasks", "calc", "notes", "clock", "snip", "play", "voice", "paint", "term", "sets", "vendor/*"]
 
 [workspace.package]
 version = "0.6.0"
@@ -10,6 +10,7 @@ authors = ["Smooth contributors"]
 
 [workspace.dependencies]
 smooth-base = { path = "base" }
+smooth-ask = { path = "ask" }
 smooth-shapes = { path = "vendor/shapes" }
 smooth-motion = { path = "vendor/motion" }
 smooth-compose = { path = "vendor/compose" }
@@ -45,6 +46,7 @@ license = "GPL-3.0-only"
 publish = false
 
 [dependencies]
+smooth-ask.workspace = true
 smooth-base.workspace = true
 smooth-shapes.workspace = true
 smooth-motion.workspace = true

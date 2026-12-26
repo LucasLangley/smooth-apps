@@ -247,9 +247,6 @@ fn max_over(on: bool) {
 
 unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
-        if let Some(r) = crate::ops::menu_message(m, w, l) {
-            return r;
-        }
         let r = message(h, m, w, l);
         // Enquanto a janela é arrastada o Windows tem um laço só dele; por isso agir já aqui.
         PUMP.get()();

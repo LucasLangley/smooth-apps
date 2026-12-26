@@ -16,5 +16,6 @@ try {
 $dist = Join-Path $PSScriptRoot 'dist'
 $null = New-Item -ItemType Directory -Force $dist
 foreach ($k in $names.Keys) { Copy-Item (Join-Path $target "release\smooth-$k.exe") (Join-Path $dist "Smooth $($names[$k]).exe") -Force }
+Copy-Item (Join-Path $target 'release\smooth_dialog.dll') (Join-Path $dist 'Smooth Dialog.dll') -Force
 Copy-Item (Join-Path $PSScriptRoot 'instalar.ps1'), (Join-Path $PSScriptRoot 'LICENSE'), (Join-Path $PSScriptRoot 'docs\licencas-de-terceiros.txt') $dist -Force
 Write-Host "Pronto: $dist"

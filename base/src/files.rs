@@ -247,14 +247,17 @@ pub fn drives() -> Vec<Drive> {
 
 /// Para onde aponta um atalho `.lnk`, se for uma pasta.
 pub fn shortcut(p: &Path) -> Option<PathBuf> {
+    target(p).filter(|t| t.is_dir())
+}
+/// Para onde aponta um atalho `.lnk`.
+pub fn target(p: &Path) -> Option<PathBuf> {
     unsafe {
         let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
         l.cast::<IPersistFile>().ok()?.Load(&HSTRING::from(p.as_os_str()), STGM_READ).ok()?;
         let mut buf = [0u16; 1024];
         l.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
         let n = buf.iter().position(|c| *c == 0)?;
-        let t = PathBuf::from(String::from_utf16_lossy(&buf[..n]));
-        t.is_dir().then_some(t)
+        (n > 0).then(|| PathBuf::from(String::from_utf16_lossy(&buf[..n])))
     }
 }
 

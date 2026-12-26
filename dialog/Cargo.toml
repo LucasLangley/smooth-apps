@@ -1,0 +1,15 @@
+[package]
+name = "smooth-dialog"
+description = "Faz as janelas de abrir e salvar dos outros programas serem o Smooth Files"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+smooth-ask.workspace = true
+windows.workspace = true
+windows-core.workspace = true

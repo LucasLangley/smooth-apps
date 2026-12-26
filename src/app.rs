@@ -9,12 +9,15 @@ use smooth_base::field::text_field;
 use crate::page::{style, Art, Look, Page};
 use crate::theme::{self, Theme};
 use smooth_base::ground::ground;
+use crate::sheet::Sheet;
 use crate::win::{self, Ev};
 use smooth_compose::parts::{glide as slide, Caret};
 use smooth_compose::{Align, Bitmap, Gfx, Layer, Painter};
 use smooth_shapes::color::{rgb, Color};
 use smooth_motion::Spring;
 use smooth_shapes::{rect, Rect};
+use smooth_base::native::{self, Shell};
+use smooth_ask::Request;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,6 +33,11 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::*;
 use windows_numerics::{Vector2, Vector3};
+
+mod choose;
+mod more;
+mod way;
+use choose::Pick;
 
 const SIDE: f32 = 212.0;
 const BAR: f32 = win::CAPTION;
@@ -53,6 +61,8 @@ enum Msg {
     Drives(Vec<Drive>),
     Art(Picture),
     Done(Wish, Option<u32>, Result<bool>),
+    /// Quem pediu um arquivo respondeu.
+    Heard,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -62,6 +72,8 @@ enum Act {
     Up,
     Go(PathBuf),
     Search,
+    /// Escrever o caminho.
+    Way,
     Clear,
     NewTab,
     Tab(usize),
@@ -71,6 +83,12 @@ enum Act {
     Min,
     Max,
     Close,
+    NewFolder,
+    Name,
+    Kinds,
+    Accept,
+    Cancel,
+    Swap(bool),
 }
 #[derive(Clone)]
 struct Hit {
@@ -166,17 +184,31 @@ pub enum Do {
 /// Trabalhos do Windows com um laço só deles; rodam quando o programa não está ocupado.
 pub enum Job {
     Drag(Vec<PathBuf>),
-    More(Vec<PathBuf>, POINT),
+    More(Vec<PathBuf>),
+    /// O que há dentro de um item do menu do Windows.
+    Deeper(Rc<Shell>, native::Entry),
+    Run(Rc<Shell>, native::Entry),
     Properties(Vec<PathBuf>),
 }
 pub fn perform(h: HWND, j: Job) {
     let r = match &j {
         Job::Drag(v) => ops::drag(h, v),
-        Job::More(v, at) => ops::native_menu(h, v, *at),
+        // Montar o menu chama os outros programas, que podem demorar ou mandar mensagens.
+        Job::More(v) => Shell::open(h, v, win::held(VK_SHIFT)).and_then(|s| {
+            let s = Rc::new(s);
+            let all = s.read(None);
+            crate::with(|a| a.lay_shell(s, vec![(String::new(), all)])).unwrap_or(Ok(()))
+        }),
+        Job::Deeper(s, e) => {
+            let v = s.read(Some(e));
+            crate::with(|a| a.deeper(e.text.clone(), v)).unwrap_or(Ok(()))
+        }
+        Job::Run(s, e) => s.run(e),
         Job::Properties(v) => ops::properties(h, v),
     };
     crate::with(|a| {
-        if r.is_err() && !matches!(j, Job::Drag(_)) {
+        let gave_up = r.as_ref().is_err_and(|e| e.code() == HRESULT::from_win32(ERROR_CANCELLED.0));
+        if r.is_err() && !gave_up && !matches!(j, Job::Drag(_)) {
             a.say("O Windows não conseguiu abrir isso");
         }
         a.undrag();
@@ -199,6 +231,7 @@ struct Chrome {
     side: Layer,
     bar: Layer,
     head: Layer,
+    foot: Layer,
     stage: ContainerVisual,
     clip: RectangleClip,
     thumb: Halo,
@@ -225,6 +258,10 @@ pub struct App {
     subject: Vec<PathBuf>,
     /// Menus que ainda estão sumindo.
     closing: Vec<(Menu<Do>, Instant)>,
+    sheet: Option<(Sheet, more::Deck)>,
+    fading: Vec<(Sheet, Instant)>,
+    /// Onde nasceu o último menu.
+    origin: (f32, f32),
     pub job: Option<Job>,
     mouse: Option<(f32, f32)>,
 
@@ -255,6 +292,10 @@ pub struct App {
     /// Onde o texto da busca começa na janela.
     query_x: f32,
     focus: bool,
+    /// O caminho enquanto é escrito, e onde o texto começa na janela.
+    way: Option<Field>,
+    way_x: f32,
+    pick: Option<Pick>,
     seeking: bool,
     found: Vec<Entry>,
 
@@ -300,6 +341,7 @@ impl Chrome {
             side: gfx.layer()?,
             bar: gfx.layer()?,
             head: gfx.layer()?,
+            foot: gfx.layer()?,
             stage: c.CreateContainerVisual()?,
             thumb: halo(3.0, p.dim.alpha(0.45), none)?,
             caret: Caret::new(gfx, p.accent)?,
@@ -311,6 +353,7 @@ impl Chrome {
             kids.InsertAtTop(v)?;
         }
         kids.InsertAtTop(&ch.stage)?;
+        kids.InsertAtTop(&ch.foot.visual)?;
         kids.InsertAtTop(&ch.thumb.visual)?;
         kids.InsertAtTop(&ch.caret.visual)?;
         ch.caret.visual.SetIsVisible(false)?;
@@ -319,12 +362,17 @@ impl Chrome {
 }
 
 impl App {
-    pub fn new(start: Option<PathBuf>) -> Result<App> {
+    /// Com `pick`, é a janela de abrir ou salvar de outro programa.
+    pub fn new(start: Option<PathBuf>, pick: Option<Request>) -> Result<App> {
         let saved = memory().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
         let get = |k: &str| saved.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).map(str::to_string);
         let num = |k: &str, d: f32| get(k).and_then(|v| v.parse().ok()).unwrap_or(d);
         let size = (num("largura", 1120.0).clamp(780.0, 4000.0), num("altura", 720.0).clamp(480.0, 3000.0));
+        let size = if pick.is_some() { (1000.0, 640.0) } else { size };
         let hwnd = win::create(win::Kind { class: w!("SmoothFiles"), title: w!("Arquivos"), size, min: (780.0, 480.0), pump: crate::pump })?;
+        if let Some(p) = &pick {
+            choose::settle(hwnd, p.owner);
+        }
         let _ = unsafe { windows::Win32::System::DataExchange::AddClipboardFormatListener(hwnd) };
         let gfx = Gfx::new()?;
         let theme = theme::read();
@@ -368,6 +416,9 @@ impl App {
             menu: None,
             subject: vec![],
             closing: vec![],
+            sheet: None,
+            fading: vec![],
+            origin: (0.0, 0.0),
             job: None,
             mouse: None,
             path: PathBuf::new(),
@@ -392,6 +443,9 @@ impl App {
             query: Field::default(),
             query_x: 0.0,
             focus: false,
+            way: None,
+            way_x: 0.0,
+            pick: None,
             seeking: false,
             found: vec![],
             art: HashMap::new(),
@@ -403,6 +457,16 @@ impl App {
             places,
         };
         a.frame();
+        let start = match pick {
+            Some(r) => {
+                let p = Pick::new(r, a.tx.clone(), hwnd.0 as isize);
+                let _ = unsafe { SetWindowTextW(hwnd, &HSTRING::from(&p.req.title)) };
+                let dir = p.begin();
+                a.pick = Some(p);
+                dir
+            }
+            None => start,
+        };
         let home = a.places.first().map(|p| p.path.clone()).unwrap_or_else(|| "C:\\".into());
         let (start, chosen) = start.and_then(|p| aim(&p)).unwrap_or((home, None));
         a.tabs.push(Tab { spot: Spot { path: start.clone(), scroll: 0.0, chosen: None }, back: vec![], forward: vec![] });
@@ -414,13 +478,16 @@ impl App {
             // Do jeito que o atalho pede: normal, maximizada ou sem tomar o foco.
             // Nos testes ela trabalha escondida.
             if !cfg!(test) {
-                let _ = ShowWindow(hwnd, SW_SHOWDEFAULT);
+                let _ = ShowWindow(hwnd, if cfg!(debug_assertions) && a.pick.is_some() { SW_SHOWNA } else { SW_SHOWDEFAULT });
             }
+        }
+        if a.pick.is_some() {
+            choose::ready(hwnd);
         }
         Ok(a)
     }
     pub fn save(&self) {
-        let Some(f) = memory() else { return };
+        let Some(f) = memory().filter(|_| self.pick.is_none()) else { return };
         let old = std::fs::read_to_string(&f).unwrap_or_default();
         let was = |k: &str| old.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).map(str::to_string);
         // Maximizada, fica guardado o tamanho de antes.
@@ -449,7 +516,7 @@ impl App {
     }
     fn stage(&self) -> Rect {
         let c = self.card();
-        rect(c.x, c.y + HEAD, c.w, c.h - HEAD)
+        rect(c.x, c.y + HEAD, c.w, c.h - HEAD - self.foot_tall())
     }
     fn view(&self) -> (f32, f32) {
         let s = self.stage();
@@ -470,8 +537,9 @@ impl App {
     }
     fn rebuild(&mut self) -> Result<()> {
         self.leaving.clear();
-        (self.menu, self.hold) = (None, None);
+        (self.menu, self.hold, self.sheet) = (None, None, None);
         self.closing.clear();
+        self.fading.clear();
         self.ch = Chrome::new(&self.gfx, &self.root, &self.theme, self.k)?;
         self.hover = None;
         let old = self.page.take();
@@ -498,7 +566,7 @@ impl App {
         let s = self.stage();
         slide(&self.ch.stage, (s.x * k).round(), (s.y * k).round(), on)?;
         self.ch.stage.SetSize(Vector2 { X: s.w * k, Y: s.h * k })?;
-        let q = Vector2 { X: 16.0 * k, Y: 16.0 * k };
+        let q = if self.pick.is_some() { Vector2::default() } else { Vector2 { X: 16.0 * k, Y: 16.0 * k } };
         self.ch.clip.SetRight(s.w * k)?;
         self.ch.clip.SetBottom(s.h * k - 1.0)?;
         self.ch.clip.SetBottomLeftRadius(q)?;
@@ -547,6 +615,7 @@ impl App {
     /// Pinta a barra lateral, a de cima e o cabeçalho, e anota o que é clicável. Os destaques
     /// deslizam quando `glide` é dado.
     fn chrome(&mut self, glide: Option<smooth_motion::Spring>) -> Result<()> {
+        self.sync();
         let k = self.k;
         let pal = self.theme.pal;
         let (w, h) = self.size;
@@ -560,12 +629,14 @@ impl App {
         // Sem altura para as barras de espaço, os discos ficam só com o nome.
         let tall = BAR + 4.0 + self.places.len() as f32 * 38.0 + 36.0 + self.drives.len() as f32 * 60.0 + 6.0;
         let short = tall > h;
+        let name = self.pick.as_ref().map_or("Arquivos".to_string(), |p| p.req.title.clone());
+        let picking = self.pick.is_some();
         self.ch.side.paint(SIDE, h, k, |p| {
             p.icon('\u{E8B7}', rect(18.0, 16.0, 24.0, 24.0), 16.0, pal.accent);
-            p.text("Arquivos", rect(48.0, 16.0, 110.0, 24.0), style(15.0, 650, pal.text, Align::Left));
+            p.text(&name, rect(48.0, 16.0, 118.0, 24.0), style(15.0, 650, pal.text, Align::Left));
             let plus = rect(SIDE - PAD - 34.0, 11.0, 34.0, 34.0);
-            p.icon('\u{E710}', plus, 13.0, pal.dim);
-            hit(plus, Act::NewTab);
+            p.icon(if picking { '\u{E8F4}' } else { '\u{E710}' }, plus, if picking { 15.0 } else { 13.0 }, pal.dim);
+            hit(plus, if picking { Act::NewFolder } else { Act::NewTab });
             let mut y = BAR + 4.0;
             let mut row = |p: &mut Painter, y: f32, tall: f32, icon: char, name: &str, path: &Path| {
                 let r = rect(PAD, y, SIDE - PAD * 2.0, tall);
@@ -636,6 +707,7 @@ impl App {
         // Barra de cima.
         let crumbs = self.crumbs();
         let up = self.path.parent().is_some();
+        let mut way_at = 0.0;
         let (mut caret_at, mut text_at, find) = (0.0, 0.0, (w * 0.22).clamp(140.0, 260.0) - (900.0 - w).max(0.0) * 0.3);
         let at = SIDE;
         self.ch.bar.visual.SetOffset(Vector3 { X: (at * k).round(), Y: 0.0, Z: 0.0 })?;
@@ -653,7 +725,7 @@ impl App {
             // Botões da janela.
             let mut b = p.size.0 - PAD - 34.0;
             let square = if self.max { '\u{E923}' } else { '\u{E922}' };
-            for (icon, act) in [('\u{E8BB}', Act::Close), (square, Act::Max), ('\u{E921}', Act::Min)] {
+            for (icon, act) in [('\u{E8BB}', Act::Close), (square, Act::Max), ('\u{E921}', Act::Min)].into_iter().take(if picking { 2 } else { 3 }) {
                 let r = rect(b, y, 34.0, 34.0);
                 p.icon(icon, r, 10.0, pal.text);
                 hit(r.offset(at, 0.0), act);
@@ -683,6 +755,13 @@ impl App {
             // Caminho.
             let c = rect(x + 6.0, y, s.x - 8.0 - x - 6.0, 34.0);
             p.fill(c, 11.0, pal.well);
+            hit(c.offset(at, 0.0), Act::Way);
+            if let Some(f) = &self.way {
+                p.stroke(c, 11.0, 1.4, pal.accent.alpha(0.85));
+                let (a, b) = text_field(p, f, c.inset(14.0, 0.0), 450, &pal, false);
+                (caret_at, way_at) = (at + a, at + b);
+                return;
+            }
             p.stroke(c, 11.0, 1.0, pal.line);
             let widths: Vec<f32> = crumbs.iter().map(|(n, _)| p.measure(n, 13.0, 500).min(180.0) + 16.0).collect();
             let mut from = 0;
@@ -699,7 +778,8 @@ impl App {
                 let last = i + 1 == crumbs.len();
                 let r = rect(cx, c.y + 4.0, widths[i].min((c.right() - 6.0 - cx).max(0.0)), c.h - 8.0);
                 p.text(&crumbs[i].0, r.inset(8.0, 0.0), style(13.0, if last { 600 } else { 450 }, if last { pal.text } else { pal.dim }, Align::Left));
-                hit(r.offset(at, 0.0), Act::Go(crumbs[i].1.clone()));
+                // A pasta em que já se está não leva a lugar nenhum: clicar nela é escrever o caminho.
+                hit(r.offset(at, 0.0), if last { Act::Way } else { Act::Go(crumbs[i].1.clone()) });
                 cx = r.right();
                 if !last {
                     p.icon('\u{E76C}', rect(cx, c.y, 14.0, c.h), 8.0, pal.faint);
@@ -775,13 +855,14 @@ impl App {
             }
         }
 
-        // O cursor do campo de busca.
-        let (from, to) = self.query.span();
-        let show = self.focus && from == to;
-        self.query_x = text_at;
-        self.ch.caret.visual.SetIsVisible(show)?;
-        if show {
-            self.ch.caret.place(rect(caret_at, 19.0, 1.4, 18.0).scale(k))?;
+        // O cursor do campo em que se escreve.
+        (self.query_x, self.way_x) = (text_at, way_at);
+        let one = |f: &Field| f.span().0 == f.span().1;
+        let top = (if let Some(f) = &self.way { one(f) } else { self.focus && one(&self.query) }).then(|| rect(caret_at, 19.0, 1.4, 18.0));
+        let caret = self.foot(&mut hits)?.or(top);
+        self.ch.caret.visual.SetIsVisible(caret.is_some())?;
+        if let Some(r) = caret {
+            self.ch.caret.place(r.scale(k))?;
         }
 
         let in_bar: Vec<RECT> = hits.iter().filter(|h| h.r.y < BAR && h.act != Act::Max).map(|h| px(h.r, k)).collect();
@@ -801,8 +882,8 @@ impl App {
                 ch.hover.hide(t)?;
                 ch.danger.go(h.r.scale(self.k), None, t)?;
             }
-            // O campo de busca já parece um campo.
-            Some(h) if h.act != Act::Search => {
+            // Os campos e os botões cheios já parecem o que são.
+            Some(h) if ![Act::Search, Act::Way, Act::Name, Act::Accept, Act::Swap(true)].contains(&h.act) => {
                 ch.danger.hide(t)?;
                 let r = h.r.scale(self.k);
                 // Só desliza entre vizinhos; de longe, some aqui e aparece lá.
@@ -929,17 +1010,20 @@ impl App {
             _ => "Não foi possível abrir esta pasta".to_string(),
         });
         self.all = r.unwrap_or_default();
+        let mut all = std::mem::take(&mut self.all);
+        self.sift(&mut all);
+        self.all = all;
         files::sort(&mut self.all, self.sort.0, self.sort.1);
         self.path = t.to.path.clone();
         self.tabs[self.tab].spot = t.to.clone();
         ops::unwatch(std::mem::replace(&mut self.watch, ops::watch(self.hwnd, &self.path)));
         self.query = Field::default();
-        (self.focus, self.seeking) = (false, false);
+        (self.focus, self.seeking, self.way) = (false, false, None);
         self.unmenu()?;
         self.hold = None;
         self.found.clear();
-        unsafe {
-            let _ = SetWindowTextW(self.hwnd, &HSTRING::from(self.title(&self.path)));
+        if self.pick.is_none() {
+            let _ = unsafe { SetWindowTextW(self.hwnd, &HSTRING::from(self.title(&self.path))) };
         }
         self.swap(self.all.clone(), t.how, Some(&t.to))
     }
@@ -948,7 +1032,12 @@ impl App {
             return Some(('\u{E72E}', f));
         }
         if self.query.is_empty() {
-            return Some(('\u{E8B7}', "Esta pasta está vazia".into()));
+            let t = match &self.pick {
+                Some(p) if p.req.kind == smooth_ask::Kind::Folder => "Não há outra pasta aqui dentro",
+                Some(p) if !p.req.masks(p.at).is_empty() => "Nenhum arquivo deste tipo aqui",
+                _ => "Esta pasta está vazia",
+            };
+            return Some(('\u{E8B7}', t.into()));
         }
         (!self.seeking).then(|| ('\u{E721}', format!("Nada com “{}” por aqui", self.query.string())))
     }
@@ -1019,6 +1108,14 @@ impl App {
                 return Ok(());
             }
         }
+        if self.pick.is_some() {
+            if let Some(p) = &mut self.page {
+                p.choose(Some(i), &self.theme.motion)?;
+            }
+            self.fill()?;
+            self.chrome(None)?;
+            return self.accept();
+        }
         launch(e.path);
         Ok(())
     }
@@ -1056,6 +1153,7 @@ impl App {
                 self.go(p, if above { How::Climb } else { How::Aside }, Trail::New, Some(s));
             }
             Act::Search => {
+                self.blur();
                 self.focus = true;
                 self.chrome(None)?;
             }
@@ -1090,7 +1188,18 @@ impl App {
             Act::Max => unsafe {
                 let _ = ShowWindow(self.hwnd, if self.max { SW_RESTORE } else { SW_MAXIMIZE });
             },
-            Act::Close => unsafe {
+            Act::Way => self.write_way()?,
+            Act::NewFolder => self.act_on(Do::NewFolder, vec![])?,
+            // Os campos agem já ao apertar.
+            Act::Name => {}
+            Act::Kinds => {
+                if let Some(r) = self.hits.iter().find(|h| h.act == Act::Kinds).map(|h| h.r) {
+                    self.lay_kinds(r)?;
+                }
+            }
+            Act::Accept => self.accept()?,
+            Act::Swap(yes) => self.swap_file(yes)?,
+            Act::Close | Act::Cancel => unsafe {
                 let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
             },
         }
@@ -1179,7 +1288,9 @@ impl App {
             let id = self.gen.load(Ordering::SeqCst);
             match m {
                 Msg::Listed(g, r) if g == id => self.arrive(r)?,
+                Msg::Heard => self.heard(),
                 Msg::Again(p, mut v) if p == self.path => {
+                    self.sift(&mut v);
                     files::sort(&mut v, self.sort.0, self.sort.1);
                     let new = v != self.all;
                     self.all = v;
@@ -1193,7 +1304,8 @@ impl App {
                 }
                 Msg::Found(g, v, end) if g == id => {
                     // Os desta pasta já estão na lista.
-                    let new: Vec<Entry> = v.into_iter().filter(|e| e.path.parent() != Some(&self.path)).collect();
+                    let mut new: Vec<Entry> = v.into_iter().filter(|e| e.path.parent() != Some(&self.path)).collect();
+                    self.sift(&mut new);
                     self.found.extend(new);
                     if self.found.len() > MOST {
                         self.found.truncate(MOST);
@@ -1257,10 +1369,17 @@ impl App {
                 None => Ok(()),
             };
         }
+        if let Some((s, _)) = &mut self.sheet {
+            win::text_cursor(false);
+            return match self.mouse.and_then(|(x, y)| s.find(x, y)) {
+                Some(i) => s.over(Some(i), &m),
+                None => Ok(()),
+            };
+        }
         let act = self.mouse.and_then(|(x, y)| self.find(x, y)).map(|h| h.act.clone());
         let s = self.stage();
         let name = self.mouse.zip(self.page.as_ref()).is_some_and(|((x, y), p)| p.letter(x - s.x, y - s.y, now, false).is_some());
-        win::text_cursor(act == Some(Act::Search) || name);
+        win::text_cursor(name || [Act::Search, Act::Way, Act::Name].iter().any(|a| act.as_ref() == Some(a)));
         if act != self.hover {
             self.over(act.clone())?;
         }
@@ -1277,6 +1396,8 @@ impl App {
     fn drag_to(&mut self, x: f32, y: f32) -> Result<()> {
         let s = self.stage();
         let now = Instant::now();
+        let gfx = self.gfx.clone();
+        let shared = &gfx.shared;
         match &self.hold {
             Some(Hold::Rail(grab)) => {
                 let (_, tall) = self.rail();
@@ -1292,7 +1413,10 @@ impl App {
                         return p.write();
                     }
                 }
-                self.query.caret = self.gfx.shared.char_at(&self.query.string(), 13.0, 400, x - self.query_x);
+                if let Some((f, at, w)) = self.written() {
+                    let i = shared.char_at(&f.string(), 13.0, w, x - at);
+                    f.caret = i;
+                }
                 self.chrome(None)
             }
             Some(Hold::Item { at, band, .. }) => {
@@ -1363,6 +1487,13 @@ impl App {
                 None => self.unmenu(),
             };
         }
+        if let Some((sheet, _)) = &self.sheet {
+            return match sheet.find(x, y) {
+                Some(i) => self.choose_sheet(i),
+                None if sheet.r.contains(x, y) => Ok(()),
+                None => self.unmenu(),
+            };
+        }
         let s = self.stage();
         if let Some(p) = &mut self.page {
             if let Some(i) = p.letter(x - s.x, y - s.y, now, false) {
@@ -1379,14 +1510,25 @@ impl App {
         }
         self.commit()?;
         if let Some(h) = self.find(x, y).cloned() {
-            if h.act == Act::Search {
-                self.focus = true;
-                if double {
-                    self.query.mark_all();
-                } else {
-                    let i = self.gfx.shared.char_at(&self.query.string(), 13.0, 400, x - self.query_x);
-                    self.query.mark(i, i);
-                    self.hold = Some(Hold::Text);
+            if h.act == Act::Way && self.way.is_none() {
+                return self.write_way();
+            }
+            if [Act::Search, Act::Way, Act::Name].contains(&h.act) {
+                let way = self.way.take().filter(|_| h.act == Act::Way);
+                self.blur();
+                (self.way, self.focus) = (way, h.act == Act::Search);
+                if let Some(p) = &mut self.pick {
+                    p.on = h.act == Act::Name;
+                }
+                let gfx = self.gfx.clone();
+                if let Some((f, at, w)) = self.written() {
+                    if double {
+                        f.mark_all();
+                    } else {
+                        let i = gfx.shared.char_at(&f.string(), 13.0, w, x - at);
+                        f.mark(i, i);
+                        self.hold = Some(Hold::Text);
+                    }
                 }
                 return self.chrome(None);
             }
@@ -1396,8 +1538,7 @@ impl App {
             self.pressed = Some(h.act);
             return Ok(());
         }
-        if self.focus {
-            self.focus = false;
+        if self.blur() {
             self.chrome(None)?;
         }
         if !s.contains(x, y) {
@@ -1456,6 +1597,16 @@ impl App {
         self.fill()?;
         self.chrome(None)
     }
+    /// O campo em que se escreve, onde o texto dele começa e o peso da letra.
+    fn written(&mut self) -> Option<(&mut Field, f32, u16)> {
+        if let Some(f) = &mut self.way {
+            return Some((f, self.way_x, 450));
+        }
+        match &mut self.pick {
+            Some(p) if p.on => Some((&mut p.name, p.x, 450)),
+            _ => Some((&mut self.query, self.query_x, 400)),
+        }
+    }
     fn up(&mut self, x: f32, y: f32) -> Result<()> {
         let m = self.theme.motion;
         let hold = self.hold.take();
@@ -1483,6 +1634,10 @@ impl App {
     // ---- abas ----------------------------------------------------------------------------------
 
     fn open_tab(&mut self, p: PathBuf, turn: bool) -> Result<()> {
+        // Escolhendo um arquivo há uma pasta só à vista.
+        if self.pick.is_some() {
+            return self.act(Act::Go(p));
+        }
         self.tabs.push(Tab { spot: Spot { path: p, scroll: 0.0, chosen: None }, back: vec![], forward: vec![] });
         if self.tabs.len() == 2 {
             self.layout(self.theme.motion.follow())?;
@@ -1652,6 +1807,9 @@ impl App {
                         return self.open(i);
                     }
                 }
+                if self.pick.is_some() {
+                    return self.accept();
+                }
                 for p in v.into_iter().take(15) {
                     if p.is_dir() {
                         self.open_tab(p, false)?;
@@ -1695,11 +1853,7 @@ impl App {
                 }
             }
             Do::Properties => self.job = Some(Job::Properties(v)),
-            Do::More => {
-                let mut p = POINT::default();
-                unsafe { GetCursorPos(&mut p)? };
-                self.job = Some(Job::More(v, p));
-            }
+            Do::More => self.job = Some(Job::More(v)),
             Do::NewFolder => {
                 let mut w = self.wish(&Op::Recycle(vec![]));
                 match ops::new_folder(&self.path) {
@@ -1743,7 +1897,7 @@ impl App {
             Act::Go(p) => Some(p.clone()),
             _ => None,
         });
-        let rows = if let Some(p) = side {
+        let mut rows = if let Some(p) = side {
             self.subject = vec![p];
             vec![item('\u{E8A7}', "Abrir em nova aba", "", Do::OpenTab), item('\u{E8C8}', "Copiar caminho", "", Do::CopyPath), Row::Line, item('\u{E946}', "Propriedades", "", Do::Properties), item('\u{E712}', "Mais opções do Windows", "", Do::More)]
         } else if !s.contains(x, y) {
@@ -1784,9 +1938,13 @@ impl App {
             ]);
             v
         };
+        if self.pick.is_some() {
+            rows.retain(|r| !matches!(r, Row::Item(i) if i.act == Do::OpenTab));
+        }
         let m = self.theme.motion;
         let menu = Menu::new(&self.gfx, &self.theme.pal, &m, self.theme.glass, self.k, self.size, (x, y), &rows)?;
         self.root.Children()?.InsertAtTop(menu.root())?;
+        self.origin = (menu.r.x, menu.r.y);
         self.menu = Some(menu);
         self.over(None)?;
         if let Some(p) = &self.page {
@@ -1799,6 +1957,12 @@ impl App {
             let m = self.theme.motion;
             menu.close(&m)?;
             self.closing.push((menu, Instant::now() + m.content_out() + Duration::from_millis(30)));
+            self.later(CLEAN, 200);
+        }
+        if let Some((s, _)) = self.sheet.take() {
+            let m = self.theme.motion;
+            s.close(&m)?;
+            self.fading.push((s, Instant::now() + m.content_out() + Duration::from_millis(30)));
             self.later(CLEAN, 200);
         }
         Ok(())
@@ -1821,7 +1985,7 @@ impl App {
             let p = match &h.act {
                 Act::Go(p) => Some(p),
                 Act::Tab(i) if *i != self.tab => Some(&self.tabs[*i].spot.path),
-                Act::Tab(_) => Some(&self.path),
+                Act::Tab(_) | Act::Way => Some(&self.path),
                 _ => None,
             };
             if let Some(p) = p.filter(|p| ok(p)) {
@@ -1908,7 +2072,7 @@ impl App {
                 Did::Changed
             }
             VK_V if ctrl => {
-                let t: String = ops::text().unwrap_or_default().chars().filter(|c| ok(*c)).take(200).collect();
+                let t: String = ops::text().unwrap_or_default().chars().filter(|c| ok(*c)).take(2000).collect();
                 f.insert(&t);
                 Did::Changed
             }
@@ -1935,6 +2099,16 @@ impl App {
                 _ => self.unmenu(),
             };
         }
+        if self.sheet.is_some() {
+            return self.sheet_key(k);
+        }
+        if self.swapping() {
+            return match k {
+                VK_RETURN => self.swap_file(true),
+                VK_ESCAPE => self.swap_file(false),
+                _ => Ok(()),
+            };
+        }
         if let Some(p) = self.page.as_mut().filter(|p| p.editing()) {
             match k {
                 VK_RETURN | VK_TAB => return self.commit(),
@@ -1949,12 +2123,20 @@ impl App {
             }
             return p.write();
         }
+        if self.way.is_some() {
+            return self.way_key(k);
+        }
         match k {
+            VK_F4 if alt => {}
+            VK_L if ctrl => return self.write_way(),
+            VK_D if alt => return self.write_way(),
+            VK_F4 => return self.write_way(),
             VK_LEFT if alt => return self.act(Act::Back),
             VK_RIGHT if alt => return self.act(Act::Forward),
             VK_UP if alt => return self.act(Act::Up),
             VK_F5 => return self.act_on(Do::Refresh, vec![]),
             VK_F if ctrl => {
+                self.blur();
                 self.focus = true;
                 self.query.mark_all();
                 return self.chrome(None);
@@ -1978,6 +2160,9 @@ impl App {
                 if !self.query.is_empty() {
                     return self.type_in(Field::default());
                 }
+                if self.pick.is_some() {
+                    return self.act(Act::Cancel);
+                }
                 if let Some(p) = &mut self.page {
                     p.choose(None, &m)?;
                 }
@@ -1985,6 +2170,9 @@ impl App {
                 return self.chrome(None);
             }
             _ => {}
+        }
+        if self.pick.as_ref().is_some_and(|p| p.on) {
+            return self.name_key(k);
         }
         if self.focus {
             if [VK_DOWN, VK_RETURN, VK_UP].contains(&k) {
@@ -2023,7 +2211,7 @@ impl App {
         match k {
             VK_RETURN => match self.page.as_ref().and_then(|p| p.chosen) {
                 Some(i) => self.open(i),
-                None => Ok(()),
+                None => self.accept(),
             },
             VK_BACK => self.act(if self.back.is_empty() { Act::Up } else { Act::Back }),
             VK_LEFT => self.step(-1),
@@ -2135,9 +2323,13 @@ impl App {
                 }
                 Ok(())
             }
-            Ev::Side(_) if self.menu.is_some() => self.unmenu(),
+            Ev::Side(_) if self.menu.is_some() || self.sheet.is_some() => self.unmenu(),
             Ev::Side(back) => self.act(if back { Act::Back } else { Act::Forward }),
             Ev::Wheel(d, ..) => {
+                if let Some((s, _)) = &mut self.sheet {
+                    s.roll(-d as f32 / 120.0 * 96.0, self.theme.motion.sink())?;
+                    return self.point();
+                }
                 self.unmenu()?;
                 let y = self.page.as_ref().map_or(0.0, |p| p.target());
                 self.scroll(y - d as f32 / 120.0 * 132.0, true)
@@ -2147,7 +2339,7 @@ impl App {
                 if c.is_control() || win::held(VK_CONTROL) && !win::held(VK_MENU) {
                     return Ok(());
                 }
-                if self.menu.is_some() {
+                if self.menu.is_some() || self.sheet.is_some() || self.swapping() {
                     return Ok(());
                 }
                 if let Some(p) = &mut self.page {
@@ -2157,6 +2349,13 @@ impl App {
                         }
                         return p.write();
                     }
+                }
+                if let Some(f) = &mut self.way {
+                    f.insert(c.encode_utf8(&mut [0; 4]));
+                    return self.chrome(None);
+                }
+                if self.pick.as_ref().is_some_and(|p| p.on) {
+                    return self.name_char(c);
                 }
                 // Começar a digitar já é procurar.
                 let mut f = self.query.clone();
@@ -2253,7 +2452,11 @@ impl App {
                     self.root.Children()?.Remove(g.root())?;
                 }
                 self.closing.retain(|g| g.1 > now);
-                if !self.leaving.is_empty() || !self.closing.is_empty() {
+                for (g, _) in self.fading.iter().filter(|g| g.1 <= now) {
+                    self.root.Children()?.Remove(g.root())?;
+                }
+                self.fading.retain(|g| g.1 > now);
+                if !self.leaving.is_empty() || !self.closing.is_empty() || !self.fading.is_empty() {
                     self.later(CLEAN, 60);
                 }
                 self.fill()?;
