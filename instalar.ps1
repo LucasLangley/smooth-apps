@@ -66,6 +66,8 @@ $apps = @(
     @{ Name = 'Smooth Color'; About = (Say 'Conta-gotas' 'Color picker') }
     @{ Name = 'Smooth Fonts'; About = (Say 'Fontes e mapa de caracteres' 'Fonts and character map'); Types = 'ttf otf ttc' }
     @{ Name = 'Smooth Backup'; About = (Say 'Cópias das pastas, com versões' 'Folder backups, with versions') }
+    @{ Name = 'Smooth Scan'; About = (Say 'Digitaliza papéis e fotos' 'Scans papers and photos') }
+    @{ Name = 'Smooth Drives'; About = (Say 'Cuida dos discos' 'Looks after the drives') }
     @{ Name = 'Smooth Clean'; About = (Say 'Limpeza do disco' 'Disk cleanup') }
     @{ Name = 'Smooth Lens'; About = (Say 'Lupa' 'Magnifier') }
     @{ Name = 'Smooth Keys'; About = (Say 'Teclado na tela' 'On-screen keyboard') }
@@ -154,7 +156,7 @@ $menus = @(
 )
 # Tipos em que "Editar" ou "Abrir" ainda chama o Bloco de Notas antigo.
 $texts = 'SystemFileAssociations\text', 'batfile', 'cmdfile', 'regfile', 'VBSFile', 'VBEFile', 'JSFile', 'JSEFile', 'WSFFile', 'inifile', 'inffile', 'txtfile', 'txtfilelegacy'
-$runs = @{ 'notepad.exe' = 'Smooth Notes'; 'mspaint.exe' = 'Smooth Paint'; 'SnippingTool.exe' = 'Smooth Snip'; 'regedit.exe' = 'Smooth Registry'; 'osk.exe' = 'Smooth Keys'; 'magnify.exe' = 'Smooth Lens'; 'cleanmgr.exe' = 'Smooth Clean' }
+$runs = @{ 'notepad.exe' = 'Smooth Notes'; 'mspaint.exe' = 'Smooth Paint'; 'SnippingTool.exe' = 'Smooth Snip'; 'regedit.exe' = 'Smooth Registry'; 'osk.exe' = 'Smooth Keys'; 'magnify.exe' = 'Smooth Lens'; 'cleanmgr.exe' = 'Smooth Clean'; 'dfrgui.exe' = 'Smooth Drives' }
 function Test-Ours([string]$command) { $command -like '*\Smooth Apps\Smooth *.exe*' -or $command -like "*$Destino\*" }
 function Restore-Menus {
     foreach ($m in $menus) { $user.DeleteSubKeyTree("$classes\$($m.At)\shell\$($m.App -replace ' ', '.')", $false) }

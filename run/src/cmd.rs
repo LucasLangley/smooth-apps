@@ -83,8 +83,8 @@ const OURS: [(&str, &str, &str); 21] = [
     ("charmap", "Fonts", "--caracteres"),
     ("snippingtool", "Snip", ""),
     ("cleanmgr", "Clean", ""),
-    ("taskschd.msc", "Manage", "--tarefas"),
-    ("devmgmt.msc", "Manage", "--aparelhos"),
+    ("dfrgui", "Drives", ""),
+    ("wfs", "Scan", ""),
     ("fontview", "Fonts", ""),
 ];
 #[derive(Debug, PartialEq)]

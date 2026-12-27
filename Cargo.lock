@@ -264,6 +264,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-drives"
+version = "1.4.0"
+dependencies = [
+ "smooth-base",
+ "smooth-compose",
+ "smooth-motion",
+ "smooth-shapes",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
 name = "smooth-emoji"
 version = "1.4.0"
 dependencies = [
@@ -525,6 +539,20 @@ dependencies = [
 
 [[package]]
 name = "smooth-run"
+version = "1.4.0"
+dependencies = [
+ "smooth-base",
+ "smooth-compose",
+ "smooth-motion",
+ "smooth-shapes",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
+name = "smooth-scan"
 version = "1.4.0"
 dependencies = [
  "smooth-base",
