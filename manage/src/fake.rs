@@ -1,0 +1,168 @@
+//! O computador inventado da versão de teste.
+use crate::table::{Dot, Line};
+use crate::{net, services, vars};
+use smooth_base::tr;
+use windows::Win32::System::Services::{SERVICE_AUTO_START, SERVICE_DEMAND_START, SERVICE_DISABLED};
+
+const DAY: u64 = 864_000_000_000;
+fn at(back: u64) -> u64 {
+    // 24/12/2026 14:03 em Greenwich.
+    134_111_449_800_000_000 - back
+}
+fn when(t: u64) -> String {
+    smooth_base::files::when(t)
+}
+fn s(v: &[&str]) -> Vec<String> {
+    v.iter().map(|s| s.to_string()).collect()
+}
+pub fn load(page: &str) -> Vec<Line> {
+    match page {
+        "pc" => [
+            ("Windows", tr!("Edição"), "Windows 11 Pro"),
+            ("Windows", tr!("Versão"), "25H2 (26300.1200)"),
+            ("Windows", tr!("Ligado há"), "3 d 4 h"),
+            ("Windows", tr!("Inicialização segura"), tr!("Ligado")),
+            (tr!("Computador"), tr!("Fabricante"), "Contoso"),
+            (tr!("Computador"), tr!("Modelo"), "Mesa 5000"),
+            (tr!("Computador"), "BIOS", "Contoso 1.24, 03/02/2026"),
+            (tr!("Processador e memória"), tr!("Processador"), "Exemplo 7 8700, 8-Core"),
+            (tr!("Processador e memória"), tr!("Memória"), "32 GB"),
+            (tr!("Vídeo"), "Placa Exemplo 4060", "8 GB"),
+            (tr!("Vídeo"), "Tela 1", "1920 × 1080, 144 Hz"),
+            (tr!("Rede"), "Ethernet", "Placa de rede Exemplo 192.0.2.15"),
+        ]
+        .iter()
+        .map(|(g, k, v)| Line::new(format!("{g}/{k}"), s(&[k, v])).group(*g))
+        .collect(),
+        "servicos" | "drivers" => {
+            let all = [
+                ("Áudio do Exemplo", "ExAudio", true, SERVICE_AUTO_START, false, "Cuida do som de todos os programas. Se este serviço parar, os aparelhos de som deixam de funcionar.", 0),
+                ("Atualizador do Exemplo", "ExUpdate", false, SERVICE_AUTO_START, true, "Mantém o Exemplo em dia.", 5),
+                ("Backup noturno", "ExBackup", false, SERVICE_DEMAND_START, false, "Copia as pastas escolhidas toda noite.", 0),
+                ("Fila de impressão", "ExSpooler", true, SERVICE_AUTO_START, false, "Guarda o que está para imprimir e conversa com a impressora.", 0),
+                ("Firewall do Exemplo", "ExFire", true, SERVICE_AUTO_START, false, "Decide o que entra e sai pela rede.", 0),
+                ("Localização", "ExPlace", false, SERVICE_DEMAND_START, false, "Diz aos programas onde o computador está.", 0),
+                ("Registro remoto", "ExRemote", false, SERVICE_DISABLED, false, "Deixa outras pessoas da rede mudarem o Registro deste computador.", 0),
+                ("Relógio do Exemplo", "ExTime", true, SERVICE_AUTO_START, true, "Acerta a hora pela internet.", 0),
+            ];
+            all.iter()
+                .map(|(n, id, on, t, late, about, err)| {
+                    let mut l = Line::new(*id, s(&[n, if *on { tr!("Em execução") } else { tr!("Parado") }, services::start_name(*t, *late)])).dot(if *on { Dot::Good } else if *err > 0 { Dot::Bad } else { Dot::Off });
+                    l.on = *on;
+                    l.with(tr!("O que faz"), *about).with(tr!("Conta"), "LocalSystem").with(tr!("Programa"), format!(r"C:\Program Files\Exemplo\{id}.exe -k servico")).with(tr!("Depende de"), if *on { "RpcSs, ExBase" } else { "" }).with(tr!("Nome interno"), *id)
+                })
+                .collect()
+        }
+        "eventos" => {
+            let all = [
+                (2, "ExDisk", 7, 0, "O dispositivo tem um bloco com defeito.\nDisco: 1\nEndereço: 0x41A0"),
+                (3, "ExTime", 134, 1, "Não deu para acertar a hora: o servidor não respondeu. Nova tentativa em 15 minutos."),
+                (1, "ExPower", 41, 2, "O computador reiniciou sem ter sido desligado direito. Isso acontece quando falta energia ou quando ele trava."),
+                (4, "ExUpdate", 19, 3, "Atualização instalada: Exemplo 2.4."),
+                (3, "ExPrint", 372, 5, "O documento não foi impresso porque a impressora está desligada."),
+            ];
+            all.iter()
+                .enumerate()
+                .map(|(i, (lv, who, id, back, msg))| {
+                    let (kind, dot) = crate::events::level(*lv);
+                    let t = at(back * DAY / 2);
+                    let mut l = Line::new(format!("System/{i}"), s(&[kind, &when(t), msg.lines().next().unwrap_or(""), who, &id.to_string()])).dot(dot).with(tr!("O que aconteceu"), *msg).with(tr!("Quem avisou"), *who).with(tr!("Código"), id.to_string());
+                    l.nums = vec![*lv as u64, t, 0, 0, *id];
+                    l
+                })
+                .collect()
+        }
+        "aparelhos" => [
+            ("Adaptadores de rede", "Placa de rede Exemplo", 0),
+            ("Adaptadores de vídeo", "Placa Exemplo 4060", 0),
+            ("Som, vídeo e jogos", "Alto-falantes Exemplo", 0),
+            ("Som, vídeo e jogos", "Microfone Exemplo", 22),
+            ("Teclados", "Teclado USB", 0),
+            ("Outros dispositivos", "Aparelho desconhecido", 28),
+        ]
+        .iter()
+        .map(|(g, n, why)| {
+            let mut l = Line::new(format!(r"USB\VID_0000\{n}"), s(&[n, if *why == 0 { tr!("Funcionando") } else if *why == 22 { tr!("Desativado") } else { tr!("Sem driver") }, "Contoso", if *why == 28 { "" } else { "10.0.1.24" }])).group(*g).dot(match why { 0 => Dot::Good, 22 => Dot::Off, _ => Dot::Warn });
+            l.on = *why != 22;
+            l.with(tr!("Quem fez o driver"), "Contoso").with(tr!("Data do driver"), "03/02/2026").with(tr!("Código do aparelho"), format!(r"USB\VID_0000&PID_0000\{n}"))
+        })
+        .collect(),
+        "tarefas" => [
+            (tr!("Dos programas"), "Backup das fotos", true, 1, tr!("Todo dia, {}", "22:00")),
+            (tr!("Dos programas"), "Atualizar o Exemplo", true, 3, tr!("Ao entrar na conta").to_string()),
+            ("Exemplo › Limpeza", "Limpar temporários", false, 40, tr!("Toda semana, {}", "03:00")),
+        ]
+        .iter()
+        .map(|(g, n, on, back, how)| {
+            let (a, b) = (at(back * DAY), at(0) + DAY / 3);
+            let mut l = Line::new(format!(r"\{n}"), s(&[n, if *on { tr!("Pronta") } else { tr!("Desativada") }, &when(a), &if *on { when(b) } else { String::new() }])).group(*g).dot(if *on { Dot::Good } else { Dot::Off });
+            l.on = *on;
+            l.nums = vec![0, 0, a, b];
+            l.with(tr!("Quando"), how).with(tr!("Programa"), r"C:\Program Files\Exemplo\exemplo.exe --rotina").with(tr!("Quem criou"), "Contoso").with(tr!("Da última vez"), tr!("Deu certo"))
+        })
+        .collect(),
+        "impressoras" => {
+            let mut a = Line::new("imp:Impressora da sala", s(&["Impressora da sala", tr!("Imprimindo"), &tr!("{} na fila", 2), tr!("A de sempre")])).group("Impressora da sala").dot(Dot::Good).with(tr!("Driver"), "Exemplo Laser").with(tr!("Porta"), "USB001");
+            a.on = true;
+            vec![
+                a,
+                Line::new("doc:3|Impressora da sala", s(&["Contrato.pdf", tr!("Imprimindo"), &tr!("{} páginas", 12), ""])).group("Impressora da sala").with(tr!("De quem"), "ana"),
+                Line::new("doc:4|Impressora da sala", s(&["Receita de bolo", tr!("Esperando"), tr!("1 página"), ""])).group("Impressora da sala").with(tr!("De quem"), "ana"),
+                Line::new("imp:Salvar em PDF", s(&["Salvar em PDF", tr!("Pronta"), &tr!("{} na fila", 0), ""])).group("Salvar em PDF").dot(Dot::Good),
+            ]
+        }
+        "discos" => [("Disco 0, Exemplo SSD 1 TB, NVMe", "C:\\", "Sistema (C:)", 930, 210), ("Disco 0, Exemplo SSD 1 TB, NVMe", "", "Recuperação", 1, 0), ("Disco 1, Exemplo HD, SATA", "D:\\", "Arquivos (D:)", 1860, 90)]
+            .iter()
+            .map(|(g, id, n, all, free)| {
+                let gb = |n: u64| smooth_base::files::size(n << 30);
+                let mut l = Line::new(if id.is_empty() { "0/4" } else { *id }, s(&[n, if id.is_empty() { "" } else { "NTFS" }, &gb(*all), &if id.is_empty() { String::new() } else { gb(*free) }])).group(*g).dot(if id.is_empty() { Dot::Off } else if free * 10 < *all { Dot::Warn } else { Dot::Good });
+                l.on = !id.is_empty();
+                l.nums = vec![0, 0, *all, *free];
+                l
+            })
+            .collect(),
+        "conexoes" => [("navegador", true, "203.0.113.20:443", "192.0.2.15:52011"), ("musica", true, "198.51.100.7:4070", "192.0.2.15:52040"), ("exemplo", false, "", "127.0.0.1:8080")]
+            .iter()
+            .map(|(n, on, far, here)| {
+                let mut l = Line::new(format!("TCP|{here}"), s(&[n, if *on { tr!("Conectado") } else { tr!("Esperando") }, far, here, "TCP"])).dot(if *on { Dot::Good } else { Dot::Off });
+                l.on = *on;
+                l.with(tr!("Programa"), format!(r"C:\Program Files\Exemplo\{n}.exe")).with(tr!("Processo"), "4120")
+            })
+            .collect(),
+        "firewall" => [("Compartilhar arquivos", true, true, "445"), ("Jogo de exemplo", true, true, "27015-27030"), ("Exemplo antigo", false, false, tr!("Todas"))]
+            .iter()
+            .map(|(n, on, allow, ports)| {
+                let mut l = Line::new(*n, s(&[n, if *allow { tr!("Permite") } else { tr!("Bloqueia") }, if *on { tr!("Ligada") } else { tr!("Desligada") }, "exemplo.exe", ports])).group(tr!("Entrada")).dot(if !on { Dot::Off } else { Dot::Good });
+                l.on = *on;
+                l.with(tr!("Programa"), r"C:\Program Files\Exemplo\exemplo.exe").with(tr!("Protocolo"), "TCP").with(tr!("Portas daqui"), *ports)
+            })
+            .collect(),
+        "pastas" => vec![Line::new("Filmes", s(&["Filmes", r"D:\Filmes", "Para a TV", "1"])).group(tr!("Compartilhadas por você")).dot(Dot::Good), Line::new("ADMIN$", s(&["ADMIN$", r"C:\Windows", "", "0"])).group(tr!("Do próprio Windows")).dot(Dot::Off)],
+        "hosts" => ["127.0.0.1 localhost", "192.0.2.10 impressora.casa # sala", "# 0.0.0.0 anuncios.exemplo"]
+            .iter()
+            .filter_map(|l| {
+                let (ip, n, note, on) = net::host(l)?;
+                let mut x = Line::new(*l, vec![n, ip.to_string(), if on { tr!("Vale") } else { tr!("Desligado") }.into(), note]).dot(if on { Dot::Good } else { Dot::Off });
+                x.on = on;
+                Some(x)
+            })
+            .collect(),
+        "contas" => vec![
+            Line::new("ana", s(&["ana", tr!("Administrador"), tr!("Você"), &when(at(0))])).dot(Dot::Good).with(tr!("Nome completo"), "Ana Exemplo").with(tr!("Senha"), tr!("Não vence")),
+            Line::new("visita", s(&["visita", tr!("Convidado"), tr!("Desativada"), ""])).dot(Dot::Off),
+        ],
+        "certificados" => vec![
+            Line::new("Root|00", s(&["Autoridade Exemplo", "Autoridade Exemplo", "01/01/2040", tr!("Vale")])).group(crate::people::store_name("Root")).dot(Dot::Good).with(tr!("Assinado com"), "SHA-256, RSA").with(tr!("Impressão digital"), "00".repeat(20)),
+            Line::new("Root|01", s(&["Autoridade antiga", "Autoridade antiga", "01/01/2020", tr!("Vencido")])).group(crate::people::store_name("Root")).dot(Dot::Off),
+        ],
+        "variaveis" => {
+            let there = |p: &str| !p.contains("antigo");
+            vec![vars::line(true, "Path", r"C:\Exemplo\bin;C:\Programa antigo\bin;%USERPROFILE%\bin", there), vars::line(true, "TEMP", r"%USERPROFILE%\AppData\Local\Temp", there), vars::line(false, "EXEMPLO_HOME", r"C:\Exemplo", there), vars::line(false, "Path", r"C:\Windows\system32;C:\Windows", there)]
+        }
+        "atualizacoes" => [("Atualização cumulativa de exemplo (KB0000001)", true, 1), ("Driver de exemplo 10.0.1.24", true, 6), ("Atualização de exemplo (KB0000002)", false, 9)]
+            .iter()
+            .map(|(n, ok, back)| Line::new(*n, s(&[n, if *ok { tr!("Instalada") } else { tr!("Falhou") }, &when(at(back * DAY))])).dot(if *ok { Dot::Good } else { Dot::Bad }).with(tr!("O que é"), "Conserta problemas de segurança do Windows. Pode ser preciso reiniciar o computador.").with(tr!("Por que falhou"), if *ok { "" } else { "0x80070002" }))
+            .collect(),
+        _ => vec![],
+    }
+}

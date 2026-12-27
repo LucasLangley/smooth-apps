@@ -1,26 +1,1119 @@
-//! Serviços, eventos, dispositivos, tarefas e o resto da administração do Windows.
+//! A administração do Windows num lugar só: o computador, serviços, eventos, dispositivos, tarefas
+//! agendadas, impressoras, discos, rede, contas, certificados e variáveis.
 #![windows_subsystem = "windows"]
+mod acts;
+mod devices;
+mod events;
+mod fake;
+mod net;
+mod pc;
+mod people;
+mod prints;
+mod services;
+mod table;
+mod tasks;
+mod util;
+mod vars;
 
-use smooth_base::shell::{self, About, Desk, Program, Ui};
-use smooth_base::tr;
-use smooth_compose::Painter;
+use smooth_base::field::{Did, Field};
+use smooth_base::menu::{Item, Row};
+use smooth_base::shell::{self, About, Desk, Program, Reply, Tone, Ui, BAR, MINE, PAD};
+use smooth_base::win::{self, Ev};
+use smooth_base::{ops, pick, style, tr};
+use smooth_compose::{Align, Painter, TextStyle};
+use smooth_shapes::{rect, Rect};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use table::{see, Dot, Line, Seen};
 use windows::core::Result;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Act {}
-struct App;
-impl Program for App {
-    type Act = Act;
-    const ABOUT: About = About { class: "SmoothManage", name: "Gerenciar", folder: "Smooth Manage", icon: '\u{E912}', size: (1120.0, 720.0), min: (760.0, 480.0) };
-    fn new(d: &mut Desk<Self>) -> Result<Self> {
-        d.sub = tr!("Carregando…").into();
-        Ok(App)
+enum Op {
+    Start,
+    Stop,
+    Restart,
+    Auto,
+    Late,
+    Manual,
+    Never,
+    On,
+    Off,
+    Scan,
+    Run,
+    End,
+    Prefer,
+    Pause,
+    Resume,
+    Clear,
+    CancelDoc,
+    NewMine,
+    NewAll,
+    Edit,
+    Delete,
+    Show,
+    Analyse,
+    Save,
+    Web,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Act {
+    Page(usize),
+    Sort(usize),
+    Pick(usize),
+    Find,
+    Only,
+    Log(usize),
+    More,
+    Fresh,
+    Copy,
+    CopyAll,
+    Export,
+    Menu,
+    Do(Op),
+    Sure(Op),
+    Field(usize),
+    Keep,
+    Leave,
+}
+struct Page {
+    id: &'static str,
+    icon: char,
+    name: fn() -> &'static str,
+    /// Nome, largura mínima e quanto cresce.
+    cols: &'static [(fn() -> &'static str, f32, f32)],
+    grouped: bool,
+    /// Muda sozinho: ler de novo a cada poucos segundos.
+    live: bool,
+    /// Começa um grupo na coluna da esquerda.
+    gap: bool,
+}
+macro_rules! n {
+    ($s:literal) => {
+        || tr!($s)
+    };
+}
+const PAGES: [Page; 15] = [
+    Page { id: "pc", icon: '\u{E977}', name: n!("Este computador"), cols: &[(n!("O quê"), 190.0, 0.3), (n!("Valor"), 200.0, 1.0)], grouped: true, live: false, gap: false },
+    Page { id: "discos", icon: '\u{EDA2}', name: n!("Discos"), cols: &[(n!("Nome"), 170.0, 1.0), (n!("Formato"), 80.0, 0.1), (n!("Tamanho"), 90.0, 0.1), (n!("Livre"), 90.0, 0.1)], grouped: true, live: false, gap: false },
+    Page { id: "eventos", icon: '\u{E7BA}', name: n!("Eventos"), cols: &[(n!("Tipo"), 96.0, 0.0), (n!("Quando"), 130.0, 0.0), (n!("O que aconteceu"), 180.0, 1.0), (n!("Quem"), 120.0, 0.2), (n!("Código"), 62.0, 0.0)], grouped: false, live: false, gap: false },
+    Page { id: "atualizacoes", icon: '\u{E777}', name: n!("Atualizações"), cols: &[(n!("Nome"), 220.0, 1.0), (n!("Resultado"), 90.0, 0.0), (n!("Quando"), 130.0, 0.0)], grouped: false, live: false, gap: false },
+    Page { id: "servicos", icon: '\u{E9F5}', name: n!("Serviços"), cols: &[(n!("Nome"), 200.0, 1.0), (n!("Estado"), 100.0, 0.0), (n!("Começa"), 160.0, 0.1)], grouped: false, live: true, gap: true },
+    Page { id: "tarefas", icon: '\u{E787}', name: n!("Tarefas agendadas"), cols: &[(n!("Nome"), 190.0, 1.0), (n!("Estado"), 90.0, 0.0), (n!("Última vez"), 130.0, 0.0), (n!("Próxima vez"), 130.0, 0.0)], grouped: true, live: false, gap: false },
+    Page { id: "drivers", icon: '\u{E950}', name: n!("Drivers"), cols: &[(n!("Nome"), 200.0, 1.0), (n!("Estado"), 100.0, 0.0), (n!("Começa"), 160.0, 0.1)], grouped: false, live: false, gap: false },
+    Page { id: "aparelhos", icon: '\u{E772}', name: n!("Dispositivos"), cols: &[(n!("Nome"), 210.0, 1.0), (n!("Estado"), 130.0, 0.0), (n!("Fabricante"), 120.0, 0.4), (n!("Driver"), 100.0, 0.0)], grouped: true, live: false, gap: true },
+    Page { id: "impressoras", icon: '\u{E749}', name: n!("Impressoras"), cols: &[(n!("Nome"), 190.0, 1.0), (n!("Estado"), 130.0, 0.0), (n!("Tamanho"), 90.0, 0.0), ((|| ""), 90.0, 0.0)], grouped: true, live: true, gap: false },
+    Page { id: "conexoes", icon: '\u{E839}', name: n!("Conexões"), cols: &[(n!("Programa"), 130.0, 0.5), (n!("Estado"), 130.0, 0.0), (n!("Com quem"), 160.0, 0.5), (n!("Daqui"), 150.0, 0.4), (n!("Tipo"), 54.0, 0.0)], grouped: false, live: true, gap: true },
+    Page { id: "firewall", icon: '\u{EA18}', name: n!("Firewall"), cols: &[(n!("Regra"), 190.0, 1.0), (n!("Faz"), 80.0, 0.0), (n!("Estado"), 90.0, 0.0), (n!("Programa"), 120.0, 0.3), (n!("Portas"), 90.0, 0.2)], grouped: true, live: false, gap: false },
+    Page { id: "pastas", icon: '\u{E8DE}', name: n!("Compartilhadas"), cols: &[(n!("Nome"), 120.0, 0.4), (n!("Pasta"), 170.0, 1.0), (n!("Anotação"), 120.0, 0.4), (n!("Usando"), 70.0, 0.0)], grouped: true, live: false, gap: false },
+    Page { id: "hosts", icon: '\u{E774}', name: n!("Nomes da rede"), cols: &[(n!("Nome"), 170.0, 1.0), (n!("Endereço"), 130.0, 0.2), (n!("Estado"), 90.0, 0.0), (n!("Anotação"), 100.0, 0.4)], grouped: false, live: false, gap: false },
+    Page { id: "contas", icon: '\u{E77B}', name: n!("Contas"), cols: &[(n!("Nome"), 150.0, 1.0), (n!("Tipo"), 120.0, 0.0), (n!("Estado"), 100.0, 0.0), (n!("Entrou por último"), 140.0, 0.0)], grouped: false, live: false, gap: true },
+    Page { id: "certificados", icon: '\u{EB95}', name: n!("Certificados"), cols: &[(n!("Nome"), 190.0, 1.0), (n!("Quem emitiu"), 160.0, 0.6), (n!("Vale até"), 130.0, 0.0), (n!("Estado"), 80.0, 0.0)], grouped: true, live: false, gap: false },
+];
+/// As variáveis ficam numa página à parte, a última.
+const VARS: Page = Page { id: "variaveis", icon: '\u{E943}', name: n!("Variáveis"), cols: &[(n!("Nome"), 170.0, 0.4), (n!("Valor"), 200.0, 1.0)], grouped: true, live: false, gap: false };
+fn page(i: usize) -> &'static Page {
+    PAGES.get(i).unwrap_or(&VARS)
+}
+const COUNT: usize = PAGES.len() + 1;
+
+const LIVE: usize = MINE;
+const SIDE: f32 = 196.0;
+const ITEM: f32 = 33.0;
+const GAP: f32 = 9.0;
+const ROW: f32 = 34.0;
+const HEAD: f32 = 34.0;
+const TOP: f32 = BAR + 48.0;
+const FIND: usize = 0;
+const NAME: usize = 1;
+const VALUE: usize = 2;
+const NOTE: usize = 3;
+
+enum Back {
+    /// Página, pedido e o que veio.
+    Lines(usize, u64, Result<Vec<Line>>),
+    Shields([bool; 3]),
+    Done(Op, Result<()>),
+}
+/// O que está sendo escrito no painel da direita.
+struct Form {
+    title: &'static str,
+    /// O nome não muda quando é de algo que já existe.
+    fixed: bool,
+    /// O que era antes, e o que será.
+    id: String,
+    /// Uma pasta por linha.
+    list: bool,
+}
+struct Manage {
+    at: usize,
+    lines: Vec<Line>,
+    seen: Vec<Seen>,
+    /// O escolhido, pelo código: a lista muda sozinha e ele continua.
+    pick: Option<String>,
+    sort: Option<(usize, bool)>,
+    only: bool,
+    log: usize,
+    most: usize,
+    fields: [Field; 4],
+    focus: usize,
+    left: [f32; 4],
+    held: bool,
+    area: smooth_base::area::Area,
+    form: Option<Form>,
+    shields: Option<[bool; 3]>,
+    wrong: String,
+    loading: bool,
+    busy: bool,
+    turn: u64,
+    /// Quanto o painel da direita está rolado, e até onde dá.
+    down: f32,
+    deep: f32,
+    tx: Sender<Back>,
+    rx: Receiver<Back>,
+}
+impl Manage {
+    fn page(&self) -> &'static Page {
+        page(self.at)
     }
-    fn draw(&mut self, _: &mut Painter, _: &mut Ui<Act>) {}
-    fn act(&mut self, _: &mut Desk<Self>, a: Act) -> Result<()> {
-        match a {}
+    fn one(&self) -> Option<&Line> {
+        let id = self.pick.as_ref()?;
+        self.lines.iter().find(|l| l.id == *id)
+    }
+    fn load(&mut self, d: &mut Desk<Self>, quiet: bool) {
+        self.turn += 1;
+        self.loading = !quiet;
+        let (at, turn, tx, ring) = (self.at, self.turn, self.tx.clone(), d.bell());
+        let (log, only, most) = (events::LOGS[self.log], self.only, self.most);
+        std::thread::spawn(move || {
+            let id = page(at).id;
+            let r = if cfg!(debug_assertions) {
+                Ok(fake::load(id))
+            } else {
+                match id {
+                    "pc" => pc::about(),
+                    "discos" => pc::disks(),
+                    "eventos" => events::load(log, only, most),
+                    "atualizacoes" => pc::updates(),
+                    "servicos" => services::load(false),
+                    "drivers" => services::load(true),
+                    "tarefas" => tasks::load(),
+                    "aparelhos" => devices::load(),
+                    "impressoras" => prints::load(),
+                    "conexoes" => net::connections(),
+                    "firewall" => net::firewall(),
+                    "pastas" => net::shares(),
+                    "hosts" => net::hosts(),
+                    "contas" => people::users(),
+                    "certificados" => people::certs(),
+                    _ => vars::load(),
+                }
+            };
+            let _ = tx.send(Back::Lines(at, turn, r));
+            if id == "firewall" {
+                let s = if cfg!(debug_assertions) { Some([true, true, false]) } else { net::shields() };
+                if let Some(s) = s {
+                    let _ = tx.send(Back::Shields(s));
+                }
+            }
+            ring();
+        });
+    }
+    fn look(&mut self) {
+        let p = self.page();
+        let bad = self.only && p.id != "eventos";
+        let keep = |l: &Line| match p.id {
+            "servicos" | "drivers" => l.on,
+            "conexoes" | "firewall" | "tarefas" => l.on,
+            _ => matches!(l.dot, Dot::Warn | Dot::Bad),
+        };
+        self.seen = see(&self.lines, &self.fields[FIND].string(), self.sort, p.grouped, |l| !bad || keep(l));
+    }
+    /// O nome do filtro desta página, se ela tem um.
+    fn filter(&self) -> Option<&'static str> {
+        Some(match self.page().id {
+            "eventos" => tr!("Só erros e avisos"),
+            "servicos" | "drivers" => tr!("Só em execução"),
+            "conexoes" => tr!("Só conectados"),
+            "firewall" => tr!("Só ligadas"),
+            "tarefas" => tr!("Só ativas"),
+            "aparelhos" | "atualizacoes" => tr!("Só com problema"),
+            _ => return None,
+        })
+    }
+    fn go(&mut self, d: &mut Desk<Self>, i: usize) {
+        (self.at, self.sort, self.pick, self.form, self.down) = (i, None, None, None, 0.0);
+        self.only = page(i).id == "eventos";
+        self.wrong.clear();
+        self.fields[FIND].wipe();
+        self.focus = FIND;
+        self.most = 400;
+        self.lines.clear();
+        self.seen.clear();
+        d.sub = (page(i).name)().into();
+        d.jump(0.0);
+        self.load(d, false);
+    }
+    /// Os botões do que está escolhido: o que fazem e se dá agora.
+    fn does(&self) -> Vec<(Op, &'static str, char, bool)> {
+        let Some(l) = self.one() else { return vec![] };
+        let is = |s: &str| l.more.iter().any(|m| m.0.is_empty() && m.1 == s);
+        match self.page().id {
+            "servicos" => vec![(Op::Start, tr!("Iniciar"), '\u{E768}', !l.on), (Op::Stop, tr!("Parar"), '\u{E71A}', l.on), (Op::Restart, tr!("Reiniciar"), '\u{E72C}', l.on)],
+            "tarefas" => {
+                let run = is("rodando");
+                vec![if run { (Op::End, tr!("Parar"), '\u{E71A}', true) } else { (Op::Run, tr!("Rodar agora"), '\u{E768}', l.on) }, if l.on { (Op::Off, tr!("Desativar"), '\u{E733}', true) } else { (Op::On, tr!("Ativar"), '\u{E73E}', true) }]
+            }
+            "aparelhos" => vec![if l.on { (Op::Off, tr!("Desativar"), '\u{E733}', !is("fixo")) } else { (Op::On, tr!("Ativar"), '\u{E73E}', true) }],
+            "impressoras" if l.id.starts_with("doc:") => vec![(Op::CancelDoc, tr!("Cancelar"), '\u{E711}', true)],
+            "impressoras" => vec![(Op::Prefer, tr!("Usar sempre"), '\u{E735}', !l.on), if l.cells[1] == tr!("Pausada") { (Op::Resume, tr!("Continuar"), '\u{E768}', true) } else { (Op::Pause, tr!("Pausar"), '\u{E769}', true) }, (Op::Clear, tr!("Limpar a fila"), '\u{E74D}', true)],
+            "firewall" => vec![if l.on { (Op::Off, tr!("Desligar"), '\u{E733}', true) } else { (Op::On, tr!("Ligar"), '\u{E73E}', true) }],
+            "hosts" => vec![if l.on { (Op::Off, tr!("Desligar"), '\u{E733}', true) } else { (Op::On, tr!("Ligar"), '\u{E73E}', true) }, (Op::Edit, tr!("Editar"), '\u{E70F}', true), (Op::Delete, tr!("Apagar"), '\u{E74D}', true)],
+            "variaveis" => vec![(Op::Edit, tr!("Editar"), '\u{E70F}', true), (Op::Delete, tr!("Apagar"), '\u{E74D}', true)],
+            "discos" if l.on => vec![(Op::Show, tr!("Abrir"), '\u{E8E5}', true), (Op::Analyse, tr!("Ver o que ocupa"), '\u{EB05}', ops::sibling("Disk").is_some())],
+            "conexoes" => vec![(Op::Show, tr!("Mostrar o programa"), '\u{E838}', self.file().is_some())],
+            "certificados" => vec![(Op::Save, tr!("Salvar uma cópia"), '\u{E74E}', true)],
+            "atualizacoes" => vec![(Op::Web, tr!("Mais sobre isto"), '\u{E774}', self.link().is_some())],
+            "pastas" => vec![(Op::Show, tr!("Abrir"), '\u{E8E5}', self.file().is_some())],
+            _ => vec![],
+        }
+    }
+    fn fact(&self, what: &str) -> Option<&str> {
+        self.one()?.more.iter().find(|m| m.0 == what).map(|m| m.1.as_str())
+    }
+    fn file(&self) -> Option<PathBuf> {
+        self.fact(tr!("Programa")).or(self.fact(tr!("Pasta"))).map(PathBuf::from).filter(|p| p.is_absolute())
+    }
+    fn link(&self) -> Option<&str> {
+        self.fact(tr!("Mais sobre isto")).filter(|s| s.starts_with("https://") || s.starts_with("http://"))
+    }
+    /// O pedido, no jeito que `acts` entende.
+    fn order(&self, op: Op) -> Option<Vec<String>> {
+        let l = self.one();
+        let id = l.map(|l| l.id.clone()).unwrap_or_default();
+        let v = |s: &[&str]| Some(s.iter().map(|s| s.to_string()).chain([id.clone()]).collect::<Vec<_>>());
+        let name = id.split_once(':').map(|x| x.1).unwrap_or_default().to_string();
+        let printer = |what: &str| Some(vec!["impressora".to_string(), what.into(), name.clone()]);
+        match (self.page().id, op) {
+            (_, Op::Scan) => Some(vec!["aparelho".into(), "procurar".into()]),
+            _ if l.is_none() => None,
+            ("servicos", Op::Start) => v(&["servico", "iniciar"]),
+            ("servicos", Op::Stop) => v(&["servico", "parar"]),
+            ("servicos", Op::Restart) => v(&["servico", "reiniciar"]),
+            ("servicos", Op::Auto) => v(&["servico", "auto"]),
+            ("servicos", Op::Late) => v(&["servico", "depois"]),
+            ("servicos", Op::Manual) => v(&["servico", "manual"]),
+            ("servicos", Op::Never) => v(&["servico", "nunca"]),
+            ("tarefas", Op::Run) => v(&["tarefa", "rodar"]),
+            ("tarefas", Op::End) => v(&["tarefa", "parar"]),
+            ("tarefas", Op::On) => v(&["tarefa", "ligar"]),
+            ("tarefas", Op::Off) => v(&["tarefa", "desligar"]),
+            ("aparelhos", Op::On) => v(&["aparelho", "ligar"]),
+            ("aparelhos", Op::Off) => v(&["aparelho", "desligar"]),
+            ("firewall", Op::On) => v(&["regra", "ligar"]),
+            ("firewall", Op::Off) => v(&["regra", "desligar"]),
+            ("impressoras", Op::Prefer) => printer("preferir"),
+            ("impressoras", Op::Pause) => printer("pausar"),
+            ("impressoras", Op::Resume) => printer("seguir"),
+            ("impressoras", Op::Clear) => printer("limpar"),
+            ("impressoras", Op::CancelDoc) => Some(vec!["documento".into(), name]),
+            ("hosts", Op::On) => Some(vec!["host".into(), id.clone(), id.trim_start_matches(['#', ' ']).into()]),
+            ("hosts", Op::Off) => Some(vec!["host".into(), id.clone(), format!("# {id}")]),
+            ("hosts", Op::Delete) => Some(vec!["host".into(), id, String::new()]),
+            ("variaveis", Op::Delete) => Some(vec!["variavel".into(), id]),
+            _ => None,
+        }
+    }
+    fn send(&mut self, d: &mut Desk<Self>, op: Op, v: Vec<String>) {
+        if self.busy {
+            return;
+        }
+        self.busy = true;
+        self.wrong.clear();
+        let (tx, ring) = (self.tx.clone(), d.bell());
+        std::thread::spawn(move || {
+            let _ = tx.send(Back::Done(op, acts::run(&v)));
+            ring();
+        });
+    }
+    /// O que perguntar antes, quando a ação pode atrapalhar a pessoa.
+    fn warn(&self, op: Op) -> Option<(String, String, &'static str)> {
+        let l = self.one()?;
+        let n = &l.cells[0];
+        Some(match (self.page().id, op) {
+            ("servicos", Op::Stop | Op::Restart) => {
+                let more = if cfg!(debug_assertions) { vec!["Exemplo dois".to_string()] } else { services::leaning(&l.id) };
+                let s = if more.is_empty() { tr!("O que depende dele para de funcionar até ele voltar.").to_string() } else { tr!("Estes param junto: {}.", more.join(", ")) };
+                if op == Op::Stop { (tr!("Parar {}?", n), s, tr!("Parar")) } else { (tr!("Reiniciar {}?", n), s, tr!("Reiniciar")) }
+            }
+            ("servicos", Op::Never) => (tr!("Desativar {}?", n), tr!("Ele não começa mais, nem quando um programa precisar dele. Dá para voltar atrás aqui mesmo.").into(), tr!("Desativar")),
+            ("aparelhos", Op::Off) => (tr!("Desativar {}?", n), tr!("Ele para de funcionar até você ativar de novo. Cuidado com o teclado, o mouse e a tela que você está usando.").into(), tr!("Desativar")),
+            ("impressoras", Op::Clear) => (tr!("Limpar a fila de {}?", n), tr!("Os documentos que ainda não saíram não vão ser impressos.").into(), tr!("Limpar")),
+            ("firewall", Op::On) if l.cells[1] == tr!("Permite") => (tr!("Ligar esta regra?").into(), tr!("{} vai poder passar pelo firewall.", n), tr!("Ligar")),
+            ("variaveis", Op::Delete) => (tr!("Apagar {}?", n), tr!("Programas que usam esta variável podem parar de funcionar. O valor de agora: {}", l.cells[1].chars().take(200).collect::<String>()), tr!("Apagar")),
+            ("hosts", Op::Delete) => (tr!("Apagar esta linha?").into(), l.id.clone(), tr!("Apagar")),
+            _ => return None,
+        })
+    }
+    fn open(&mut self, id: String, title: &'static str, values: [&str; 3], fixed: bool) {
+        for (i, v) in values.into_iter().enumerate() {
+            self.fields[NAME + i] = Field::new(v);
+        }
+        let list = id.get(1..2) == Some(":") && vars::many(values[1]);
+        if list {
+            self.fields[VALUE] = Field::new(&values[1].split(';').filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join("\n"));
+        }
+        self.focus = if fixed { VALUE } else { NAME };
+        self.form = Some(Form { title, fixed, id, list });
+        self.area = Default::default();
+        self.wrong.clear();
+    }
+    /// Os campos do que está aberto, na ordem do Tab.
+    fn order_fields(&self) -> Vec<usize> {
+        match &self.form {
+            Some(f) if f.fixed => vec![VALUE],
+            Some(_) if self.page().id == "hosts" => vec![NAME, VALUE, NOTE],
+            Some(_) => vec![NAME, VALUE],
+            None => vec![FIND],
+        }
+    }
+    fn keep_form(&mut self, d: &mut Desk<Self>) {
+        let Some(f) = &self.form else { return };
+        let s = |i: usize| self.fields[i].string();
+        let v = if self.page().id == "hosts" {
+            let note = s(NOTE).replace('#', " ");
+            let line = format!("{} {}{}", s(VALUE).trim(), s(NAME).split_whitespace().collect::<Vec<_>>().join(" "), if note.trim().is_empty() { String::new() } else { format!(" # {}", note.trim()) });
+            if net::host(&line).is_none() {
+                self.wrong = tr!("O endereço tem de ser um IP, como 192.168.0.10, e o nome não pode ter símbolos.").into();
+                d.paint();
+                return;
+            }
+            // Uma linha desligada continua desligada depois de editada.
+            let line = if f.id.starts_with('#') { format!("# {line}") } else { line };
+            vec!["host".to_string(), f.id.clone(), line]
+        } else {
+            let name = if f.fixed { f.id.clone() } else { format!("{}{}", f.id, s(NAME).trim()) };
+            if !f.fixed && !vars::valid(&s(NAME)) {
+                self.wrong = tr!("O nome não pode ficar vazio nem ter o sinal de igual.").into();
+                d.paint();
+                return;
+            }
+            if !f.fixed && self.lines.iter().any(|l| l.id.eq_ignore_ascii_case(&name)) {
+                self.wrong = tr!("Já existe uma variável com esse nome.").into();
+                d.paint();
+                return;
+            }
+            let value = if f.list { s(VALUE).lines().map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join(";") } else { s(VALUE).replace(['\r', '\n'], " ") };
+            vec!["variavel".into(), name, value]
+        };
+        self.send(d, Op::Edit, v);
+    }
+    fn panel(&self, (w, h): (f32, f32)) -> Rect {
+        let pw = if w >= 1060.0 { 330.0 } else { 270.0 };
+        rect(w - PAD - pw, BAR, pw, h - BAR - PAD)
+    }
+    fn list(&self, size: (f32, f32)) -> Rect {
+        let x = SIDE + PAD;
+        // O computador é só para ler: sem painel ao lado.
+        let right = if self.page().id == "pc" { size.0 - PAD } else { self.panel(size).x - PAD };
+        rect(x, TOP, right - x, size.1 - TOP - PAD)
+    }
+    /// Onde fica cada coluna; as que não cabem somem, da última para a primeira.
+    fn cols(&self, w: f32) -> Vec<(f32, f32)> {
+        let c = self.page().cols;
+        let room = w - 46.0;
+        let mut n = c.len();
+        while n > 1 && c[..n].iter().map(|c| c.1).sum::<f32>() > room {
+            n -= 1;
+        }
+        // Dos eventos, o que aconteceu interessa mais que quem avisou.
+        let more = (room - c[..n].iter().map(|c| c.1).sum::<f32>()).max(0.0);
+        let parts = c[..n].iter().map(|c| c.2).sum::<f32>().max(0.01);
+        let mut x = 34.0;
+        c[..n]
+            .iter()
+            .map(|c| {
+                let w = c.1 + more * c.2 / parts;
+                x += w;
+                (x - w, w - 10.0)
+            })
+            .collect()
+    }
+    fn tall(&self) -> f32 {
+        self.seen.iter().map(|s| if matches!(s, Seen::Head(..)) { HEAD } else { ROW }).sum::<f32>() + 8.0
+    }
+    fn top(&self, n: usize) -> f32 {
+        4.0 + self.seen[..n].iter().map(|s| if matches!(s, Seen::Head(..)) { HEAD } else { ROW }).sum::<f32>()
+    }
+    fn draw_panel(&mut self, p: &mut Painter, ui: &mut Ui<Act>) {
+        let (pal, r) = (ui.pal, self.panel(ui.size));
+        ui.card(p, r);
+        let (x, w) = (r.x + 16.0, r.w - 32.0);
+        let soft = |s: &str, y: f32, p: &Painter, c| {
+            let t = p.height(s, 13.0, 450, w);
+            p.text(s, rect(x, y, w, t + 2.0), TextStyle { wrap: true, ..style(13.0, 450, c, Align::Left) });
+            t
+        };
+        if self.form.is_some() {
+            return self.draw_form(p, ui, r);
+        }
+        let Some(l) = self.one().cloned() else {
+            let mut y = r.y + 18.0;
+            if let (Some(s), "firewall") = (self.shields, self.page().id) {
+                p.text(tr!("Firewall do Windows"), rect(x, y, w, 24.0), style(16.0, 650, pal.text, Align::Left));
+                y += 36.0;
+                for (n, on) in [tr!("Rede de domínio"), tr!("Rede privada"), tr!("Rede pública")].into_iter().zip(s) {
+                    p.text(n, rect(x, y, w - 90.0, 26.0), style(13.0, 450, pal.dim, Align::Left));
+                    p.text(if on { tr!("Ligado") } else { tr!("Desligado") }, rect(x, y, w, 26.0), style(13.0, 600, if on { pal.good } else { pal.warn }, Align::Right));
+                    y += 28.0;
+                }
+                y += 14.0;
+            }
+            let s = match self.page().id {
+                "eventos" => tr!("Escolha um evento para ler tudo o que ele diz."),
+                "hosts" => tr!("Aqui um nome leva direto a um endereço, sem perguntar à internet. É o arquivo hosts do Windows."),
+                "variaveis" => tr!("Valores que os programas consultam ao abrir, como as pastas do Path."),
+                "drivers" => tr!("Programas que fazem o Windows conversar com cada peça. Aqui é só para ver."),
+                _ => tr!("Escolha um item para ver os detalhes."),
+            };
+            soft(s, y, p, pal.dim);
+            return;
+        };
+        let does = self.does();
+        // Embaixo, os botões; no meio, o que se sabe.
+        let two = |n: usize| n.div_ceil(2) as f32;
+        let service = self.page().id == "servicos";
+        let foot = if does.is_empty() { 0.0 } else { two(does.len()) * 42.0 + 10.0 } + if service { 118.0 } else { 0.0 } + if self.wrong.is_empty() { 0.0 } else { p.height(&self.wrong, 12.5, 500, w) + 14.0 };
+        let view = rect(r.x, r.y + 1.0, r.w, r.h - 2.0 - foot);
+        p.clip(view);
+        let mut y = r.y + 16.0 - self.down;
+        let name = if self.page().id == "eventos" { l.cells[0].clone() + ", " + &l.cells[1] } else { l.cells[0].clone() };
+        let t = p.height(&name, 16.0, 650, w).min(66.0);
+        p.text(&name, rect(x, y, w, t + 2.0), TextStyle { wrap: true, ..style(16.0, 650, pal.text, Align::Left) });
+        y += t + 12.0;
+        for (k, v) in l.more.iter().filter(|m| !m.0.is_empty()) {
+            p.text(k, rect(x, y, w, 16.0), style(11.5, 600, pal.faint, Align::Left));
+            y += 18.0;
+            // Um texto sem espaços, como um código comprido, também tem de caber.
+            let v = &v.chars().take(4000).collect::<String>();
+            y += soft(v, y, p, pal.text) + 12.0;
+        }
+        p.unclip();
+        self.deep = (y + self.down - view.y - view.h).max(0.0);
+        if self.down > self.deep {
+            self.down = self.deep;
+            // O escolhido tem menos texto que o de antes.
+            return self.draw_panel(p, ui);
+        }
+        if self.deep > 0.0 {
+            let all = view.h + self.deep;
+            let (th, tt) = ((view.h * view.h / all).max(24.0), view.h - 12.0);
+            p.fill(rect(r.right() - 7.0, view.y + 6.0 + (tt - th) * self.down / self.deep, 3.0, th), 1.5, pal.faint);
+        }
+        if foot > 0.0 {
+            let mut y = r.bottom() - foot;
+            p.fill(rect(r.x + 1.0, y, r.w - 2.0, 1.0), 0.0, pal.line);
+            y += 10.0;
+            if service {
+                p.text(tr!("Como começa"), rect(x, y, w, 16.0), style(11.5, 600, pal.faint, Align::Left));
+                let now = &l.cells[2];
+                let on = [tr!("Automático"), tr!("Automático, mais tarde"), tr!("Manual"), tr!("Desativado")].iter().position(|s| s == now).unwrap_or(9);
+                ui.choice(p, rect(x, y + 22.0, w, 36.0), &[(tr!("Automático"), Act::Do(Op::Auto)), (tr!("Mais tarde"), Act::Do(Op::Late))], on);
+                ui.choice(p, rect(x, y + 64.0, w, 36.0), &[(tr!("Manual"), Act::Do(Op::Manual)), (tr!("Desativado"), Act::Do(Op::Never))], on.wrapping_sub(2));
+                y += 112.0;
+            }
+            let bw = (w - 8.0) / 2.0;
+            for (i, (op, s, icon, can)) in does.iter().enumerate() {
+                let wide = does.len() % 2 == 1 && i == does.len() - 1;
+                let b = rect(x + (i % 2) as f32 * (bw + 8.0), y + (i / 2) as f32 * 42.0, if wide { w } else { bw }, 36.0);
+                self.pill(p, ui, b, *icon, s, *can && !self.busy, *op);
+            }
+            if !self.wrong.is_empty() {
+                let t = p.height(&self.wrong, 12.5, 500, w);
+                p.text(&self.wrong, rect(x, r.bottom() - t - 10.0, w, t + 2.0), TextStyle { wrap: true, ..style(12.5, 500, pal.warn, Align::Left) });
+            }
+        }
+    }
+    fn pill(&self, p: &Painter, ui: &mut Ui<Act>, r: Rect, icon: char, s: &str, can: bool, op: Op) {
+        let pal = ui.pal;
+        let ink = if can { pal.text } else { pal.faint };
+        p.fill(r, 11.0, pal.track.alpha(pal.track.a * if can { 1.0 } else { 0.5 }));
+        let tw = p.measure(s, 12.5, 600).min(r.w - 36.0);
+        let x = r.x + (r.w - tw - 22.0) / 2.0;
+        p.icon(icon, rect(x, r.y, 16.0, r.h), 13.0, ink);
+        p.text(s, rect(x + 22.0, r.y, r.right() - x - 26.0, r.h), style(12.5, 600, ink, Align::Left));
+        if can {
+            ui.round(r, 11.0, Act::Do(op));
+        }
+    }
+    fn draw_form(&mut self, p: &mut Painter, ui: &mut Ui<Act>, r: Rect) {
+        let pal = ui.pal;
+        let (x, w) = (r.x + 16.0, r.w - 32.0);
+        let Some(f) = &self.form else { return };
+        let (host, list) = (self.page().id == "hosts", f.list);
+        p.text(f.title, rect(x, r.y + 14.0, w, 24.0), style(16.0, 650, pal.text, Align::Left));
+        let mut y = r.y + 50.0;
+        let label = |p: &Painter, s: &str, y: f32| p.text(s, rect(x + 2.0, y, w, 16.0), style(11.5, 600, pal.faint, Align::Left));
+        if f.fixed {
+            p.text(f.id.get(2..).unwrap_or_default(), rect(x, y - 6.0, w, 22.0), style(13.5, 600, pal.accent, Align::Left));
+            y += 24.0;
+        } else {
+            label(p, tr!("Nome"), y);
+            self.left[NAME] = ui.field(p, rect(x, y + 20.0, w, 38.0), '\0', if host { "impressora.casa" } else { "" }, &self.fields[NAME], self.focus == NAME, Act::Field(NAME));
+            y += 70.0;
+        }
+        label(p, if list { tr!("Uma pasta por linha") } else if host { tr!("Endereço") } else { tr!("Valor") }, y);
+        if list {
+            let a = rect(x, y + 20.0, w, r.bottom() - y - 20.0 - 60.0 - if self.wrong.is_empty() { 0.0 } else { 40.0 });
+            p.fill(a, 11.0, pal.well);
+            p.stroke(a, 11.0, 1.4, pal.accent.alpha(0.85));
+            ui.text(a, Act::Field(VALUE));
+            let c = self.area.draw(p, &pal, a.inset(10.0, 8.0), &self.fields[VALUE], true);
+            ui.caret = c;
+            y = a.bottom();
+        } else {
+            self.left[VALUE] = ui.field(p, rect(x, y + 20.0, w, 38.0), '\0', if host { "192.168.0.10" } else { "" }, &self.fields[VALUE], self.focus == VALUE, Act::Field(VALUE));
+            y += 70.0;
+            if host {
+                label(p, tr!("Anotação"), y);
+                self.left[NOTE] = ui.field(p, rect(x, y + 20.0, w, 38.0), '\0', tr!("Se quiser"), &self.fields[NOTE], self.focus == NOTE, Act::Field(NOTE));
+                y += 70.0;
+            }
+        }
+        if !self.wrong.is_empty() {
+            let t = p.height(&self.wrong, 12.5, 500, w);
+            p.text(&self.wrong, rect(x, y + 4.0, w, t + 2.0), TextStyle { wrap: true, ..style(12.5, 500, pal.warn, Align::Left) });
+        }
+        let (bw, y) = ((w - 8.0) / 2.0, r.bottom() - 52.0);
+        ui.button(p, rect(x, y, bw, 38.0), tr!("Cancelar"), Tone::Plain, Act::Leave);
+        ui.button(p, rect(x + bw + 8.0, y, bw, 38.0), if self.busy { tr!("Guardando…") } else { tr!("Guardar") }, Tone::Accent, Act::Keep);
+    }
+    fn step(&mut self, d: &mut Desk<Self>, by: isize) -> Result<()> {
+        let rows: Vec<usize> = (0..self.seen.len()).filter(|i| matches!(self.seen[*i], Seen::Row(_))).collect();
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let now = rows.iter().position(|i| matches!(self.seen[*i], Seen::Row(r) if Some(&self.lines[r].id) == self.pick.as_ref()));
+        let to = now.map_or(0, |n| n.saturating_add_signed(by).min(rows.len() - 1));
+        let n = rows[to];
+        self.act(d, Act::Pick(n))?;
+        let (y, h) = (self.top(n), self.list(d.size).h - HEAD);
+        let at = d.unrolled();
+        // O nome do grupo aparece junto com o primeiro dele.
+        let up = if to == 0 { 0.0 } else { y - HEAD };
+        if up < at {
+            d.jump(up.max(0.0));
+        } else if y + ROW + 8.0 > at + h {
+            d.jump(y + ROW + 8.0 - h);
+        }
+        Ok(())
+    }
+    fn text(&self) -> String {
+        let c: Vec<&str> = self.page().cols.iter().map(|c| (c.0)()).collect();
+        table::export(&c, &self.lines, &self.seen)
     }
 }
+impl Program for Manage {
+    type Act = Act;
+    const ABOUT: About = About { class: "SmoothManage", name: "Gerenciar", folder: "Smooth Manage", icon: '\u{E912}', size: (1240.0, 760.0), min: (800.0, 660.0) };
+    fn new(d: &mut Desk<Self>) -> Result<Self> {
+        let (tx, rx) = channel();
+        let want = std::env::args().nth(1).or_else(|| d.saved("pagina").map(str::to_string)).unwrap_or_default();
+        let at = (0..COUNT).find(|i| page(*i).id == want.trim_start_matches("--")).unwrap_or(0);
+        let mut m = Manage { at, lines: vec![], seen: vec![], pick: None, sort: None, only: false, log: 0, most: 400, fields: Default::default(), focus: FIND, left: [0.0; 4], held: false, area: Default::default(), form: None, shields: None, wrong: String::new(), loading: true, busy: false, turn: 0, down: 0.0, deep: 0.0, tx, rx };
+        m.go(d, at);
+        d.timer(LIVE, 4000);
+        Ok(m)
+    }
+    fn draw(&mut self, p: &mut Painter, ui: &mut Ui<Act>) {
+        let pal = ui.pal;
+        let mut y = BAR + 2.0;
+        for i in 0..COUNT {
+            let g = page(i);
+            if g.gap {
+                y += GAP;
+            }
+            let r = rect(PAD, y, SIDE - PAD, ITEM - 2.0);
+            let on = i == self.at;
+            if on {
+                p.fill(r, 10.0, pal.accent.alpha(0.2));
+            }
+            p.icon(g.icon, rect(r.x + 8.0, r.y, 20.0, r.h), 14.0, if on { pal.accent } else { pal.dim });
+            p.text((g.name)(), rect(r.x + 38.0, r.y, r.w - 44.0, r.h), style(13.0, if on { 600 } else { 500 }, if on { pal.text } else { pal.dim }, Align::Left));
+            ui.round(r, 10.0, Act::Page(i));
+            y += ITEM;
+        }
+        let g = self.page();
+        let l = self.list(ui.size);
+        // Da direita para a esquerda, o que cabe ao lado da procura.
+        let mut x = l.right();
+        x -= 38.0;
+        ui.icon(p, rect(x, BAR + 3.0, 36.0, 36.0), '\u{E712}', false, tr!("Mais"), Act::Menu);
+        x -= 40.0;
+        ui.icon(p, rect(x, BAR + 3.0, 36.0, 36.0), '\u{E72C}', self.loading, tr!("Ler de novo (F5)"), Act::Fresh);
+        if matches!(g.id, "hosts" | "variaveis") {
+            x -= 40.0;
+            ui.icon(p, rect(x, BAR + 3.0, 36.0, 36.0), '\u{E710}', false, tr!("Nova (Ctrl+N)"), Act::Do(Op::NewMine));
+        }
+        if g.id == "aparelhos" {
+            x -= 40.0;
+            ui.icon(p, rect(x, BAR + 3.0, 36.0, 36.0), '\u{E9F3}', false, tr!("Procurar aparelhos novos"), Act::Do(Op::Scan));
+        }
+        if let Some(s) = self.filter() {
+            let tw = p.measure(s, 12.5, 550);
+            // Sem lugar para o nome, fica só o desenho com a explicação.
+            if l.w > 420.0 + tw {
+                x -= tw + 60.0;
+                ui.switch(p, x, BAR + 9.0, self.only, Act::Only);
+                p.text(s, rect(x + 52.0, BAR + 3.0, tw + 4.0, 36.0), style(12.5, 550, pal.dim, Align::Left));
+                x -= 6.0;
+            } else {
+                x -= 40.0;
+                ui.icon(p, rect(x, BAR + 3.0, 36.0, 36.0), '\u{E71C}', self.only, s, Act::Only);
+            }
+        }
+        self.left[FIND] = ui.field(p, rect(l.x, BAR + 3.0, (x - l.x - 8.0).min(360.0), 36.0), '\u{E721}', tr!("Procurar"), &self.fields[FIND], self.focus == FIND && self.form.is_none(), Act::Find);
+        ui.card(p, l);
+        let mut under = l.y;
+        if g.id == "eventos" {
+            ui.choice(p, rect(l.x + 8.0, l.y + 8.0, l.w - 16.0, 34.0), &[(tr!("Sistema"), Act::Log(0)), (tr!("Programas"), Act::Log(1)), (tr!("Instalação"), Act::Log(2)), (tr!("Segurança"), Act::Log(3))], self.log);
+            under += 44.0;
+        }
+        if g.id != "pc" {
+            for (i, (x, w)) in self.cols(l.w).into_iter().enumerate() {
+                let s = (g.cols[i].0)();
+                let on = self.sort.filter(|s| s.0 == i);
+                let r = rect(l.x + x, under + 2.0, w, HEAD - 4.0);
+                p.text(s, r, style(12.0, 600, if on.is_some() { pal.accent } else { pal.faint }, Align::Left));
+                if let Some((_, down)) = on {
+                    p.icon(if down { '\u{E70D}' } else { '\u{E70E}' }, rect(r.x + p.measure(s, 12.0, 600) + 6.0, r.y, 12.0, r.h), 9.0, pal.accent);
+                }
+                ui.round(rect(r.x - 8.0, r.y + 2.0, r.w + 6.0, r.h - 4.0), 8.0, Act::Sort(i));
+            }
+            p.fill(rect(l.x + 1.0, under + HEAD - 1.0, l.w - 2.0, 1.0), 0.0, pal.line);
+        }
+        if self.seen.is_empty() {
+            let s = if self.loading { tr!("Lendo…") } else if !self.wrong.is_empty() && self.lines.is_empty() { &self.wrong } else if self.lines.is_empty() { tr!("Nada por aqui.") } else { tr!("Nada com esse nome ou esse filtro.") };
+            let w = (l.w - 60.0).min(420.0);
+            let t = p.height(s, 13.5, 500, w);
+            p.text(s, rect(l.cx() - w / 2.0, l.cy() - t / 2.0, w, t + 2.0), TextStyle { wrap: true, ..style(13.5, 500, pal.dim, Align::Center) });
+        }
+        if g.id != "pc" {
+            self.draw_panel(p, ui);
+        }
+    }
+    fn body(&mut self, size: (f32, f32)) -> Option<(Rect, f32)> {
+        let l = self.list(size);
+        let up = match self.page().id {
+            "pc" => 1.0,
+            "eventos" => HEAD + 44.0,
+            _ => HEAD,
+        };
+        Some((rect(l.x + 1.0, l.y + up, l.w - 2.0, l.h - up - 1.0), self.tall()))
+    }
+    fn draw_body(&mut self, p: &mut Painter, ui: &mut Ui<Act>) {
+        let (pal, w) = (ui.pal, ui.size.0);
+        let (cols, pc) = (self.cols(w + 2.0), self.page().id == "pc");
+        let mut y = 4.0;
+        for (n, s) in self.seen.iter().enumerate() {
+            let high = if matches!(s, Seen::Head(..)) { HEAD } else { ROW };
+            let r = rect(5.0, y, w - 10.0, high);
+            y += high;
+            if !p.sees(r) {
+                continue;
+            }
+            match s {
+                Seen::Head(s, c) => {
+                    p.text(s, rect(r.x + 11.0, r.y + 6.0, r.w - 70.0, r.h - 6.0), style(12.5, 650, pal.accent, Align::Left));
+                    if !pc {
+                        p.text(&c.to_string(), rect(r.x, r.y + 6.0, r.w - 12.0, r.h - 6.0), style(12.0, 500, pal.faint, Align::Right));
+                    }
+                }
+                Seen::Row(i) => {
+                    let l = &self.lines[*i];
+                    if self.pick.as_ref() == Some(&l.id) {
+                        p.fill(r.inset(0.0, 1.0), 9.0, pal.accent.alpha(0.2));
+                    }
+                    let c = match l.dot {
+                        Dot::None => None,
+                        Dot::Good => Some(pal.good),
+                        Dot::Off => Some(pal.faint),
+                        Dot::Warn => Some(pal.warn),
+                        Dot::Bad => Some(pal.bad),
+                    };
+                    if let Some(c) = c {
+                        p.circle(r.x + 15.0, r.cy(), 4.0, c);
+                    }
+                    for (i, (x, w)) in cols.iter().enumerate() {
+                        let first = if pc { i == 1 } else { i == 0 };
+                        p.text(l.cells.get(i).map(String::as_str).unwrap_or_default(), rect(x - 1.0, r.y, *w, r.h), style(13.0, if first { 550 } else { 450 }, if first { pal.text } else { pal.dim }, Align::Left));
+                    }
+                    ui.round(r.inset(0.0, 1.0), 9.0, Act::Pick(n));
+                }
+            }
+        }
+    }
+    fn drag(&mut self, d: &mut Desk<Self>, a: Act, at: (f32, f32), end: bool) -> Result<()> {
+        let n = match a {
+            Act::Find => FIND,
+            Act::Field(n) => n,
+            _ => return Ok(()),
+        };
+        if self.focus != n {
+            self.focus = n;
+        }
+        let f = &mut self.fields[n];
+        let i = if self.form.as_ref().is_some_and(|f| f.list) && n == VALUE { self.area.at(at, f) } else { d.gfx.shared.char_at(&f.string(), 13.0, 400, at.0 - self.left[n]) };
+        if self.held {
+            f.caret = i;
+        } else {
+            f.mark(i, i);
+        }
+        self.held = !end;
+        d.paint();
+        Ok(())
+    }
+    fn act(&mut self, d: &mut Desk<Self>, a: Act) -> Result<()> {
+        match a {
+            Act::Page(i) => self.go(d, i),
+            Act::Sort(i) => {
+                self.sort = match self.sort {
+                    Some((c, false)) if c == i => Some((i, true)),
+                    Some((c, true)) if c == i => None,
+                    _ => Some((i, false)),
+                };
+                self.look();
+            }
+            Act::Pick(n) => {
+                if let Some(Seen::Row(i)) = self.seen.get(n) {
+                    let id = self.lines[*i].id.clone();
+                    if self.pick.as_ref() != Some(&id) {
+                        self.wrong.clear();
+                        self.down = 0.0;
+                    }
+                    self.pick = Some(id);
+                    self.form = None;
+                    self.focus = FIND;
+                }
+            }
+            Act::Find => self.focus = FIND,
+            Act::Field(i) => self.focus = i,
+            Act::Only => {
+                self.only = !self.only;
+                d.jump(0.0);
+                if self.page().id == "eventos" { self.load(d, false) } else { self.look() }
+            }
+            Act::Log(i) => {
+                (self.log, self.pick, self.most) = (i, None, 400);
+                self.lines.clear();
+                self.seen.clear();
+                self.wrong.clear();
+                d.jump(0.0);
+                self.load(d, false);
+            }
+            Act::More => {
+                self.most *= 5;
+                self.load(d, false);
+            }
+            Act::Fresh => self.load(d, false),
+            Act::Copy => {
+                if let Some(l) = self.one() {
+                    let s = if self.page().id == "pc" { l.cells.join(": ") } else { std::iter::once(l.cells.join("\t")).chain(l.more.iter().filter(|m| !m.0.is_empty()).map(|m| format!("{}: {}", m.0, m.1))).collect::<Vec<_>>().join("\r\n") };
+                    if ops::put_text(d.hwnd, &s).is_ok() {
+                        d.say(tr!("Copiado"));
+                    }
+                }
+            }
+            Act::CopyAll => {
+                if ops::put_text(d.hwnd, &self.text()).is_ok() {
+                    d.say(tr!("Lista copiada"));
+                }
+            }
+            Act::Export => {
+                let (s, name) = (self.text(), (self.page().name)().to_string());
+                d.modal(move |h| pick::save(h, &[(tr!("Texto"), "*.txt")], "txt", &name).map(|p| std::fs::write(p, format!("\u{feff}{s}"))), |_, d, r| {
+                    match r {
+                        Some(Ok(())) => d.say(tr!("Lista salva")),
+                        Some(Err(_)) => d.say(tr!("Não deu para salvar")),
+                        None => {}
+                    }
+                    Ok(())
+                });
+            }
+            Act::Menu => {
+                let i = |icon, text, keys, on, act| Row::Item(Item { icon, text, keys, on, red: false, act });
+                let mut v = vec![i('\u{E8C8}', tr!("Copiar o escolhido"), "Ctrl+C", self.pick.is_some(), Act::Copy), i('\u{E8C8}', tr!("Copiar a lista"), "Ctrl+Shift+C", !self.seen.is_empty(), Act::CopyAll), i('\u{E74E}', tr!("Salvar a lista"), "Ctrl+S", !self.seen.is_empty(), Act::Export)];
+                match self.page().id {
+                    "eventos" => v.extend([Row::Line, i('\u{E81C}', tr!("Mostrar os mais antigos"), "", self.lines.len() >= self.most, Act::More)]),
+                    "variaveis" => v.extend([Row::Line, i('\u{E710}', tr!("Nova variável sua"), "Ctrl+N", true, Act::Do(Op::NewMine)), i('\u{E710}', tr!("Nova variável do computador"), "", true, Act::Do(Op::NewAll))]),
+                    _ => {}
+                }
+                let l = self.list(d.size);
+                return d.menu((l.right() - 20.0, BAR + 42.0), &v);
+            }
+            Act::Do(op) => return self.want(d, op),
+            Act::Sure(op) => {
+                if let Some(v) = self.order(op) {
+                    self.send(d, op, v);
+                }
+            }
+            Act::Keep if !self.busy => self.keep_form(d),
+            Act::Keep => {}
+            Act::Leave => {
+                self.form = None;
+                self.focus = FIND;
+                self.wrong.clear();
+            }
+        }
+        d.paint();
+        Ok(())
+    }
+    fn event(&mut self, d: &mut Desk<Self>, e: Ev) -> Result<()> {
+        let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
+        let list = self.form.as_ref().is_some_and(|f| f.list) && self.focus == VALUE;
+        let order = self.order_fields();
+        match e {
+            Ev::Timer(LIVE) => {
+                // Só quando a janela está à vista.
+                if self.page().live && !self.loading && !self.busy && self.form.is_none() && win::seen(d.hwnd) && !unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(d.hwnd).as_bool() } {
+                    self.load(d, true);
+                }
+                return Ok(());
+            }
+            Ev::Wake => {
+                while let Ok(b) = self.rx.try_recv() {
+                    self.back(d, b);
+                }
+            }
+            Ev::Wheel(n, _, _) => {
+                if list {
+                    self.area.wheel(n);
+                } else {
+                    self.down = (self.down - n as f32 / 120.0 * 60.0).clamp(0.0, self.deep);
+                }
+            }
+            Ev::Menu(x, y) => {
+                let at = (x as f32 / d.k, y as f32 / d.k);
+                let l = self.list(d.size);
+                if self.pick.is_none() || !l.contains(at.0, at.1) {
+                    return Ok(());
+                }
+                let mut v: Vec<Row<Act>> = self.does().into_iter().map(|(op, text, icon, on)| Row::Item(Item { icon, text, keys: "", on: on && !self.busy, red: op == Op::Delete, act: Act::Do(op) })).collect();
+                if !v.is_empty() {
+                    v.push(Row::Line);
+                }
+                v.push(Row::Item(Item { icon: '\u{E8C8}', text: tr!("Copiar"), keys: "Ctrl+C", on: true, red: false, act: Act::Copy }));
+                return d.menu(at, &v);
+            }
+            Ev::Right(x, y) => {
+                // O botão direito também escolhe.
+                let (x, y) = (x as f32 / d.k, y as f32 / d.k);
+                let Some((r, _)) = self.body(d.size) else { return Ok(()) };
+                if r.contains(x, y) {
+                    let to = y - r.y + d.unrolled();
+                    if let Some(n) = (0..self.seen.len()).find(|n| to < self.top(*n) + if matches!(self.seen[*n], Seen::Head(..)) { HEAD } else { ROW }) {
+                        return self.act(d, Act::Pick(n));
+                    }
+                }
+                return Ok(());
+            }
+            Ev::Char(c) if !(ctrl && !win::held(VK_MENU)) && (!c.is_control() || c == '\r' && list) => {
+                self.fields[self.focus].insert(&if c == '\r' { '\n' } else { c }.to_string());
+                self.area.follow = list;
+                self.typed(d);
+            }
+            Ev::Double(..) if self.form.is_none() && self.focus == FIND && matches!(self.page().id, "hosts" | "variaveis") && self.pick.is_some() && d.mouse.is_some_and(|m| self.list(d.size).contains(m.0, m.1)) => return self.want(d, Op::Edit),
+            Ev::Double(..) if !list => self.fields[self.focus].mark_all(),
+            Ev::Key(k) => {
+                let k = VIRTUAL_KEY(k);
+                match k {
+                    VK_F5 => self.load(d, false),
+                    VK_F if ctrl => {
+                        self.form = None;
+                        self.focus = FIND;
+                        self.fields[FIND].mark_all();
+                    }
+                    VK_N if ctrl && matches!(self.page().id, "hosts" | "variaveis") => return self.want(d, Op::NewMine),
+                    VK_S if ctrl && self.form.is_some() => return self.act(d, Act::Keep),
+                    VK_S if ctrl => return self.act(d, Act::Export),
+                    VK_C if ctrl && shift => return self.act(d, Act::CopyAll),
+                    VK_C if ctrl && self.fields[self.focus].marked().is_empty() => return self.act(d, Act::Copy),
+                    VK_ESCAPE if self.form.is_some() => return self.act(d, Act::Leave),
+                    VK_ESCAPE if !self.fields[FIND].is_empty() => {
+                        self.fields[FIND].wipe();
+                        self.look();
+                    }
+                    VK_ESCAPE => self.pick = None,
+                    VK_TAB if ctrl => return self.act(d, Act::Page((self.at + if shift { COUNT - 1 } else { 1 }) % COUNT)),
+                    VK_TAB if order.len() > 1 => {
+                        let i = order.iter().position(|i| *i == self.focus).unwrap_or(0);
+                        self.focus = order[(i + if shift { order.len() - 1 } else { 1 }) % order.len()];
+                        if !(self.focus == VALUE && self.form.as_ref().is_some_and(|f| f.list)) {
+                            self.fields[self.focus].mark_all();
+                        }
+                    }
+                    VK_RETURN if self.form.is_some() && (!list || ctrl) => return self.act(d, Act::Keep),
+                    VK_RETURN if self.pick.is_some() && self.form.is_none() => {
+                        if let Some((op, ..)) = self.does().into_iter().find(|x| x.3 && x.0 == Op::Edit) {
+                            return self.want(d, op);
+                        }
+                    }
+                    VK_DELETE if self.form.is_none() && self.fields[FIND].is_empty() && self.does().iter().any(|x| x.0 == Op::Delete) => return self.want(d, Op::Delete),
+                    VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT if self.form.is_none() => {
+                        let n = if matches!(k, VK_UP | VK_DOWN) { 1 } else { ((self.list(d.size).h - HEAD) / ROW) as isize - 1 };
+                        return self.step(d, if matches!(k, VK_UP | VK_PRIOR) { -n } else { n });
+                    }
+                    VK_UP | VK_DOWN | VK_PRIOR | VK_NEXT if list => self.area.step(&mut self.fields[VALUE], k, shift),
+                    VK_V if ctrl => {
+                        let t = ops::text().unwrap_or_default().replace("\r\n", "\n");
+                        let t: String = t.chars().filter(|c| !c.is_control() || list && *c == '\n').take(20_000).collect();
+                        self.fields[self.focus].insert(&t);
+                        self.area.follow = list;
+                        self.typed(d);
+                    }
+                    VK_C | VK_X if ctrl => {
+                        let t = self.fields[self.focus].marked();
+                        if !t.is_empty() && ops::put_text(d.hwnd, &t).is_ok() && k == VK_X {
+                            self.fields[self.focus].insert("");
+                            self.typed(d);
+                        }
+                    }
+                    _ => match self.fields[self.focus].key(k, ctrl, shift) {
+                        Did::Nothing => return Ok(()),
+                        _ => {
+                            self.area.follow = list;
+                            self.typed(d);
+                        }
+                    },
+                }
+            }
+            _ => return Ok(()),
+        }
+        d.paint();
+        Ok(())
+    }
+    fn keep(&self) -> Vec<(&'static str, String)> {
+        vec![("pagina", self.page().id.into())]
+    }
+}
+impl Manage {
+    fn typed(&mut self, d: &mut Desk<Self>) {
+        if self.focus == FIND && self.form.is_none() {
+            self.look();
+            d.jump(0.0);
+        } else {
+            self.wrong.clear();
+        }
+    }
+    fn want(&mut self, d: &mut Desk<Self>, op: Op) -> Result<()> {
+        if self.busy {
+            return Ok(());
+        }
+        let id = self.pick.clone().unwrap_or_default();
+        let cell = |i: usize| self.one().and_then(|l| l.cells.get(i)).cloned().unwrap_or_default();
+        match (self.page().id, op) {
+            ("hosts", Op::NewMine) => self.open(String::new(), tr!("Novo nome"), ["", "", ""], false),
+            ("hosts", Op::Edit) => {
+                let (n, ip, note) = (cell(0), cell(1), cell(3));
+                self.open(id, tr!("Editar o nome"), [&n, &ip, &note], false);
+            }
+            ("variaveis", Op::NewMine) => self.open("u:".into(), tr!("Nova variável sua"), ["", "", ""], false),
+            ("variaveis", Op::NewAll) => self.open("s:".into(), tr!("Nova variável do computador"), ["", "", ""], false),
+            ("variaveis", Op::Edit) => {
+                let v = cell(1);
+                self.open(id, tr!("Editar a variável"), ["", &v, ""], true);
+            }
+            (_, Op::Show) => {
+                if let Some(p) = self.file() {
+                    if p.is_dir() { ops::open_in("Files", &p) } else { ops::reveal(&p) }
+                } else if self.page().id == "discos" {
+                    ops::open_in("Files", Path::new(&id));
+                }
+            }
+            (_, Op::Analyse) => ops::open_in("Disk", Path::new(&id)),
+            (_, Op::Web) => {
+                if let Some(u) = self.link() {
+                    ops::browse(u);
+                }
+            }
+            (_, Op::Save) => {
+                let name: String = cell(0).chars().filter(|c| ops::allowed(*c)).collect();
+                d.modal(move |h| pick::save(h, &[(tr!("Certificado"), "*.cer")], "cer", &name).map(|p| people::bytes(&id).is_some_and(|b| std::fs::write(p, b).is_ok())), |_, d, r| {
+                    match r {
+                        Some(true) => d.say(tr!("Cópia salva")),
+                        Some(false) => d.say(tr!("Não deu para salvar")),
+                        None => {}
+                    }
+                    Ok(())
+                });
+            }
+            // Já é assim.
+            ("servicos", Op::Auto | Op::Late | Op::Manual | Op::Never) if cell(2) == [tr!("Automático"), tr!("Automático, mais tarde"), tr!("Manual"), tr!("Desativado")][op as usize - Op::Auto as usize] => {}
+            _ => match self.warn(op) {
+                Some((t, s, yes)) => return d.ask(t, s, vec![Reply { text: yes, tone: Tone::Red, act: Some(Act::Sure(op)) }, Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None }]),
+                None => {
+                    if let Some(v) = self.order(op) {
+                        self.send(d, op, v);
+                    }
+                }
+            },
+        }
+        d.paint();
+        Ok(())
+    }
+    fn back(&mut self, d: &mut Desk<Self>, b: Back) {
+        match b {
+            Back::Lines(at, turn, r) if at == self.at && turn == self.turn => {
+                self.loading = false;
+                match r {
+                    Ok(v) => self.lines = v,
+                    Err(e) => {
+                        let shut = e.code() == windows::Win32::Foundation::E_ACCESSDENIED;
+                        self.wrong = if shut { tr!("Só o administrador pode ler isto.").into() } else { e.message() };
+                        self.lines.clear();
+                    }
+                }
+                self.look();
+                if self.one().is_none() {
+                    self.pick = None;
+                }
+                let bad = self.lines.iter().filter(|l| matches!(l.dot, Dot::Warn | Dot::Bad)).count();
+                d.sub = format!("{}, {}", (self.page().name)(), if self.lines.len() == 1 { tr!("1 item").to_string() } else { tr!("{} itens", self.lines.len()) });
+                if bad > 0 && matches!(self.page().id, "aparelhos" | "servicos" | "discos" | "variaveis") {
+                    d.sub += &format!(", {}", if bad == 1 { tr!("1 com problema").to_string() } else { tr!("{} com problema", bad) });
+                }
+            }
+            Back::Lines(..) => {}
+            Back::Shields(s) => self.shields = Some(s),
+            Back::Done(op, r) => {
+                self.busy = false;
+                match r {
+                    Ok(()) => {
+                        d.say(match op {
+                            Op::Scan => tr!("Procura feita"),
+                            Op::Delete => tr!("Apagado"),
+                            Op::Edit => tr!("Guardado"),
+                            _ => tr!("Feito"),
+                        });
+                        if op == Op::Edit {
+                            self.form = None;
+                            self.focus = FIND;
+                        }
+                        self.load(d, true);
+                    }
+                    // A pessoa mudou de ideia quando o Windows pediu a permissão.
+                    Err(e) if acts::refused(&e) => d.say(tr!("Nada mudou")),
+                    Err(e) => self.wrong = tr!("Não deu certo: {}", e.message()),
+                }
+            }
+        }
+    }
+}
+
 fn main() {
-    shell::run::<App>();
+    let v: Vec<String> = std::env::args().skip(1).collect();
+    if v.first().is_some_and(|s| s == acts::DO) {
+        std::process::exit(acts::serve(&v[1..]));
+    }
+    shell::run::<Manage>();
 }
