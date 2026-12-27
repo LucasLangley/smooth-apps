@@ -2927,7 +2927,7 @@ impl App {
                 self.commit()
             }
             // Só os outros programas usam.
-            Ev::Alt(_) | Ev::Drop | Ev::Tray(_) | Ev::Scrolled | Ev::Covered | Ev::Hot(_) => Ok(()),
+            Ev::Alt(_) | Ev::Drop | Ev::Tray(_) | Ev::Scrolled | Ev::Covered | Ev::Hot(_) | Ev::Dial(..) => Ok(()),
             Ev::Settings => {
                 let t = theme::read();
                 let same = t.pal == self.theme.pal && t.motion == self.theme.motion && t.glass == self.theme.glass && t.font == self.theme.font;

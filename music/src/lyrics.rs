@@ -113,13 +113,26 @@ fn found(o: &JsonObject) -> Found {
 fn get(url: &str) -> Option<String> {
     net::fetch(url, 2 << 20, |_| true).ok().map(|b| String::from_utf8_lossy(&b).into_owned())
 }
-/// Das respostas, a que é a mesma música: mesmo nome, um dos artistas e, com tempos, a mesma duração.
+/// O nome sem o que é do vídeo e sem os convidados: "Nome (part. Alguém)" e "Nome" são a mesma música.
+fn whole(title: &str) -> String {
+    let t = bare(title);
+    let guest = |i: usize| ["feat.", "feat ", "ft.", "ft ", "part.", "part ", "with ", "com "].iter().any(|w| t[i + 1..].to_lowercase().starts_with(w));
+    match t.find(['(', '[']).filter(|i| *i > 0 && guest(*i)) {
+        Some(i) => plainly(&t[..i]),
+        None => plainly(&t),
+    }
+}
+/// Das respostas, a que é a mesma música: mesmo nome, um dos artistas e, com tempos, a mesma duração. Sem tempos a duração
+/// pode ser outra, que é a do clipe, mas aí o nome tem de ser o mesmo por inteiro: "Nome" e "Nome (Outra coisa)" podem ser
+/// duas músicas do mesmo artista.
 fn choose(all: Vec<Found>, title: &str, who: &[String], len: f64) -> Option<Words> {
     let want = plainly(&core(title));
     let names: Vec<String> = who.iter().map(|w| plainly(w)).filter(|w| !w.is_empty()).collect();
     let mut same: Vec<Found> = all.into_iter().filter(|f| plainly(&core(&f.title)) == want && names.iter().any(|n| plainly(&f.who).contains(n.as_str()))).collect();
     same.sort_by(|a, b| (a.len - len).abs().total_cmp(&(b.len - len).abs()));
-    same.iter().filter(|f| (f.len - len).abs() <= 3.0).find_map(|f| timed(&f.timed, f.len)).or_else(|| same.iter().find_map(|f| Words::plain(&f.plain, "LRCLIB")))
+    let near = |f: &&Found| (f.len - len).abs() <= 3.0;
+    let name = whole(title);
+    same.iter().filter(near).find_map(|f| timed(&f.timed, f.len)).or_else(|| same.iter().filter(|f| near(f) || whole(&f.title) == name).find_map(|f| Words::plain(&f.plain, "LRCLIB")))
 }
 /// Pergunta ao LRCLIB. Vão o nome da música, os artistas e a duração, e mais nada.
 pub fn ask(title: &str, who: &[String], len: f64) -> Option<Words> {
@@ -172,5 +185,16 @@ mod tests {
         assert_eq!(pick(vec![f("Maré Alta", "Ana Prado", 230.0), f("Maré alta (feat. Caio)", "ana prado", 201.0)]).unwrap().len, 201.0);
         // Outra gravação: a letra serve, os tempos não.
         assert!(!pick(vec![f("Maré Alta", "Ana Prado", 260.0)]).unwrap().timed);
+        assert!(pick(vec![f("Maré Alta (part. Caio)", "Ana Prado", 260.0)]).is_some());
+        // Quase o mesmo nome e outra duração: é outra música.
+        assert!(pick(vec![f("Maré Alta (Um Filme) - Ondas", "Ana Prado", 205.0), f("Maré Alta, Ondas", "Ana Prado", 200.0), f("Maré Alta (Party)", "Ana Prado", 260.0)]).is_none());
+    }
+    /// Pergunta de verdade ao LRCLIB: `cargo test -p smooth-music -- --ignored homonima`.
+    #[test]
+    #[ignore]
+    fn homonima_de_verdade() {
+        let who = s(&["M4rkim"]);
+        assert!(ask("BEELZEBUB", &who, 283.0).is_none(), "a de 2026 não tem letra lá, e a de 2023 é outra");
+        assert!(ask("Beelzebub, Moscas", &who, 280.0).unwrap().timed);
     }
 }

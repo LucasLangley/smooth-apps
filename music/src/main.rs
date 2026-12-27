@@ -515,6 +515,7 @@ impl Music {
         }
     }
     fn send_volume(&self) {
+        win::dial(self.volume, self.mute);
         // O ouvido não é linear: a metade do botão deve soar como metade.
         self.web.send(Do::Volume((self.volume * self.volume * 100.0).round() as u32, self.mute));
     }
@@ -1215,6 +1216,7 @@ impl Program for Music {
         };
         d.free = 300.0;
         d.timer(TICK, 1000);
+        win::dial(s.volume, s.mute);
         s.begin(d, false);
         Ok(s)
     }
@@ -1779,6 +1781,12 @@ impl Program for Music {
                     self.send_volume();
                     d.paint();
                 }
+                Ok(())
+            }
+            Ev::Dial(v, mute) => {
+                (self.volume, self.mute) = (v, mute);
+                self.send_volume();
+                d.paint();
                 Ok(())
             }
             Ev::Char(c) if self.focus && !c.is_control() && !(win::held(VK_CONTROL) && !win::held(VK_MENU)) => {

@@ -805,6 +805,7 @@ Quem toca é a página oficial do YouTube Music, com a sua conta, escondida e se
 - Clique na capa, embaixo, para ver a música em tela grande. Ao lado ficam **A seguir**, com a fila, e **Letra**.
 - Em cima da capa, escolha entre **Só música** e **Vídeo**. Com o vídeo, F11 ou dois cliques nele abrem a tela cheia. A troca entre a música e o clipe dela é do YouTube Music e só existe para quem tem o Premium; sem ele, dá para ver os vídeos que você mesmo tocar. O vídeo usa mais memória, e em **Só música** a imagem dele vem na menor qualidade.
 - A **Letra** acompanha a música, verso a verso, e um clique no verso leva até ele. Ela vem do [LRCLIB](https://lrclib.net), que recebe só o nome da música, o artista e a duração. Quando não há letra com tempo lá, aparece a do YouTube Music, parada. A barra do Smooth também mostra o verso, se a letra estiver ligada nela.
+- Na barra do Smooth, a partir da 0.6.112, o botão de som da pílula muda o volume daqui.
 - Enquanto você digita aparecem só sugestões; a busca é feita com Enter.
 - Fechar a janela para a música.
 

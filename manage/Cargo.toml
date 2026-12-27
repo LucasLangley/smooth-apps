@@ -1,7 +1,7 @@
 [package]
 name = "smooth-manage"
 description = "Serviços, eventos, dispositivos, tarefas e o resto da administração do Windows"
-version = "1.8.0"
+version = "1.8.1"
 edition = "2021"
 license = "GPL-3.0-only"
 publish = false

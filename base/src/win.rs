@@ -67,6 +67,8 @@ pub enum Ev {
     Tray(bool),
     /// Um atalho pedido com `RegisterHotKey`, de qualquer lugar do Windows.
     Hot(usize),
+    /// A barra do Smooth pediu outro volume, com ou sem som. Só chega a quem chamou `win::dial`.
+    Dial(f32, bool),
     Closing,
 }
 
@@ -82,6 +84,8 @@ thread_local! {
     static LEAVING: Cell<bool> = const { Cell::new(false) };
     static DROPPED: RefCell<Vec<PathBuf>> = const { RefCell::new(vec![]) };
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
+    /// O número da mensagem do volume, e o que responder a quem pergunta.
+    static DIAL: Cell<(u32, usize)> = const { Cell::new((0, 0)) };
     static WATCHED: Cell<bool> = const { Cell::new(false) };
     static HIGH: Cell<u16> = const { Cell::new(0) };
     static ALT: Cell<bool> = const { Cell::new(false) };
@@ -449,6 +453,12 @@ unsafe fn message(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 }
             }
             WM_HOTKEY => push(Ev::Hot(w.0)),
+            m if m == DIAL.get().0 && m != 0 => {
+                if let Some((v, mute)) = undialled(w.0) {
+                    push(Ev::Dial(v, mute));
+                }
+                return LRESULT(DIAL.get().1 as isize);
+            }
             WM_CLOSE => push(Ev::Closing),
             LEAVE => {
                 LEAVING.set(true);
@@ -459,6 +469,22 @@ unsafe fn message(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         }
         LRESULT(0)
     }
+}
+
+/// Diz à barra do Smooth o volume deste programa, e passa a aceitar o que ela pedir (`Ev::Dial`). O volume vai em centésimos
+/// mais um, para que zero seja só uma pergunta, e com mil a mais quando está sem som.
+pub fn dial(volume: f32, mute: bool) {
+    let id = match DIAL.get().0 {
+        0 => unsafe { RegisterWindowMessageW(w!("SmoothMusicVolume")) },
+        id => id,
+    };
+    DIAL.set((id, dialled(volume, mute)));
+}
+fn dialled(volume: f32, mute: bool) -> usize {
+    (volume.clamp(0.0, 1.0) * 100.0).round() as usize + 1 + if mute { 1000 } else { 0 }
+}
+fn undialled(n: usize) -> Option<(f32, bool)> {
+    (n > 0).then(|| ((n % 1000).saturating_sub(1).min(100) as f32 / 100.0, n > 1000))
 }
 
 const HAND: usize = 0x536d;
@@ -716,4 +742,16 @@ pub fn frame(h: HWND, dark: bool, rim: u32) {
 }
 pub fn held(k: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(k.0 as i32) < 0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn o_volume_chega_igual() {
+        for (v, mute) in [(0.0, false), (0.37, true), (1.0, false), (1.0, true), (0.0, true)] {
+            assert_eq!(undialled(dialled(v, mute)), Some((v, mute)));
+        }
+        assert_eq!(undialled(0), None, "é só uma pergunta");
+    }
 }
