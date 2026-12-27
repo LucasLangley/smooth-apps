@@ -1,9 +1,11 @@
 use crate::inflate::inflate;
 use crate::lock::{Clear, Seal};
+use crate::seven::Book;
 use crate::{crc, stopped};
 use std::fs::File;
 use std::io::{BufWriter, Error, ErrorKind, Read, Result, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use windows::Win32::Foundation::FILETIME;
 use windows::core::w;
 use windows::Win32::Globalization::{GetLocaleInfoEx, MultiByteToWideChar, LOCALE_IDEFAULTCODEPAGE, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
@@ -41,6 +43,8 @@ pub struct Archive {
     delta: i64,
     /// Não é zip: quem lê é o Windows.
     other: bool,
+    /// Um 7z com senha: quem lê somos nós.
+    seven: Option<Arc<Book>>,
     /// De onde o zip veio, quando veio da internet. O que sai dele leva a mesma marca.
     mark: Option<Vec<u8>>,
 }
@@ -65,8 +69,8 @@ pub fn known(p: &Path) -> bool {
     ["zip", "7z", "rar", "tar", "tgz", "tbz2", "txz", "tzst", "cab"].contains(&ext) || ["gz", "bz2", "xz", "zst"].contains(&ext) && stem.ends_with(".tar")
 }
 /// Ler o índice de um tar.gz é ler o arquivo inteiro: o último visto fica guardado.
-type Seen = (PathBuf, u64, Option<std::time::SystemTime>, Vec<Item>);
-static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+type Seen = (PathBuf, u64, Option<std::time::SystemTime>, Vec<Item>, Option<Arc<Book>>);
+static SEEN: std::sync::Mutex<Vec<Seen>> = std::sync::Mutex::new(vec![]);
 
 /// Um nome que cai dentro da pasta de destino, e em nenhum outro lugar. `None` não se aproveita.
 pub fn safe(name: &str) -> Option<String> {
@@ -132,21 +136,35 @@ fn dos(date: u16, time: u16) -> u64 {
 
 impl Archive {
     pub fn open(path: &Path) -> Result<Archive> {
+        Archive::open_with(path, None)
+    }
+    /// Alguns 7z escondem até os nomes, e sem a senha nem a lista sai. Depois da primeira vez, `open` basta.
+    pub fn open_with(path: &Path, key: Option<&str>) -> Result<Archive> {
         let mut f = File::open(path)?;
         let meta = f.metadata()?;
         let all = meta.len();
         if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) && known(path) {
-            let key = |s: &Seen| s.0 == path && s.1 == all && s.2 == meta.modified().ok();
-            let seen = SEEN.lock().unwrap().as_ref().filter(|s| key(s)).map(|s| s.3.clone());
-            let items = match seen {
+            let same = |s: &Seen| s.0 == path && s.1 == all && s.2 == meta.modified().ok();
+            let seen = SEEN.lock().unwrap().iter().find(|s| same(s)).map(|s| (s.3.clone(), s.4.clone()));
+            let (items, seven) = match seen {
                 Some(v) => v,
                 None => {
-                    let v = crate::other::list(path)?;
-                    *SEEN.lock().unwrap() = Some((path.into(), all, meta.modified().ok(), v.clone()));
-                    v
+                    let ours = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("7z")) { Book::open(path, key) } else { Ok(None) };
+                    let (v, b) = match ours {
+                        Ok(Some((b, v))) => (v, Some(Arc::new(b))),
+                        Err(e) if e.kind() == ErrorKind::PermissionDenied => return Err(e),
+                        // Sem senha, ou escrito de um jeito que não conhecemos: o Windows tenta.
+                        _ => (crate::other::list(path)?, None),
+                    };
+                    let mut s = SEEN.lock().unwrap();
+                    s.retain(|s| s.0 != path);
+                    // Uns poucos: duas pastas lado a lado, abas.
+                    s.truncate(3);
+                    s.insert(0, (path.into(), all, meta.modified().ok(), v.clone(), b.clone()));
+                    (v, b)
                 }
             };
-            return Ok(Archive { path: path.into(), items, key: None, delta: 0, other: true, mark: mark(path) });
+            return Ok(Archive { path: path.into(), items, key: key.map(Into::into), delta: 0, other: true, seven, mark: mark(path) });
         }
         let tail = all.min(66_000);
         f.seek(SeekFrom::Start(all - tail))?;
@@ -223,15 +241,15 @@ impl Archive {
             }
             p += 46 + n + x + c;
         }
-        Ok(Archive { path: path.into(), items, key: None, delta, other: false, mark: mark(path) })
+        Ok(Archive { path: path.into(), items, key: key.map(Into::into), delta, other: false, seven: None, mark: mark(path) })
     }
     /// Há algo que só sai com a senha, e a senha resolve.
     pub fn asks(&self) -> bool {
-        !self.other && self.items.iter().any(|i| i.shut == Some(Why::Locked) && !i.dir)
+        (!self.other || self.seven.is_some()) && self.items.iter().any(|i| i.shut == Some(Why::Locked) && !i.dir)
     }
-    /// Se a senha em `key` é a certa. Lê o menor dos trancados.
+    /// Se a senha em `key` é a certa. Lê o menor dos trancados; num 7z, o primeiro, que não depende de outros.
     pub fn fits(&self) -> bool {
-        let one = self.items.iter().filter(|i| i.shut == Some(Why::Locked) && !i.dir).min_by_key(|i| (i.size == 0, i.size));
+        let one = self.items.iter().filter(|i| i.shut == Some(Why::Locked) && !i.dir).min_by_key(|i| (i.size == 0, if self.other { i.at } else { i.size }));
         // Até uns megas dá para conferir inteiro; de um grande basta o começo.
         one.is_none_or(|i| {
             let mut n = 0;
@@ -241,7 +259,8 @@ impl Archive {
             }) {
                 Err(e) if e.kind() == ErrorKind::PermissionDenied => false,
                 // Na cifra antiga, uma senha errada em 256 passa pela abertura e dá em lixo.
-                Err(e) if e.kind() == ErrorKind::InvalidData => !matches!(i.seal, Some(Seal::Old(_))),
+                // Num 7z a senha não tem prova nenhuma, a não ser os dados fazerem sentido.
+                Err(e) if [ErrorKind::InvalidData, ErrorKind::UnexpectedEof].contains(&e.kind()) => !self.other && !matches!(i.seal, Some(Seal::Old(_))),
                 _ => true,
             }
         })
@@ -249,12 +268,12 @@ impl Archive {
     /// Escreve um item em `w`. `tick` recebe quantos bytes saíram e diz se continua.
     pub fn read(&self, i: &Item, w: &mut impl Write, tick: &mut impl FnMut(u64) -> bool) -> Result<()> {
         match i.shut {
-            Some(Why::Locked) if self.other || self.key.is_none() => return Err(Error::new(ErrorKind::PermissionDenied, "tem senha")),
+            Some(Why::Locked) if self.other && self.seven.is_none() || self.key.is_none() => return Err(Error::new(ErrorKind::PermissionDenied, "tem senha")),
             Some(Why::Method) => return Err(Error::new(ErrorKind::Unsupported, "usa uma compactação que este programa não conhece")),
             _ => {}
         }
         if self.other {
-            return crate::other::walk(&self.path, &[i], &mut |_, pour| pour(&mut |b| {
+            return self.walk(&[i], &mut |_, pour| pour(&mut |b| {
                 w.write_all(b)?;
                 if tick(b.len() as u64) { Ok(()) } else { Err(stopped()) }
             }));
@@ -298,6 +317,12 @@ impl Archive {
         }
         r.close()
     }
+    fn walk(&self, v: &[&Item], each: &mut dyn FnMut(&Item, crate::other::Pour) -> Result<()>) -> Result<()> {
+        match &self.seven {
+            Some(b) => b.walk(&self.path, self.key.as_deref(), v, each),
+            None => crate::other::walk(&self.path, v, each),
+        }
+    }
     /// Os itens de uma pasta e tudo o que há dentro; vazio é o arquivo inteiro.
     pub fn under<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Item> + 'a {
         self.items.iter().filter(move |i| name.is_empty() || i.name == name || i.name.strip_prefix(name).is_some_and(|r| r.starts_with('/')))
@@ -317,7 +342,7 @@ impl Archive {
         };
         if self.other {
             let v: Vec<&Item> = v.collect();
-            crate::other::walk(&self.path, &v, &mut |i, pour| {
+            self.walk(&v, &mut |i, pour| {
                 let r = self.one(i, from, to, &mut |w| pour(&mut |b| {
                     w.write_all(b)?;
                     if tick(b.len() as u64) { Ok(()) } else { Err(stopped()) }

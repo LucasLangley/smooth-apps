@@ -2,11 +2,16 @@
 pub mod deflate;
 pub mod inflate;
 mod lock;
+mod lzma;
 mod other;
 mod read;
+mod seven;
 mod write;
 pub use read::{known, safe, Archive, Item, Why};
 pub use write::pack;
+
+/// O recado de quem esconde até os nomes e ainda não recebeu a senha.
+pub const NO_KEY: &str = "pede senha";
 
 /// Cancelado por quem pediu.
 pub fn stopped() -> std::io::Error {

@@ -1144,7 +1144,9 @@ impl App {
                 }
             }
         }
+        let closed = r.as_ref().is_err_and(|e| work::want(e).is_some());
         self.failed = r.as_ref().err().map(|e| match e.kind() {
+            _ if closed => tr!("Este arquivo pede a senha até para mostrar o que tem dentro").into(),
             std::io::ErrorKind::PermissionDenied => tr!("O Windows não deixa abrir esta pasta").into(),
             std::io::ErrorKind::NotFound => tr!("Esta pasta não existe mais").into(),
             std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof => tr!("Este arquivo está estragado ou incompleto").into(),
@@ -1167,7 +1169,12 @@ impl App {
         if self.pick.is_none() {
             let _ = unsafe { SetWindowTextW(self.hwnd, &HSTRING::from(self.title(&self.path))) };
         }
-        self.swap(self.all.clone(), t.how, Some(&t.to))
+        self.left_book();
+        self.swap(self.all.clone(), t.how, Some(&t.to))?;
+        match self.zip.clone().filter(|_| closed) {
+            Some(z) => self.closed_book(z, false),
+            None => Ok(()),
+        }
     }
     fn message(&self) -> Option<(char, String)> {
         if let Some(f) = self.failed.clone().filter(|_| self.query.is_empty()) {
@@ -1522,7 +1529,7 @@ impl App {
                     let new = v != self.all;
                     self.all = v;
                     if self.query.is_empty() {
-                        if new {
+                        if new || self.failed.is_some() {
                             self.failed = None;
                             self.renew(self.all.clone())?;
                         }

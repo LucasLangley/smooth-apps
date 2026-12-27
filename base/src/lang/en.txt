@@ -3881,7 +3881,7 @@
 "As medidas são diferentes" = "The dimensions are different"
 "Os arquivos são diferentes" = "The files are different"
 "a primeira diferença está no byte {}" = "the first difference is at byte {}"
-"Este arquivo tem senha, e só sei abrir zip com senha" = "This file has a password, and I can only open zip files with one"
+"Este arquivo tem senha, e só sei abrir zip e 7z com senha" = "This file has a password, and I can only open zip and 7z files with one"
 "“{}” tem senha" = "“{}” has a password"
 "Agora é só arrastar de novo" = "Now just drag it again"
 "Comentários" = "Comments"
@@ -4029,3 +4029,4 @@
 "Criar atalhos" = "Create shortcuts"
 "Criar atalho" = "Create shortcut"
 "Usar como papel de parede" = "Use as wallpaper"
+"Este arquivo pede a senha até para mostrar o que tem dentro" = "This file asks for its password even to show what is inside"

@@ -18,6 +18,8 @@ pub enum Then {
     Keep,
     Hold,
     Launch,
+    /// Nada sai: só a lista do que há dentro, num que esconde até os nomes.
+    Look,
 }
 pub struct Work {
     what: &'static str,
@@ -47,9 +49,9 @@ impl Drop for Ask {
     }
 }
 /// O zip quer uma senha: nenhuma foi dada, ou não era esta.
-const NONE: &str = "pede senha";
+const NONE: &str = smooth_zip::NO_KEY;
 const WRONG: &str = "senha errada";
-fn want(e: &IoError) -> Option<bool> {
+pub(super) fn want(e: &IoError) -> Option<bool> {
     let s = e.to_string();
     (e.kind() == ErrorKind::PermissionDenied && (s == NONE || s == WRONG)).then(|| s == WRONG)
 }
@@ -95,7 +97,7 @@ fn wanted<'a>(a: &'a Archive, v: &[PathBuf]) -> (Vec<&'a Item>, String) {
 /// Tira `v` do zip para `to`. `whole`: o zip inteiro, que ganha uma pasta com o nome dele se não
 /// tiver uma só dentro. Devolve o que apareceu e o primeiro problema.
 fn unpack(zip: &Path, key: Option<String>, v: &[PathBuf], to: &Path, whole: bool, tick: &mut impl FnMut(u64, u64) -> bool) -> std::io::Result<(Vec<PathBuf>, Option<IoError>)> {
-    let mut a = Archive::open(zip)?;
+    let mut a = Archive::open_with(zip, key.as_deref())?;
     a.key = key;
     let (items, from) = wanted(&a, v);
     if a.asks() && items.iter().any(|i| i.shut == Some(smooth_zip::Why::Locked) && !i.dir) {
@@ -148,7 +150,7 @@ fn unpack(zip: &Path, key: Option<String>, v: &[PathBuf], to: &Path, whole: bool
 }
 fn why(e: &IoError) -> &'static str {
     match e.kind() {
-        ErrorKind::PermissionDenied if e.to_string().contains("senha") => tr!("Este arquivo tem senha, e só sei abrir zip com senha"),
+        ErrorKind::PermissionDenied if e.to_string().contains("senha") => tr!("Este arquivo tem senha, e só sei abrir zip e 7z com senha"),
         ErrorKind::PermissionDenied => tr!("O Windows não deixa gravar aqui"),
         ErrorKind::Unsupported => tr!("Este arquivo usa uma compactação que o Windows não conhece"),
         ErrorKind::StorageFull => tr!("Não há espaço no disco"),
@@ -217,6 +219,27 @@ impl App {
             w.again.get_or_insert(again);
         }
     }
+    /// Um 7z que não mostra nem os nomes sem a senha: pede, a não ser que já a saiba.
+    pub(super) fn closed_book(&mut self, zip: PathBuf, wrong: bool) -> Result<()> {
+        if self.known(&zip).is_some() && !wrong {
+            self.look_in(zip);
+            return Ok(());
+        }
+        self.ask((zip.clone(), vec![zip], Some(Then::Look)), wrong)
+    }
+    fn look_in(&mut self, zip: PathBuf) {
+        let (key, z) = (self.known(&zip), zip.clone());
+        self.begin(tr!("Abrindo"), move |_| Archive::open_with(&z, key.as_deref()).map(|_| Fruit { made: vec![], then: Then::Look, trouble: None }));
+        if let Some(w) = &mut self.work {
+            w.again.get_or_insert((zip.clone(), vec![zip], Some(Then::Look)));
+        }
+    }
+    /// Um pedido de senha para olhar por dentro não segue quem já saiu de lá.
+    pub(super) fn left_book(&mut self) {
+        if self.ask.as_ref().is_some_and(|a| a.then == Some(Then::Look) && Some(&a.zip) != self.zip.as_ref()) {
+            self.ask = None;
+        }
+    }
     /// A senha que já serviu neste zip.
     fn known(&self, zip: &Path) -> Option<String> {
         self.key.as_ref().filter(|k| k.0 == zip).map(|k| k.1.clone())
@@ -247,6 +270,7 @@ impl App {
         self.key = Some((a.zip.clone(), a.f.string()));
         let v = std::mem::take(&mut a.v);
         match a.then {
+            Some(Then::Look) => self.look_in(a.zip.clone()),
             Some(t) => self.unpack(v, t),
             None => self.say(tr!("Agora é só arrastar de novo")),
         }
@@ -292,10 +316,15 @@ impl App {
         if let Some(e) = f.trouble.as_ref().filter(|e| e.kind() != ErrorKind::Interrupted) {
             self.say(why(e));
         }
+        if f.then == Then::Look {
+            self.again();
+            return Ok(());
+        }
         if f.made.is_empty() {
             return Ok(());
         }
         match f.then {
+            Then::Look => {}
             Then::Keep => {
                 self.past(name, f.made.iter().cloned().map(Step::Throw).collect());
                 if self.path == w.dir && !self.packed() {
@@ -321,7 +350,7 @@ impl App {
     /// Os arquivos de dentro do zip, já do lado de fora, para o ponteiro levar.
     pub(super) fn carry(&mut self, v: &[PathBuf]) -> Option<Vec<PathBuf>> {
         let zip = files::zipped(v.first()?)?.0;
-        let a = Archive::open(&zip).ok()?;
+        let a = Archive::open_with(&zip, self.known(&zip).as_deref()).ok()?;
         if wanted(&a, v).0.iter().map(|i| i.size).sum::<u64>() > HEAVY {
             self.say(tr!("É grande para arrastar; use Copiar ou Extrair"));
             return None;
