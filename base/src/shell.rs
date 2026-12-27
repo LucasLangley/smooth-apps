@@ -796,7 +796,9 @@ impl<P: Program> Desk<P> {
     fn show_ask(&mut self, title: String, body: String, replies: Vec<Reply<P::Act>>, pop: bool) -> Result<()> {
         let (k, pal) = (self.k, self.theme.pal);
         let room = self.room();
-        let w = (room.w - 32.0).min(430.0);
+        // Três botões compridos pedem uma pergunta mais larga.
+        let wide: f32 = replies.iter().map(|q| (self.gfx.shared.measure(q.text, 13.0, 600, None).0 + 34.0).max(92.0) + 8.0).sum::<f32>() + 40.0;
+        let w = wide.max(430.0).min(room.w - 32.0);
         let tall = self.gfx.shared.measure(&body, 13.0, 400, Some(w - 48.0)).1.ceil();
         let r = room.center(w, 126.0 + tall);
         let r = rect(r.x.round(), r.y.round(), r.w, r.h);

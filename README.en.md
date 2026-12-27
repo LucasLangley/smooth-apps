@@ -2,7 +2,7 @@
 
 [Português](README.md)
 
-More than twenty everyday Windows 11 programs rewritten in Rust, with the glass and the springs of [Smooth](https://github.com/fursonek/smooth): every movement has weight, can be interrupted halfway and carries on from where it was.
+More than forty everyday Windows 11 programs rewritten in Rust, with the glass and the springs of [Smooth](https://github.com/fursonek/smooth): every movement has weight, can be interrupted halfway and carries on from where it was.
 
 They speak Portuguese and English, following the language of Windows.
 
@@ -22,6 +22,16 @@ They speak Portuguese and English, following the language of Windows.
 | **Smooth Desk**: the desktop, on every screen | **Smooth Clip**: cuts and joins videos |
 | **Smooth Pass**: a password vault, only on your computer | **Smooth Mail**: mail from any IMAP provider |
 | **Smooth Calendar**: events, reminders and subscribed calendars | **Smooth Update**: finds and installs new versions |
+| **Smooth Camera**: photos and videos with the camera | **Smooth Scan**: scans papers and photos, with searchable text |
+| **Smooth Weather**: the weather now and in the coming days | **Smooth Speak**: reads texts aloud |
+| **Smooth Sticky**: sticky notes on the screen | **Smooth Todo**: a to-do list that understands dates as you write them |
+| **Smooth Board**: an endless whiteboard | **Smooth Games**: Solitaire and Minesweeper |
+| **Smooth Color**: a color picker for the whole screen | **Smooth Fonts**: fonts and the character map |
+| **Smooth Lens**: a magnifier, full screen or around the pointer | **Smooth Keys**: an on-screen keyboard |
+| **Smooth Run**: the Run window, with memory and suggestions | **Smooth Store**: finds, installs and updates programs |
+| **Smooth Backup**: folder backups, with versions | **Smooth Clean**: disk cleanup |
+| **Smooth Drives**: drive health, optimizing and checking | **Smooth Manage**: services, events, devices, tasks and more |
+| **Smooth Registry**: a Registry editor, with undo |  |
 
 ## Install
 
@@ -35,6 +45,8 @@ powershell -ExecutionPolicy Bypass -File .\instalar.ps1
 It installs for your user only and does not ask for an administrator. It copies the programs to `%LOCALAPPDATA%\Programs\Smooth Apps`, adds them to the Start menu and makes **folders, drives and Win+E** open in Smooth Files. Add `-SemPastas` to leave folders with Explorer.
 
 Add `-ComJanela` to make the **open and save windows of other programs** Smooth Files too, and `-SemJanela` to go back. It is optional because Windows then loads our unsigned library inside every program that opens those windows.
+
+The "Edit in Notepad", "Edit with Paint" and "Open in Terminal" items of the right-click menu give way to the Smooth ones. Add `-SemMenus` to keep them as they were. In the menu of Explorer the change shows after you sign out and back in.
 
 The programs are not digitally signed, so Windows may warn that it does not know the author.
 

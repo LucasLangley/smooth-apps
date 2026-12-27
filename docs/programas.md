@@ -254,6 +254,341 @@ A sua agenda é um arquivo `.ics` comum em `%LOCALAPPDATA%\Smooth Calendar`, que
 
 Com avisos marcados, fechar a janela deixa o programa perto do relógio. Para os avisos chegarem sempre, ligue **Abrir junto com o Windows** no menu.
 
+## Smooth Camera
+
+Tira fotos e grava vídeos com a câmera do computador. As fotos saem em JPEG, na maior resolução que a câmera tem, em `Imagens\Câmera`; os vídeos, em MP4 com o som do microfone, em `Vídeos\Câmera`. Nenhum arquivo é gravado por cima de outro.
+
+A imagem ao vivo aparece como num espelho, mas o que é salvo sai como a câmera viu. Para salvar espelhado, use **Mais → Salvar como no espelho**. Há linhas de guia, espera de 3, 5 ou 10 segundos, zoom com a roda do mouse e, se a câmera tiver, brilho e contraste.
+
+A câmera só fica ligada com a janela à vista: minimizar ou fechar desliga, e um vídeo em andamento é salvo antes. A última foto ou vídeo fica no canto, para abrir, mostrar na pasta, copiar ou mandar para a Lixeira.
+
+| Tecla | O que faz |
+|---|---|
+| Espaço, Enter | disparar; começar e terminar o vídeo |
+| F, V | foto, vídeo |
+| P, S | pausar o vídeo, ligar ou desligar o som |
+| T, Esc | espera antes de disparar, cancelar a contagem |
+| M, G | espelho, linhas de guia |
+| +, -, 0 | aproximar, afastar, tirar o zoom |
+| C, R, A | câmera, resolução, brilho e contraste |
+| O, L | abrir a última, o que fazer com ela |
+| Ctrl+C, Del | copiar a última, mandar para a Lixeira |
+| F10 | mais opções |
+
+## Smooth Scan
+
+Passa papéis e fotos para o computador com o scanner ou a multifuncional.
+
+- Escolha a origem (vidro, alimentador, um ou dois lados), a cor, a resolução e o tamanho; ele lembra das escolhas. Na prévia, marque com o mouse só a parte que quer.
+- Cada página entra numa fileira: arraste para mudar a ordem, gire, corte, endireite, ajuste brilho e contraste ou deixe o papel branco.
+- No fim, salve tudo num PDF, num PDF em que dá para procurar texto, ou em imagens JPG e PNG numeradas. Também copia o texto da página.
+- Sem scanner, use uma foto do papel: ela passa pelos mesmos ajustes.
+
+Quem lê o texto é o próprio Windows, sem mandar nada para fora.
+
+| Tecla | O que faz |
+| --- | --- |
+| `Enter` | digitaliza; no corte, aplica |
+| `P` | prévia |
+| `Ctrl+O` | usa uma foto |
+| `Ctrl+S` / `Ctrl+Shift+S` | salva em PDF / em PDF com texto |
+| `←` `→` | trocam de página; com `Ctrl`, mudam a página de lugar |
+| `E` / `R` | gira para a esquerda / direita |
+| `C` / `A` / `B` | corta / ajusta / deixa o papel branco |
+| `Ctrl+C` / `Ctrl+T` | copia a página / o texto dela |
+| `Del` `Ctrl+Z` `Ctrl+Y` | apaga, desfaz, refaz |
+
+## Smooth Weather
+
+A previsão do tempo das cidades que você escolher: o tempo de agora, as próximas 24 horas num gráfico e os próximos 10 dias.
+
+- Clique num dia para ver as horas dele. Os cartões trazem vento, umidade, chuva, sol, índice UV, pressão, visibilidade e qualidade do ar.
+- As medidas podem ser em °C ou °F, e em km/h, m/s ou mph.
+- A previsão se renova a cada 30 minutos, e a última fica guardada para quando faltar internet.
+
+O programa não usa a sua localização: só a cidade que você procura ou escolhe vai para o serviço. Dados da [Open-Meteo.com](https://open-meteo.com) (CC BY 4.0).
+
+| Tecla | O que faz |
+| --- | --- |
+| Escrever | procura uma cidade |
+| `Enter` | acrescenta a cidade escolhida |
+| `↑` `↓` | escolhem a cidade ou o resultado |
+| `←` `→` | dia anterior ou próximo |
+| `Esc` | limpa a busca, depois volta às 24 horas |
+| `F5` | atualiza |
+| `Del` | tira a cidade da lista; `Ctrl+Z` traz de volta |
+
+## Smooth Speak
+
+Lê textos em voz alta com as vozes do Windows, sem internet. Escreva, cole, ou abra um arquivo `.txt` ou `.md`.
+
+- A frase e a palavra que estão sendo lidas ficam marcadas. Clique numa frase para pular até ela.
+- A voz é escolhida pela língua do texto, ou por você. Velocidade, tom e volume ficam guardados.
+- A leitura pode ser salva em M4A ou WAV, para ouvir depois.
+- O último texto fica guardado neste computador e volta na próxima vez.
+
+Com `--copiado`, o programa abre lendo o texto copiado.
+
+| Tecla | O que faz |
+| --- | --- |
+| `Ctrl+Enter` ou `F5` | lê ou pausa |
+| `Espaço` | pausa ou continua, durante a leitura |
+| `Esc` | para |
+| `Alt+←` `Alt+→` | frase anterior ou próxima |
+| `Ctrl+O` | abre um texto |
+| `Ctrl+S` | salva em áudio |
+
+## Smooth Sticky
+
+Notas coloridas que ficam na tela, cada uma na sua janela. A lista mostra todas, com procura, e abre, cria, muda a cor e apaga. Escreva `[ ] ` para uma caixa de marcar e `- ` para um item de lista.
+
+Tudo é salvo sozinho, e cada nota volta para onde estava. O que se apaga vai para "Apagadas" e pode ser restaurado. Com "Abrir com o Windows", as notas que estavam abertas voltam sozinhas. As notas ficam em `%LOCALAPPDATA%\Smooth Sticky`, um arquivo de texto para cada uma.
+
+| Tecla | Na nota | Na lista |
+|---|---|---|
+| Ctrl+N | nota nova | nota nova |
+| Ctrl+L / Ctrl+Enter | caixa ou item / marcar | |
+| Ctrl+1 a 6 | cor | |
+| Ctrl+T | sempre à frente | |
+| Ctrl+H | abrir a lista | |
+| Ctrl+D / Del | apagar (Ctrl+D) | apagar (Del) |
+| Ctrl+F | | procurar |
+| Ctrl+Z | desfazer | desfazer |
+| Ctrl+W | fechar | fechar |
+
+## Smooth Todo
+
+Tarefas em Meu dia, Importantes, Com data, Todas e nas suas próprias listas. Escreva "pagar luz amanhã", "reunião sexta 14h" ou "todo dia 5": o programa mostra a data que entendeu antes de você aceitar.
+
+Cada tarefa pode ter estrela, data, hora, repetição, passos e anotações. Com hora, ela avisa, mesmo com a janela fechada. Arraste para mudar a ordem ou levar para outra lista. As feitas ficam numa seção que recolhe. Tudo fica em `%LOCALAPPDATA%\Smooth Todo\tarefas.json`, com uma cópia do dia anterior.
+
+| Tecla | O que faz |
+|---|---|
+| Ctrl+N / Ctrl+Shift+N | tarefa nova / lista nova |
+| Ctrl+F | procurar |
+| Setas, Enter | escolher, abrir ou fechar os detalhes |
+| Espaço | marcar como feita |
+| Ctrl+I / Ctrl+T / Ctrl+D | estrela / Meu dia / data |
+| Ctrl+cima, Ctrl+baixo | mudar a ordem |
+| F2 / Del | mudar o nome / apagar |
+| Ctrl+1 a 4, Ctrl+Tab | trocar de lista |
+| Ctrl+Z / Ctrl+Y | desfazer / refazer |
+
+## Smooth Board
+
+Quadro branco sem fim. Caneta, marca-texto, linhas, setas, formas, textos e notas coloridas, com a roda do mouse para andar e `Ctrl` com a roda para aproximar.
+
+Tudo é guardado sozinho, em quantos quadros você quiser; o nome no alto mostra a lista. Os arquivos ficam em `%LOCALAPPDATA%\Smooth Board\Quadros`, em texto simples, e quadro apagado vai para a Lixeira.
+
+Com algo escolhido, a cor, o tamanho e a bolinha do canto mudam a peça. O quadro sai como imagem, inteiro ou só o que estiver escolhido.
+
+| Tecla | O que faz |
+| --- | --- |
+| `V` `H` `P` `M` `E` | escolher, mover o quadro, caneta, marca-texto, borracha |
+| `L` `A` `R` `O` `T` `N` | linha, seta, retângulo, círculo, texto, nota |
+| `1` `2` `3`, `F` | tamanho, forma cheia |
+| espaço e arrastar | move o quadro |
+| `Shift` ao desenhar | forma regular, linha em ângulo certo |
+| `Ctrl+C` `Ctrl+V` `Ctrl+D` `Del` | copia, cola, duplica, apaga |
+| `Ctrl+Z` `Ctrl+Y` | desfaz, refaz |
+| `Ctrl+0` `Ctrl+1` | tamanho real, ver tudo |
+| `Ctrl+S` `Ctrl+Shift+C` | salva como imagem, copia como imagem |
+
+## Smooth Games
+
+Paciência e Campo minado, sem anúncios e sem internet.
+
+- **Paciência**: virando uma carta ou três. Arraste, ou só clique, e a carta vai para onde couber. Tem dica, desfazer sem limite, e termina sozinha quando não há mais nada escondido. A partida continua de onde parou.
+- **Campo minado**: fácil, médio e difícil. O primeiro clique nunca acerta uma mina. O botão direito põe a bandeira; clicar num número com as bandeiras certas abre o que falta em volta.
+
+| Tecla | O que faz |
+| --- | --- |
+| `F2` ou `Ctrl+N` | jogo novo |
+| `Ctrl+Tab` | troca de jogo |
+| `Espaço` | vira o monte; no Campo minado, põe a bandeira |
+| `H` | dica |
+| `Ctrl+Z` | desfaz |
+| Setas e `Enter` | andam e abrem, no Campo minado |
+
+## Smooth Color
+
+Um conta-gotas para a tela toda, com uma lupa que mostra ponto por ponto. A cor sai em HEX, RGB, HSL e outros formatos, prontos para copiar, com os tons do claro ao escuro e a resposta para "dá para ler?" sobre branco e preto. As cores usadas ficam guardadas. `Smooth Color.exe --agora` já abre escolhendo.
+
+| Tecla | O que faz |
+|---|---|
+| Enter | pegar da tela |
+| setas, durante a escolha | andar um ponto |
+| Ctrl+C, Ctrl+V | copiar, colar uma cor |
+| Esc | cancelar, fechar |
+
+## Smooth Fonts
+
+Mostra as fontes instaladas, cada uma na própria letra, com o texto e o tamanho que você escolher. Procura por nome e separa com serifa, sem serifa, de largura fixa e as suas. A página de cada família tem os estilos, vários tamanhos e os dados do arquivo.
+
+O mapa de caracteres mostra tudo o que a fonte tem, por bloco, e acha por código (`U+00E7`, `e7`) ou pelo próprio caractere. Dá para juntar vários e copiar de uma vez.
+
+Abra ou solte um arquivo .ttf, .otf ou .ttc para ver antes de instalar. A instalação é só para você, sem administrador, e só as que você instalou podem ser tiradas: o arquivo vai para a Lixeira.
+
+| Tecla | O que faz |
+|---|---|
+| setas, Page Up, Page Down | andar na lista, nos estilos e no mapa |
+| Enter | abrir a família; no mapa, juntar o caractere |
+| Tab | trocar entre a procura e o texto de exemplo |
+| Ctrl+M | mapa de caracteres |
+| Ctrl+C | copiar o nome; no mapa, o caractere |
+| Ctrl+O, Ctrl+F, F5 | abrir arquivo, procurar, ler de novo |
+| Ctrl+roda, Ctrl+mais, Ctrl+menos | tamanho da letra |
+| Esc, Alt+seta para a esquerda | voltar |
+
+## Smooth Lens
+
+A lupa do Windows, para a tela inteira ou só em volta do ponteiro. Aumenta aos poucos, pode seguir também o lugar onde você escreve e troca as cores (invertidas, cinza ou cinza invertido). Com o Smooth ajustado, `Win +` e `Win −` funcionam com ela.
+
+| Tecla, de qualquer lugar | O que faz |
+|---|---|
+| Ctrl+Alt++, Ctrl+Alt+- | aumentar, diminuir |
+| Ctrl+Alt+0 | voltar ao normal |
+| Ctrl+Alt+L | tela inteira ou lente |
+| Ctrl+Alt+I | trocar as cores |
+
+## Smooth Keys
+
+Um teclado na tela, sempre na frente, que escreve na janela em que você está sem tirar o foco dela. As teclas seguem o layout do Windows, com ç, acentos e AltGr, e mudam com Shift e Caps Lock. O ponto azul marca os acentos que esperam a próxima letra. As teclas acompanham o tamanho da janela.
+
+O teclado de verdade acende na tela enquanto a janela está aberta. Nada é guardado, e o olho na barra desliga isso. Em janelas abertas como administrador o Windows não deixa escrever.
+
+| Gesto | O que faz |
+|---|---|
+| um toque em Shift, Ctrl, Alt ou Win | prende para a próxima tecla |
+| dois toques | trava; o terceiro solta |
+| três toques em Win | abre o Iniciar |
+| segurar uma tecla | repete |
+| F1-F12 | mostra ou esconde a linha de cima |
+
+## Smooth Run
+
+O Executar do Windows, com memória e sugestões. Escreva um programa, uma pasta, uma página ou um comando: ele completa com o que você já abriu, os programas instalados e os arquivos. Nomes antigos continuam valendo, e `notepad`, `regedit` ou `cleanmgr` abrem o Smooth que faz o mesmo. Com o Smooth ajustado, `Win+R` abre ele.
+
+| Tecla | O que faz |
+|---|---|
+| Enter, Ctrl+Shift+Enter | abrir, abrir como administrador |
+| setas, Tab | escolher uma sugestão, completar |
+| Del numa sugestão | esquecer |
+| Esc | sair da lista, fechar |
+
+## Smooth Store
+
+Acha, instala, atualiza e tira programas. Quem faz o trabalho é o winget, que já vem no Windows 11: os programas saem do catálogo público dele e são baixados de quem os publica.
+
+- **Procurar**: escreva o nome. Sem nada escrito, aparece uma lista curta para começar.
+- **Atualizações**: o que tem versão nova, um por um ou tudo de uma vez. Ao atualizar, você aceita as licenças de quem publica.
+- **Instalados**: o que o winget reconhece neste computador. O que veio de outro lugar pode não aparecer aqui; esses se tiram pelo Smooth Settings.
+- Escolher um programa mostra quem publica, a licença, a página e as novidades, como o próprio fornecedor escreveu.
+
+É um de cada vez, em fila. Alguns instaladores pedem a permissão do administrador. Se algo falha, o motivo aparece embaixo do nome.
+
+| Tecla | O que faz |
+| --- | --- |
+| `↑` `↓` | escolhem na lista |
+| `Enter` | instala ou atualiza o escolhido |
+| `Ctrl+Tab` | troca de aba |
+| `F5` | olha de novo o que há no computador |
+
+## Smooth Backup
+
+Guarda cópias das suas pastas em outro disco, num pendrive ou numa pasta da rede, e lembra das versões antigas.
+
+- **Início**: escolha as pastas e o destino e clique em "Copiar agora". Só o que mudou é copiado, e o arquivo antigo só sai do lugar quando o novo está inteiro.
+- **Restaurar**: escolha uma data e veja as pastas como estavam naquele dia, ou procure um arquivo em todas as datas. O que já está no lugar nunca é apagado: fica com outro nome ou vai para a Lixeira.
+- **Ajustes**: quando copiar sozinho (ao ligar o disco, de hora em hora ou uma vez por dia), por quanto tempo guardar as versões antigas o que deixar de fora, e se cada cópia deve ser lida de volta para conferir.
+
+Se mais da metade de uma pasta sumir de uma vez, o programa para e pergunta antes de mexer na cópia dela. As cópias são arquivos comuns: dá para abrir a pasta sem o programa.
+
+Um disco externo que volta com outra letra é reconhecido. A cópia não é cifrada: quem tiver o disco pode ler o que está nele.
+
+Para copiar sozinho, o programa precisa estar aberto; ele pode ficar escondido perto do relógio, e avisa depois de sete dias sem cópia. Arquivos que estão só na nuvem não são baixados. Os cifrados pelo Windows (EFS) ficam legíveis na cópia.
+
+| Tecla | O que faz |
+| --- | --- |
+| `F5` | copia agora |
+| `Ctrl+1` a `Ctrl+3` | Início, Restaurar, Ajustes |
+| `Ctrl+F` | procura nas cópias |
+| `Enter` | abre a pasta ou restaura o arquivo |
+| `Espaço` | prévia |
+| `Backspace` | volta uma pasta |
+| `Alt+←` `Alt+→` | data de antes, data de depois |
+
+## Smooth Clean
+
+Mostra o que sobrou no disco e apaga só o que você marcar: temporários velhos, relatórios de erro, arquivos de internet do Windows, efeitos da placa de vídeo, miniaturas e a Lixeira. Como administrador, também os temporários e registros do Windows, atualizações já baixadas e as peças que elas trocaram.
+
+O que ele apaga sai de vez, por isso pergunta antes, dizendo o quê. Arquivos em uso ficam, os recentes também, e ele nunca segue um atalho para fora da pasta que está limpando. Navegadores e as suas pastas não entram.
+
+| Tecla | O que faz |
+|---|---|
+| setas, Espaço | andar, marcar |
+| Enter | limpar |
+| F5, Esc | medir de novo, parar ou fechar |
+
+## Smooth Drives
+
+Os discos do computador: modelo, tipo, temperatura, saúde e quanto já foi gravado, quando o disco conta. Em cada unidade dá para **otimizar**, **verificar**, mudar o nome e a letra. Discos externos também são ejetados por aqui.
+
+Quem otimiza e verifica é a ferramenta do próprio Windows, com o andamento na tela. Formatar abre a janela do Windows.
+
+| Tecla | O que faz |
+|---|---|
+| setas, Enter | escolher uma unidade, abrir |
+| O, V | otimizar, verificar |
+| F2 | mudar o nome |
+| F5, Esc | atualizar, parar ou fechar |
+
+## Smooth Manage
+
+O Gerenciamento do Computador num lugar só: informações do sistema, discos, eventos, atualizações, serviços, tarefas agendadas, drivers, aparelhos, impressoras, conexões, firewall, pastas da rede, hosts, contas, certificados e variáveis de ambiente.
+
+Tudo tem busca, ordem por coluna e um botão para salvar a lista. Ele liga, desliga e reinicia serviços, desativa aparelhos, cancela impressões e edita o arquivo hosts e as variáveis. O que precisa de administrador é pedido na hora, uma ação por vez. Abra direto numa página com `Smooth Manage.exe --servicos`, `--eventos`, `--pc` e assim por diante.
+
+| Tecla | O que faz |
+|---|---|
+| Ctrl+Tab, Ctrl+Shift+Tab | próxima página, anterior |
+| Ctrl+F, Esc | procurar, limpar |
+| setas, Enter | andar na lista, abrir |
+| Ctrl+N, Del | criar, apagar (hosts e variáveis) |
+| Ctrl+C, Ctrl+Shift+C | copiar a linha, copiar tudo |
+| Ctrl+S, F5 | salvar a lista, atualizar |
+
+## Smooth Registry
+
+Editor do Registro do Windows. À esquerda ficam os favoritos e a árvore de chaves; à direita, os valores com nome, tipo e dado.
+O caminho no alto aceita colar `HKCU\...`, `Computador\HKEY_...` ou o formato do PowerShell.
+Cria, muda o nome, edita e apaga chaves e valores. Números em decimal ou hexadecimal, listas em várias linhas e bytes com o texto ao lado.
+Tudo o que ele muda se desfaz, até apagar uma chave inteira. Antes de apagar, guarda também uma cópia `.reg`. Se a chave for grande demais para isso, ele avisa antes.
+Procura em nomes de chave, nomes de valor e dados, e mostra os achados aos poucos.
+Exporta e importa `.reg`. Antes de importar, mostra o que será criado, mudado e apagado. `Smooth Registry.exe arquivo.reg` faz o mesmo, e `Smooth Registry.exe HKCU\Software` abre naquela chave.
+Quando o Windows não deixa mudar algo, explica e oferece reabrir como administrador.
+
+| Tecla | O que faz |
+|---|---|
+| Setas, Enter | andar, abrir e fechar chaves; Enter num valor edita |
+| Tab | passar da árvore para os valores, a busca e o caminho |
+| Letras | ir para o nome que começa assim |
+| Ctrl+L ou F4 | escrever o caminho |
+| Alt+Esquerda, Alt+Direita, Alt+Cima | voltar, avançar, subir uma chave |
+| Ctrl+N, Ctrl+Shift+N | novo valor, nova chave |
+| F2, Del | mudar o nome, apagar |
+| Ctrl+B | editar em bytes |
+| Ctrl+Z, Ctrl+Y | desfazer, refazer |
+| Ctrl+C, Ctrl+Shift+C | copiar o dado (na árvore, o caminho), copiar o caminho |
+| Ctrl+F, F3, Shift+F3 | procurar, próximo, anterior |
+| Ctrl+D, Ctrl+1 a 9 | favoritar, abrir um favorito |
+| Ctrl+O, Ctrl+E | importar, exportar |
+| F5, Esc | atualizar; parar ou fechar |
+
+## Smooth Info
+
+As Propriedades de arquivos, pastas e discos: tamanho contado enquanto você olha, datas, detalhes, quem assinou o programa, quem pode mexer e os códigos MD5, SHA-1 e SHA-256 para comparar com os de quem publicou. Também é a janela de "Abrir com". Ele trabalha dentro do Smooth Files: Alt+Enter.
+
 ## Smooth Look e Smooth Rename
 
 O Look mostra fotos, vídeos, sons, textos, PDFs e o que há dentro de um zip sem abrir o arquivo: Espaço no Smooth Files e no Smooth Desk, Ctrl+Espaço no Smooth Find. O Rename troca trechos, numera e muda maiúsculas de vários nomes de uma vez, mostra como fica antes, e muda todos ou nenhum.

@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-Mais de vinte programas do Windows 11 refeitos em Rust, com o vidro e as molas do [Smooth](https://github.com/fursonek/smooth): cada movimento tem peso, pode ser interrompido no meio e continua de onde estava.
+Mais de quarenta programas do Windows 11 refeitos em Rust, com o vidro e as molas do [Smooth](https://github.com/fursonek/smooth): cada movimento tem peso, pode ser interrompido no meio e continua de onde estava.
 
 Eles falam português e inglês, conforme a língua do Windows.
 
@@ -22,8 +22,18 @@ Eles falam português e inglês, conforme a língua do Windows.
 | **Smooth Desk**: a área de trabalho, em todas as telas | **Smooth Clip**: corta e junta vídeos |
 | **Smooth Pass**: cofre de senhas, só no seu computador | **Smooth Mail**: e-mail de qualquer provedor com IMAP |
 | **Smooth Calendar**: agenda, avisos e feriados | **Smooth Update**: busca e instala versões novas |
+| **Smooth Camera**: fotos e vídeos com a câmera | **Smooth Scan**: digitaliza papéis e fotos, com texto pesquisável |
+| **Smooth Weather**: o tempo agora e nos próximos dias | **Smooth Speak**: lê textos em voz alta |
+| **Smooth Sticky**: notas adesivas na tela | **Smooth Todo**: lista de tarefas que entende "sexta 14h" |
+| **Smooth Board**: quadro branco sem fim | **Smooth Games**: Paciência e Campo minado |
+| **Smooth Color**: conta-gotas para a tela toda | **Smooth Fonts**: fontes e mapa de caracteres |
+| **Smooth Lens**: lupa, da tela toda ou em volta do ponteiro | **Smooth Keys**: teclado na tela, com ç e acentos |
+| **Smooth Run**: o Executar, com memória e sugestões | **Smooth Store**: acha, instala e atualiza programas |
+| **Smooth Backup**: cópias das pastas, com versões | **Smooth Clean**: limpeza do disco |
+| **Smooth Drives**: saúde dos discos, otimizar e verificar | **Smooth Manage**: serviços, eventos, aparelhos, tarefas e mais |
+| **Smooth Registry**: editor do Registro, com desfazer |  |
 
-O **Smooth Look** (prévia com a barra de espaço) e o **Smooth Rename** (renomear vários de uma vez) trabalham dentro dos outros.
+O **Smooth Look** (prévia com a barra de espaço), o **Smooth Rename** (renomear vários de uma vez) e o **Smooth Info** (Propriedades e Abrir com) trabalham dentro dos outros.
 
 Os atalhos e detalhes de cada um estão em [Os programas, um a um](docs/programas.md).
 
@@ -41,6 +51,8 @@ O instalador vale só para o seu usuário e não pede administrador. Ele copia o
 Para que as janelas de **abrir e salvar dos outros programas** também sejam o Smooth Files, acrescente `-ComJanela`; para voltar às do Windows, rode de novo com `-SemJanela`. É opcional porque o Windows passa a carregar uma biblioteca nossa, sem assinatura digital, dentro de cada programa que abre essas janelas. Continuam com a janela do Windows: programas de 32 bits, os abertos como administrador, os que usam a janela antiga e os que põem controles próprios nela. A exceção é o Edge, em que o atalho extra dele não aparece.
 
 O Smooth Desk vem instalado e desligado: ele só toma o lugar da área de trabalho quando você o abre, e os ícones do Windows voltam quando ele sai.
+
+Os itens "Editar no Bloco de Notas", "Editar com o Paint" e "Abrir no Terminal" do botão direito dão lugar aos do Smooth, e o `Win+R` abre os nossos quando você escreve `notepad`, `mspaint`, `regedit`, `osk`, `magnify`, `cleanmgr` ou `dfrgui`. Para deixar como era, acrescente `-SemMenus`. No menu do Explorador, a troca aparece depois de sair e entrar na conta.
 
 Fotos, músicas, textos e PDFs continuam no programa que você já usa. Para mudar, procure o Smooth Photos, o Smooth Play, o Smooth Notes, o Smooth Calendar ou o Smooth PDF em **Configurações → Aplicativos → Aplicativos padrão**: o Windows só deixa a própria pessoa fazer essa escolha.
 
@@ -62,11 +74,20 @@ Os programas não têm assinatura digital, então o Windows pode avisar que não
 | ![Smooth Emoji](docs/img/emoji.png) | ![Smooth Zones](docs/img/zones.png) |
 | ![Smooth Send](docs/img/send.png) | ![Smooth Clip](docs/img/clip.png) |
 | ![Smooth Pass](docs/img/pass.png) | ![Smooth Mail](docs/img/mail.png) |
-| ![Smooth Calendar](docs/img/calendar.png) | |
+| ![Smooth Calendar](docs/img/calendar.png) | ![Smooth Camera](docs/img/camera.png) |
+| ![Smooth Scan](docs/img/scan.png) | ![Smooth Weather](docs/img/weather.png) |
+| ![Smooth Speak](docs/img/speak.png) | ![Smooth Sticky](docs/img/sticky.png) |
+| ![Smooth Todo](docs/img/todo.png) | ![Smooth Board](docs/img/board.png) |
+| ![Smooth Games](docs/img/games.png) | ![Smooth Color](docs/img/color.png) |
+| ![Smooth Fonts](docs/img/fonts.png) | ![Smooth Lens](docs/img/lens.png) |
+| ![Smooth Keys](docs/img/keys.png) | ![Smooth Run](docs/img/run.png) |
+| ![Smooth Store](docs/img/store.png) | ![Smooth Backup](docs/img/backup.png) |
+| ![Smooth Clean](docs/img/clean.png) | ![Smooth Drives](docs/img/drives.png) |
+| ![Smooth Manage](docs/img/manage.png) | ![Smooth Registry](docs/img/registry.png) |
 
 ## O que ainda falta
 
-Os testes automáticos passam, mas estas partes ainda foram pouco usadas no dia a dia: gravação pelo microfone, teclas de mídia, arrastar arquivos entre programas, alarme tocando com a janela fechada, troca de resolução pelas Configurações, impressão de PDF, gravação da tela com som, zonas em monitores de escalas diferentes, o Smooth Send com muitos modelos de celular, o Smooth Mail com contas de verdade e o Windows Hello no Smooth Pass. O Smooth Mail não avisa quando chega mensagem, e Outlook.com e Hotmail ainda não entram. Se algo falhar, abra uma *issue*.
+Os testes automáticos passam, mas estas partes ainda foram pouco usadas no dia a dia: gravação pelo microfone, teclas de mídia, arrastar arquivos entre programas, alarme tocando com a janela fechada, troca de resolução pelas Configurações, impressão de PDF, gravação da tela com som, zonas em monitores de escalas diferentes, o Smooth Send com muitos modelos de celular, o Smooth Mail com contas de verdade, câmeras e scanners de muitos modelos, a lupa e o teclado na tela em uso diário e o Windows Hello no Smooth Pass. O Smooth Mail não avisa quando chega mensagem, e Outlook.com e Hotmail ainda não entram. Se algo falhar, abra uma *issue*.
 
 "Mostrar na pasta" de outros programas, como navegadores, ainda abre o Explorador.
 
@@ -81,7 +102,7 @@ powershell -ExecutionPolicy Bypass -File .\empacotar.ps1
 
 O segundo comando compila tudo e deixa os programas e o instalador em `dist`. Fora do `--release`, os programas só fingem mexer na área de transferência e nos ajustes do Windows.
 
-Cada programa tem a sua pasta (`photos`, `tasks`, `calc`, `notes`, `clock`, `snip`, `play`, `voice`, `paint`, `term`, `sets`, `pdf`, `find`, `disk`, `emoji`, `zones`, `send`, `desk`, `clip`, `pass`, `mail`, `cal`, `look`, `rename` e `update`), o Smooth Files é a raiz e `base` é o que todos têm em comum. `zip` lê e cria arquivos zip, `ask` pede ao Smooth Files uma escolha de arquivo e `dialog` é a biblioteca que os outros programas carregam.
+Cada programa tem a sua pasta (`photos`, `tasks`, `calc`, `notes`, `clock`, `snip`, `play`, `voice`, `paint`, `term`, `sets`, `pdf`, `find`, `disk`, `emoji`, `zones`, `send`, `desk`, `clip`, `pass`, `mail`, `cal`, `camera`, `scan`, `weather`, `speak`, `sticky`, `todo`, `board`, `color`, `fonts`, `lens`, `keys`, `run`, `store`, `backup`, `clean`, `drives`, `manage`, `reg`, `info`, `look`, `rename` e `update`), o Smooth Files é a raiz e `base` é o que todos têm em comum. `zip` lê e cria arquivos zip, `ask` pede ao Smooth Files uma escolha de arquivo e `dialog` é a biblioteca que os outros programas carregam.
 
 ## Licença e créditos
 
