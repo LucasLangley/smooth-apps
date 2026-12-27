@@ -162,7 +162,7 @@ fn read(homes: &[PathBuf]) -> Vec<(Entry, bool)> {
     let odd = real::virtuals().into_iter().map(|(id, name)| {
         // Muda quando enche ou esvazia, para o desenho ser pedido de novo.
         let time = if id == BIN { (real::thrown() > 0) as u64 } else { 0 };
-        (Entry { name: name.into(), path: id.into(), dir: false, size: 0, time, cloud: false, packed: false }, true)
+        (Entry { name: name.into(), alias: None, path: id.into(), dir: false, size: 0, time, cloud: false, packed: false }, true)
     });
     let mut all: Vec<Entry> = homes.iter().flat_map(|h| files::list(h).unwrap_or_default()).collect();
     files::sort(&mut all, files::Sort::Name, false);

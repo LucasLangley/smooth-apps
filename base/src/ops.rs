@@ -86,7 +86,14 @@ pub fn run_noted(op: &Op, owner: isize, quiet: bool) -> Result<(bool, Vec<Step>)
         f.SetOperationFlags(flags)?;
         let notes = Trace::on(&f)?;
         f.PerformOperations()?;
-        Ok((!f.GetAnyOperationsAborted()?.as_bool(), notes.take()))
+        let done = !f.GetAnyOperationsAborted()?.as_bool();
+        if let (Op::Rename(..), true) = (op, done) {
+            // Numa pasta que o Windows traduz, a tradução continuaria aparecendo no lugar do nome novo.
+            for p in op.after().iter().filter(|p| crate::files::one(p).is_some_and(|e| e.alias.is_some())) {
+                let _ = SHRemoveLocalizedName(&HSTRING::from(p.as_os_str()));
+            }
+        }
+        Ok((done, notes.take()))
     }
 }
 
@@ -435,6 +442,14 @@ mod tests {
 
         assert!(run(&Op::Rename(c.join("ação.txt"), "outro nome.txt".into()), 0, true).unwrap());
         assert_eq!(std::fs::read_to_string(c.join("outro nome.txt")).unwrap(), "um");
+        // Uma pasta que o Windows traduz passa a ter o nome que a pessoa deu, também na tela.
+        let t = c.join("Screenshots");
+        std::fs::create_dir(&t).unwrap();
+        std::fs::write(t.join("desktop.ini"), "[.ShellClassInfo]\r\nLocalizedResourceName=@%SystemRoot%\\system32\\windows.storage.dll,-21823\r\n").unwrap();
+        unsafe { windows::Win32::Storage::FileSystem::SetFileAttributesW(&HSTRING::from(t.as_os_str()), windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_READONLY).unwrap() };
+        assert!(crate::files::one(&t).unwrap().alias.is_some());
+        assert!(run(&Op::Rename(t, "Prints".into()), 0, true).unwrap());
+        assert_eq!(crate::files::one(&c.join("Prints")).unwrap().shown(), "Prints");
         // O que não existe dá erro, e não silêncio.
         assert!(run(&Op::Rename(c.join("ação.txt"), "x".into()), 0, true).is_err());
 

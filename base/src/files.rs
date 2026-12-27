@@ -21,6 +21,8 @@ const PHOTOS: [&str; 16] = ["jpg", "jpeg", "jpe", "jfif", "png", "bmp", "dib", "
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub name: String,
+    /// O nome que o Windows mostra no lugar do verdadeiro: "Screenshots" aparece como "Capturas de Tela".
+    pub alias: Option<String>,
     pub path: PathBuf,
     pub dir: bool,
     pub size: u64,
@@ -32,6 +34,14 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// O nome para a pessoa ler; `name` é o do disco.
+    pub fn shown(&self) -> &str {
+        self.alias.as_deref().unwrap_or(&self.name)
+    }
+    /// Vale pelos dois nomes. `q` já vem de `plain`.
+    pub fn has(&self, q: &str) -> bool {
+        plain(&self.name).contains(q) || self.alias.as_ref().is_some_and(|a| plain(a).contains(q))
+    }
     pub fn ext(&self) -> String {
         if self.dir {
             return String::new();
@@ -51,6 +61,38 @@ impl Entry {
     }
 }
 
+static ALIASES: std::sync::Mutex<std::collections::BTreeMap<PathBuf, String>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+/// O nome traduzido de uma pasta por onde já se passou. Não toca no disco.
+pub fn alias(p: &Path) -> Option<String> {
+    ALIASES.lock().ok()?.get(p).cloned()
+}
+/// Lê o nome traduzido do `desktop.ini`, que o Windows só considera em pastas marcadas.
+fn translated(p: &Path, a: u32) -> Option<String> {
+    use windows::Win32::System::WindowsProgramming::GetPrivateProfileStringW;
+    if a & 0x10 == 0 || a & (0x1 | SYSTEM) == 0 {
+        return None;
+    }
+    let mut b = [0u16; 512];
+    let n = unsafe { GetPrivateProfileStringW(w!(".ShellClassInfo"), w!("LocalizedResourceName"), None, Some(&mut b), &HSTRING::from(p.join("desktop.ini").as_os_str())) };
+    let from = String::from_utf16_lossy(&b[..n as usize]).to_lowercase();
+    // Só textos do próprio Windows: uma pasta vinda de fora não escolhe que arquivo é aberto aqui.
+    let own = ["@%systemroot%\\system32\\", "@%windir%\\system32\\"].iter().find_map(|w| from.strip_prefix(w)).or(from.strip_prefix('@'))?;
+    if own.contains(['\\', '/', ':', '%']) {
+        return None;
+    }
+    let mut out = [0u16; 260];
+    unsafe { SHLoadIndirectString(&HSTRING::from(format!("@%SystemRoot%\\system32\\{own}")), &mut out, None) }.ok()?;
+    let s = String::from_utf16_lossy(&out[..out.iter().position(|c| *c == 0)?]);
+    if s.is_empty() {
+        return None;
+    }
+    if let Ok(mut m) = ALIASES.lock() {
+        m.insert(p.into(), s.clone());
+    }
+    Some(s)
+}
+
 /// O segundo valor diz se é um link para outro lugar.
 fn entry(d: &std::fs::DirEntry) -> Option<(Entry, bool)> {
     let e = make(d.path(), d.metadata().ok()?)?;
@@ -67,7 +109,9 @@ fn make(path: PathBuf, m: std::fs::Metadata) -> Option<Entry> {
     }
     // Um atalho de pasta (junção, link) conta como pasta.
     let dir = a & 0x10 != 0;
-    Some(Entry { name: path.file_name()?.to_string_lossy().into_owned(), path, dir, size: m.file_size(), time: m.last_write_time(), cloud: a & AWAY != 0, packed: false })
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    let alias = translated(&path, a).filter(|s| *s != name);
+    Some(Entry { name, alias, path, dir, size: m.file_size(), time: m.last_write_time(), cloud: a & AWAY != 0, packed: false })
 }
 
 /// Para um caminho que passa por dentro de um .zip: o arquivo e o resto do caminho, com "/".
@@ -80,7 +124,7 @@ pub fn zipped(p: &Path) -> Option<(PathBuf, String)> {
 }
 fn packed(z: &Path, i: &smooth_zip::Item) -> Entry {
     let path = i.name.split('/').fold(z.to_path_buf(), |p, x| p.join(x));
-    Entry { name: i.name.rsplit('/').next().unwrap_or_default().into(), path, dir: i.dir, size: i.size, time: i.time, cloud: false, packed: true }
+    Entry { name: i.name.rsplit('/').next().unwrap_or_default().into(), alias: None, path, dir: i.dir, size: i.size, time: i.time, cloud: false, packed: true }
 }
 fn list_zip(z: &Path, dir: &str) -> std::io::Result<Vec<Entry>> {
     let a = smooth_zip::Archive::open(z)?;
@@ -111,7 +155,14 @@ pub fn list(p: &Path) -> std::io::Result<Vec<Entry>> {
     if let Some((z, dir)) = zipped(p) {
         return list_zip(&z, &dir);
     }
-    Ok(std::fs::read_dir(p)?.flatten().filter_map(|d| entry(&d)).map(|e| e.0).collect())
+    let all = std::fs::read_dir(p)?;
+    // Quem veio direto para cá também quer ver os nomes traduzidos do caminho.
+    for a in p.ancestors().filter(|_| !p.to_string_lossy().starts_with("\\\\")) {
+        if let Ok(m) = std::fs::symlink_metadata(a) {
+            translated(a, m.file_attributes());
+        }
+    }
+    Ok(all.flatten().filter_map(|d| entry(&d)).map(|e| e.0).collect())
 }
 
 /// Procura pelo nome em todas as subpastas. `found` recebe os achados aos poucos e diz se continua.
@@ -131,7 +182,7 @@ pub fn search(root: &Path, query: &str, mut found: impl FnMut(Vec<Entry>) -> boo
             if e.dir && !link {
                 todo.push_back(e.path.clone());
             }
-            if plain(&e.name).contains(&q) {
+            if e.has(&q) {
                 out.push(e);
             }
         }
@@ -178,7 +229,7 @@ fn natural(a: &str, b: &str) -> Ordering {
 pub fn sort(v: &mut [Entry], by: Sort, down: bool) {
     v.sort_by(|a, b| {
         let o = match by {
-            Sort::Name => natural(&a.name, &b.name),
+            Sort::Name => natural(a.shown(), b.shown()),
             Sort::Time => a.time.cmp(&b.time).then_with(|| natural(&b.name, &a.name)),
             Sort::Size => a.size.cmp(&b.size).then_with(|| natural(&b.name, &a.name)),
         };
@@ -346,7 +397,7 @@ mod tests {
         std::fs::remove_dir_all(&d).unwrap();
     }
     fn e(name: &str, dir: bool, size: u64) -> Entry {
-        Entry { name: name.into(), path: name.into(), dir, size, time: size, cloud: false, packed: false }
+        Entry { name: name.into(), alias: None, path: name.into(), dir, size, time: size, cloud: false, packed: false }
     }
     #[test]
     fn pastas_primeiro_e_numeros_em_ordem() {
@@ -362,6 +413,30 @@ mod tests {
     fn busca_sem_acento() {
         assert_eq!(plain("Relatório AÇÃO"), "relatorio acao");
         assert!(plain("Área de Trabalho").contains(&plain("area")));
+    }
+    #[test]
+    fn nomes_traduzidos_pelo_windows() {
+        let d = std::env::temp_dir().join(format!("smooth-files-nome-{}", std::process::id()));
+        let make = |n: &str, text: &str| {
+            let p = d.join(n);
+            std::fs::create_dir_all(&p).unwrap();
+            std::fs::write(p.join("desktop.ini"), format!("[.ShellClassInfo]\r\nLocalizedResourceName={text}\r\n")).unwrap();
+            unsafe { SetFileAttributesW(&HSTRING::from(p.as_os_str()), FILE_ATTRIBUTE_READONLY).unwrap() };
+        };
+        make("Screenshots", "@%SystemRoot%\\system32\\windows.storage.dll,-21823");
+        make("Fora", "@\\\\servidor\\x\\y.dll,-1");
+        make("Falso", "Outra coisa");
+        let v = list(&d).unwrap();
+        let of = |n: &str| v.iter().find(|e| e.name == n).unwrap();
+        let s = of("Screenshots");
+        // O nome vem na língua do Windows.
+        let pt = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() } == 0x416;
+        if pt {
+            assert_eq!(s.shown(), "Capturas de Tela");
+            assert!(s.has("capturas de tela") && s.has("screens") && alias(&s.path).is_some());
+        }
+        assert_eq!((of("Fora").shown(), of("Falso").shown()), ("Fora", "Falso"));
+        std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]
     fn tamanhos() {

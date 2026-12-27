@@ -318,9 +318,9 @@ impl Page {
     }
     pub fn rename(&mut self, i: usize) -> Result<()> {
         let Some(e) = self.items.get(i) else { return Ok(()) };
-        let mut field = Field::new(&e.name);
+        let mut field = Field::new(e.shown());
         // A extensão fica de fora, para não ser trocada sem querer.
-        let n = e.name.chars().count();
+        let n = e.shown().chars().count();
         let stem = if e.dir { n } else { e.name.rfind('.').filter(|b| *b > 0).map_or(n, |b| e.name[..b].chars().count()) };
         field.mark(0, stem);
         self.edit = Some(Edit { i, field, from: 0.0 });
@@ -505,7 +505,7 @@ fn draw(p: &mut Painter, e: &Entry, r: Rect, list: bool, l: &Look, naming: bool)
             a.cut_right(8.0);
         }
         if !naming {
-            p.text(&e.name, a, style(13.5, 500, pal.text, Align::Left));
+            p.text(e.shown(), a, style(13.5, 500, pal.text, Align::Left));
         }
         return;
     }
@@ -519,7 +519,7 @@ fn draw(p: &mut Painter, e: &Entry, r: Rect, list: bool, l: &Look, naming: bool)
     }
     let name = rect(r.x + 6.0, r.y + 107.0, r.w - 12.0, 18.0);
     let t = style(12.5, 500, pal.text, Align::Center);
-    let (one, two) = split(p, &e.name, name.w, 12.5, 500);
+    let (one, two) = split(p, e.shown(), name.w, 12.5, 500);
     p.text(one, name, t);
     p.text(&middle(p, two, name.w, 12.5, 500), name.offset(0.0, 17.0), t);
 }

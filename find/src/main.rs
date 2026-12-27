@@ -144,6 +144,7 @@ impl Finder {
                 let m = std::fs::symlink_metadata(&l.f.path).ok();
                 l.e = Some(Entry {
                     name: l.f.name.clone(),
+                    alias: None,
                     path: l.f.path.clone(),
                     dir: l.f.dir,
                     size: m.as_ref().map_or(0, |m| m.file_size()),

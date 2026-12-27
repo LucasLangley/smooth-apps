@@ -852,7 +852,7 @@ impl App {
             Self::photos(&dir, None)
         } else {
             // Um caminho que não existe também aparece, com a mensagem de erro.
-            vec![files::one(p).unwrap_or_else(|| Entry { packed: false, name: p.file_name().unwrap_or_default().to_string_lossy().into_owned(), path: p.into(), dir: false, size: 0, time: 0, cloud: false })]
+            vec![files::one(p).unwrap_or_else(|| Entry { packed: false, alias: None, name: p.file_name().unwrap_or_default().to_string_lossy().into_owned(), path: p.into(), dir: false, size: 0, time: 0, cloud: false })]
         };
         self.i = 0;
         self.way = 0.0;

@@ -614,7 +614,7 @@ impl App {
         if let Some(d) = self.drives.iter().find(|d| d.path == p) {
             return d.name.clone();
         }
-        p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.to_string_lossy().trim_end_matches('\\').to_string())
+        files::alias(p).or_else(|| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_else(|| p.to_string_lossy().trim_end_matches('\\').to_string())
     }
     /// O caminho em pedaços clicáveis, começando no lugar conhecido mais próximo.
     fn crumbs(&self) -> Vec<(String, PathBuf)> {
@@ -834,7 +834,7 @@ impl App {
             count = format!("{count}  ·  {picked} selecionados{total}");
         } else if let Some(e) = self.page.as_ref().and_then(|p| p.items.get(p.chosen?)) {
             let about = if e.dir { files::when(e.time) } else { format!("{} · {}", files::size(e.size), files::when(e.time)) };
-            count = format!("{count}  ·  {}  ·  {about}", e.name);
+            count = format!("{count}  ·  {}  ·  {about}", e.shown());
         }
         let (mut on_sort, mut on_list) = (None, None);
         self.ch.head.paint(card.w, HEAD, k, |p| {
@@ -1271,7 +1271,7 @@ impl App {
             return self.chrome(None);
         }
         // O que já está à mão aparece na hora; as subpastas vêm logo depois.
-        self.found = self.all.iter().filter(|e| files::plain(&e.name).contains(&words)).cloned().collect();
+        self.found = self.all.iter().filter(|e| e.has(&words)).cloned().collect();
         self.later(SEEK, 160);
         if let Some(p) = &mut self.page {
             p.choose(None, &self.theme.motion)?;
@@ -1777,7 +1777,7 @@ impl App {
         if !self.query.is_empty() {
             self.found.retain(|e| ops::exists(&e.path));
             let words = files::plain(self.query.string().trim());
-            let new: Vec<Entry> = w.after.iter().filter(|p| p.starts_with(&self.path) && !self.found.iter().any(|e| e.path == **p)).filter_map(|p| files::one(p)).filter(|e| files::plain(&e.name).contains(&words)).collect();
+            let new: Vec<Entry> = w.after.iter().filter(|p| p.starts_with(&self.path) && !self.found.iter().any(|e| e.path == **p)).filter_map(|p| files::one(p)).filter(|e| e.has(&words)).collect();
             self.found.extend(new);
             files::sort(&mut self.found, self.sort.0, self.sort.1);
             let _ = self.renew(self.found.clone());
@@ -1815,9 +1815,10 @@ impl App {
         let done = p.close()?;
         if let Some((i, name)) = done {
             let name = name.trim().trim_end_matches(['.', ' ']).to_string();
-            if let Some(e) = p.items.get_mut(i).filter(|e| !name.is_empty() && e.name != name) {
+            if let Some(e) = p.items.get_mut(i).filter(|e| !name.is_empty() && e.shown() != name) {
                 let op = Op::Rename(e.path.clone(), name.clone());
                 e.name = name;
+                e.alias = None;
                 self.start(op, None);
             }
         }

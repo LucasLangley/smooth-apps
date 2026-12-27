@@ -97,7 +97,7 @@ impl App {
             return;
         }
         let word = files::plain(word);
-        let mut v: Vec<String> = files::list(&p).unwrap_or_default().into_iter().filter(|e| e.dir && files::plain(&e.name).starts_with(&word)).map(|e| e.name).collect();
+        let mut v: Vec<String> = files::list(&p).unwrap_or_default().into_iter().filter(|e| e.dir && (files::plain(&e.name).starts_with(&word) || files::plain(e.shown()).starts_with(&word))).map(|e| e.name).collect();
         v.sort_by_key(|n| n.to_lowercase());
         if let Some(n) = v.first() {
             *f = Field::new(&format!("{dir}{n}\\"));
