@@ -447,7 +447,7 @@ pub fn sibling(name: &str) -> Option<PathBuf> {
     let short = match name {
         "Terminal" => "term".into(),
         "Settings" => "sets".into(),
-        "Calendar" => "cal".into(),
+        "Calendar" => "cal".into(), "Registry" => "reg".into(),
         n => n.to_lowercase(),
     };
     [format!("Smooth {name}.exe"), format!("smooth-{short}.exe")].iter().map(|n| me.with_file_name(n)).find(|p| p.is_file())
