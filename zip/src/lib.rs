@@ -4,6 +4,7 @@ pub mod inflate;
 mod lock;
 mod lzma;
 mod other;
+mod rar;
 mod read;
 mod seven;
 mod write;

@@ -150,7 +150,7 @@ fn unpack(zip: &Path, key: Option<String>, v: &[PathBuf], to: &Path, whole: bool
 }
 fn why(e: &IoError) -> &'static str {
     match e.kind() {
-        ErrorKind::PermissionDenied if e.to_string().contains("senha") => tr!("Este arquivo tem senha, e só sei abrir zip e 7z com senha"),
+        ErrorKind::PermissionDenied if e.to_string().contains("senha") => tr!("Este arquivo tem uma senha de um tipo que ainda não sei abrir"),
         ErrorKind::PermissionDenied => tr!("O Windows não deixa gravar aqui"),
         ErrorKind::Unsupported => tr!("Este arquivo usa uma compactação que o Windows não conhece"),
         ErrorKind::StorageFull => tr!("Não há espaço no disco"),

@@ -1,6 +1,6 @@
 use crate::inflate::inflate;
 use crate::lock::{Clear, Seal};
-use crate::seven::Book;
+use crate::{rar, seven};
 use crate::{crc, stopped};
 use std::fs::File;
 use std::io::{BufWriter, Error, ErrorKind, Read, Result, Seek, SeekFrom, Write};
@@ -43,8 +43,8 @@ pub struct Archive {
     delta: i64,
     /// Não é zip: quem lê é o Windows.
     other: bool,
-    /// Um 7z com senha: quem lê somos nós.
-    seven: Option<Arc<Book>>,
+    /// Um 7z ou rar com senha: quem lê somos nós.
+    own: Option<Arc<Own>>,
     /// De onde o zip veio, quando veio da internet. O que sai dele leva a mesma marca.
     mark: Option<Vec<u8>>,
 }
@@ -69,7 +69,20 @@ pub fn known(p: &Path) -> bool {
     ["zip", "7z", "rar", "tar", "tgz", "tbz2", "txz", "tzst", "cab"].contains(&ext) || ["gz", "bz2", "xz", "zst"].contains(&ext) && stem.ends_with(".tar")
 }
 /// Ler o índice de um tar.gz é ler o arquivo inteiro: o último visto fica guardado.
-type Seen = (PathBuf, u64, Option<std::time::SystemTime>, Vec<Item>, Option<Arc<Book>>);
+type Seen = (PathBuf, u64, Option<std::time::SystemTime>, Vec<Item>, Option<Arc<Own>>);
+enum Own {
+    Seven(seven::Book),
+    Rar(rar::Book),
+}
+impl Own {
+    fn open(p: &Path, key: Option<&str>) -> Result<Option<(Own, Vec<Item>)>> {
+        Ok(match p.extension() {
+            Some(e) if e.eq_ignore_ascii_case("7z") => seven::Book::open(p, key)?.map(|(b, v)| (Own::Seven(b), v)),
+            Some(e) if e.eq_ignore_ascii_case("rar") => rar::Book::open(p, key)?.map(|(b, v)| (Own::Rar(b), v)),
+            _ => None,
+        })
+    }
+}
 static SEEN: std::sync::Mutex<Vec<Seen>> = std::sync::Mutex::new(vec![]);
 
 /// Um nome que cai dentro da pasta de destino, e em nenhum outro lugar. `None` não se aproveita.
@@ -146,11 +159,10 @@ impl Archive {
         if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) && known(path) {
             let same = |s: &Seen| s.0 == path && s.1 == all && s.2 == meta.modified().ok();
             let seen = SEEN.lock().unwrap().iter().find(|s| same(s)).map(|s| (s.3.clone(), s.4.clone()));
-            let (items, seven) = match seen {
+            let (items, own) = match seen {
                 Some(v) => v,
                 None => {
-                    let ours = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("7z")) { Book::open(path, key) } else { Ok(None) };
-                    let (v, b) = match ours {
+                    let (v, b) = match Own::open(path, key) {
                         Ok(Some((b, v))) => (v, Some(Arc::new(b))),
                         Err(e) if e.kind() == ErrorKind::PermissionDenied => return Err(e),
                         // Sem senha, ou escrito de um jeito que não conhecemos: o Windows tenta.
@@ -164,7 +176,7 @@ impl Archive {
                     (v, b)
                 }
             };
-            return Ok(Archive { path: path.into(), items, key: key.map(Into::into), delta: 0, other: true, seven, mark: mark(path) });
+            return Ok(Archive { path: path.into(), items, key: key.map(Into::into), delta: 0, other: true, own, mark: mark(path) });
         }
         let tail = all.min(66_000);
         f.seek(SeekFrom::Start(all - tail))?;
@@ -241,11 +253,11 @@ impl Archive {
             }
             p += 46 + n + x + c;
         }
-        Ok(Archive { path: path.into(), items, key: key.map(Into::into), delta, other: false, seven: None, mark: mark(path) })
+        Ok(Archive { path: path.into(), items, key: key.map(Into::into), delta, other: false, own: None, mark: mark(path) })
     }
     /// Há algo que só sai com a senha, e a senha resolve.
     pub fn asks(&self) -> bool {
-        (!self.other || self.seven.is_some()) && self.items.iter().any(|i| i.shut == Some(Why::Locked) && !i.dir)
+        (!self.other || self.own.is_some()) && self.items.iter().any(|i| i.shut == Some(Why::Locked) && !i.dir)
     }
     /// Se a senha em `key` é a certa. Lê o menor dos trancados; num 7z, o primeiro, que não depende de outros.
     pub fn fits(&self) -> bool {
@@ -259,8 +271,12 @@ impl Archive {
             }) {
                 Err(e) if e.kind() == ErrorKind::PermissionDenied => false,
                 // Na cifra antiga, uma senha errada em 256 passa pela abertura e dá em lixo.
-                // Num 7z a senha não tem prova nenhuma, a não ser os dados fazerem sentido.
-                Err(e) if [ErrorKind::InvalidData, ErrorKind::UnexpectedEof].contains(&e.kind()) => !self.other && !matches!(i.seal, Some(Seal::Old(_))),
+                // Num 7z a senha não tem prova nenhuma, a não ser os dados fazerem sentido; num rar, tem.
+                Err(e) if [ErrorKind::InvalidData, ErrorKind::UnexpectedEof].contains(&e.kind()) => match self.own.as_deref() {
+                    Some(Own::Rar(b)) => b.proves(),
+                    Some(Own::Seven(_)) => false,
+                    None => !matches!(i.seal, Some(Seal::Old(_))),
+                },
                 _ => true,
             }
         })
@@ -268,7 +284,7 @@ impl Archive {
     /// Escreve um item em `w`. `tick` recebe quantos bytes saíram e diz se continua.
     pub fn read(&self, i: &Item, w: &mut impl Write, tick: &mut impl FnMut(u64) -> bool) -> Result<()> {
         match i.shut {
-            Some(Why::Locked) if self.other && self.seven.is_none() || self.key.is_none() => return Err(Error::new(ErrorKind::PermissionDenied, "tem senha")),
+            Some(Why::Locked) if self.other && self.own.is_none() || self.key.is_none() => return Err(Error::new(ErrorKind::PermissionDenied, "tem senha")),
             Some(Why::Method) => return Err(Error::new(ErrorKind::Unsupported, "usa uma compactação que este programa não conhece")),
             _ => {}
         }
@@ -318,8 +334,9 @@ impl Archive {
         r.close()
     }
     fn walk(&self, v: &[&Item], each: &mut dyn FnMut(&Item, crate::other::Pour) -> Result<()>) -> Result<()> {
-        match &self.seven {
-            Some(b) => b.walk(&self.path, self.key.as_deref(), v, each),
+        match self.own.as_deref() {
+            Some(Own::Rar(b)) => b.walk(&self.path, self.key.as_deref(), v, each),
+            Some(Own::Seven(b)) => b.walk(&self.path, self.key.as_deref(), v, each),
             None => crate::other::walk(&self.path, v, each),
         }
     }

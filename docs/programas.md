@@ -30,7 +30,7 @@ O instalador faz pastas, discos e `Win+E` abrirem nele; a Lixeira, o Painel de C
 | F2 com vários escolhidos | renomear todos, pelo Smooth Rename |
 | F5 | ler a pasta de novo |
 
-Zip, 7z, rar, tar e cab abrem por dentro, como uma pasta; os quatro últimos são só para ler, pelo leitor do próprio Windows. O menu do botão direito compacta em zip e extrai. Zip e 7z com senha pedem a senha e abrem, mesmo um 7z que esconde até os nomes; rar com senha ainda não.
+Zip, 7z, rar, tar e cab abrem por dentro, como uma pasta; os quatro últimos são só para ler, pelo leitor do próprio Windows. O menu do botão direito compacta em zip e extrai. Zip, 7z e rar com senha pedem a senha e abrem, mesmo os que escondem até os nomes. Ficam de fora os rar com senha do formato antigo, de antes de 2013, e os divididos em pedaços.
 
 Uma imagem de disco (`.iso`) abre como um disco, com uma letra só dela; **Ejetar**, no botão direito do disco, tira.
 

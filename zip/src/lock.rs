@@ -33,6 +33,34 @@ fn ways(key: &str) -> Vec<Vec<u8>> {
     }
     v
 }
+/// AES-256 em CBC, só para abrir: a do 7z e a do rar.
+pub(crate) struct Cbc(BCRYPT_KEY_HANDLE, [u8; 16]);
+// A chave é só deste leitor, e ele não é usado de dois lugares ao mesmo tempo.
+unsafe impl Send for Cbc {}
+impl Drop for Cbc {
+    fn drop(&mut self) {
+        let _ = unsafe { BCryptDestroyKey(self.0) };
+    }
+}
+impl Cbc {
+    pub fn new(key: &[u8; 32], iv: [u8; 16]) -> Result<Cbc> {
+        let mut h = BCRYPT_KEY_HANDLE::default();
+        unsafe { BCryptGenerateSymmetricKey(BCRYPT_AES_CBC_ALG_HANDLE, &mut h, None, key, 0) }.ok().map_err(|_| Error::other("o Windows não abriu a cifra"))?;
+        Ok(Cbc(h, iv))
+    }
+    /// Vai para outro lugar: `iv` é o bloco fechado que vem antes dele.
+    pub fn jump(&mut self, iv: [u8; 16]) {
+        self.1 = iv;
+    }
+    /// Continua de onde parou. `v` tem blocos inteiros.
+    pub fn open(&mut self, v: &[u8]) -> Result<Vec<u8>> {
+        let (mut o, mut n) = (vec![0; v.len()], 0);
+        if !v.is_empty() {
+            unsafe { BCryptDecrypt(self.0, Some(v), None, Some(&mut self.1), Some(&mut o), &mut n, BCRYPT_FLAGS(0)) }.ok().map_err(|_| Error::other("o Windows não abriu a cifra"))?;
+        }
+        Ok(o)
+    }
+}
 /// Um byte do CRC, sem as inversões do começo e do fim.
 fn step(c: u32, b: u8) -> u32 {
     !crc(!c, &[b])

@@ -1,5 +1,6 @@
 //! 7z, rar, tar e parentes, só para ler. Quem sabe abrir é a `archiveint.dll`, que vem com o
 //! Windows 11 (é a libarchive, a mesma que o Explorador usa).
+use crate::rar::View;
 use crate::read::{bad, safe, Item, Why};
 use std::ffi::{c_char, c_int, c_void};
 use std::io::{Error, ErrorKind, Result};
@@ -16,6 +17,7 @@ struct Lib {
     filters: unsafe extern "C" fn(P) -> c_int,
     options: unsafe extern "C" fn(P, *const c_char) -> c_int,
     open: unsafe extern "C" fn(P, *const u16, usize) -> c_int,
+    open_own: unsafe extern "C" fn(P, P, *const c_void, unsafe extern "C" fn(P, P, *mut *const c_void) -> isize, unsafe extern "C" fn(P, P, i64) -> i64, *const c_void) -> c_int,
     next: unsafe extern "C" fn(P, *mut P) -> c_int,
     data: unsafe extern "C" fn(P, *mut c_void, usize) -> isize,
     free: unsafe extern "C" fn(P) -> c_int,
@@ -43,6 +45,7 @@ fn lib() -> Option<&'static Lib> {
             filters: get!("archive_read_support_filter_all"),
             options: get!("archive_read_set_options"),
             open: get!("archive_read_open_filename_w"),
+            open_own: get!("archive_read_open2"),
             next: get!("archive_read_next_header"),
             data: get!("archive_read_data"),
             free: get!("archive_read_free"),
@@ -61,34 +64,56 @@ const DIR: u16 = 0o040000;
 const FILE: u16 = 0o100000;
 
 /// Um arquivo aberto, lido do começo ao fim.
-struct Reel(&'static Lib, P);
+pub(crate) struct Reel(&'static Lib, P, *mut View);
 impl Drop for Reel {
     fn drop(&mut self) {
-        unsafe { (self.0.free)(self.1) };
+        unsafe {
+            (self.0.free)(self.1);
+            // Só depois: até ali o leitor ainda podia chamá-lo.
+            if !self.2.is_null() {
+                drop(Box::from_raw(self.2));
+            }
+        }
     }
 }
 impl Reel {
     fn open(p: &Path) -> Result<Reel> {
         // Assim o erro de quem não pode ler, ou não achou, é o do Windows.
         std::fs::File::open(p)?;
+        let r = Reel::new(std::ptr::null_mut())?;
+        let wide: Vec<u16> = p.as_os_str().encode_wide().chain([0]).collect();
+        if unsafe { (r.0.open)(r.1, wide.as_ptr(), 1 << 16) } != 0 {
+            return Err(r.oops());
+        }
+        Ok(r)
+    }
+    /// Lê o que `v` for entregando, em vez de um arquivo do disco.
+    pub fn over(v: Box<View>) -> Result<Reel> {
+        let r = Reel::new(Box::into_raw(v))?;
+        if unsafe { (r.0.open_own)(r.1, r.2 as _, std::ptr::null(), View::read, View::skip, std::ptr::null()) } != 0 {
+            return Err(r.oops());
+        }
+        Ok(r)
+    }
+    fn new(v: *mut View) -> Result<Reel> {
         let l = lib().ok_or_else(|| Error::new(ErrorKind::Unsupported, "este Windows não tem o leitor"))?;
-        let r = Reel(l, unsafe { (l.new)() });
+        let r = Reel(l, unsafe { (l.new)() }, v);
         if r.1.is_null() {
             return Err(ErrorKind::OutOfMemory.into());
         }
-        let wide: Vec<u16> = p.as_os_str().encode_wide().chain([0]).collect();
         unsafe {
             (l.filters)(r.1);
             (l.formats)(r.1);
             // Os nomes não passam pela página de código do Windows.
             (l.options)(r.1, c"hdrcharset=UTF-8".as_ptr());
-            if (l.open)(r.1, wide.as_ptr(), 1 << 16) != 0 {
-                return Err(r.oops());
-            }
         }
         Ok(r)
     }
     fn oops(&self) -> Error {
+        // O leitor não sabe o que houve do nosso lado.
+        if let Some(e) = unsafe { self.2.as_mut() }.and_then(|v| v.oops.take()) {
+            return e;
+        }
         let s = unsafe { (self.0.error)(self.1) };
         let s = if s.is_null() { String::new() } else { unsafe { std::ffi::CStr::from_ptr(s) }.to_string_lossy().to_lowercase() };
         if s.contains("encrypt") || s.contains("passphrase") || s.contains("password") {
@@ -134,7 +159,9 @@ impl Reel {
 }
 
 pub fn list(p: &Path) -> Result<Vec<Item>> {
-    let r = Reel::open(p)?;
+    list_of(&Reel::open(p)?)
+}
+pub(crate) fn list_of(r: &Reel) -> Result<Vec<Item>> {
     let (mut out, mut at) = (vec![], 0u64);
     loop {
         let e = match r.next() {
@@ -165,9 +192,11 @@ pub fn list(p: &Path) -> Result<Vec<Item>> {
 /// Passa uma vez só pelo arquivo e entrega os escolhidos, na ordem em que estão: num 7z, cada um
 /// depende dos de antes. `each` recebe o item e de onde tirar os dados.
 pub fn walk(p: &Path, items: &[&Item], each: &mut dyn FnMut(&Item, Pour) -> Result<()>) -> Result<()> {
+    walk_of(&Reel::open(p)?, items, &mut |i, pour| each(i, &mut |out| if i.shut.is_some() { Err(Error::new(ErrorKind::PermissionDenied, "tem senha")) } else { pour(out) }))
+}
+pub(crate) fn walk_of(r: &Reel, items: &[&Item], each: &mut dyn FnMut(&Item, Pour) -> Result<()>) -> Result<()> {
     let mut v = items.to_vec();
     v.sort_by_key(|i| i.at);
-    let r = Reel::open(p)?;
     let mut at = 0;
     for i in v {
         while at <= i.at {
@@ -176,7 +205,7 @@ pub fn walk(p: &Path, items: &[&Item], each: &mut dyn FnMut(&Item, Pour) -> Resu
             }
             at += 1;
         }
-        each(i, &mut |out| if i.shut.is_some() { Err(Error::new(ErrorKind::PermissionDenied, "tem senha")) } else { r.data(i.size, out) })?;
+        each(i, &mut |out| r.data(i.size, out))?;
     }
     Ok(())
 }

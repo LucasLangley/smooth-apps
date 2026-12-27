@@ -1147,6 +1147,7 @@ impl App {
         let closed = r.as_ref().is_err_and(|e| work::want(e).is_some());
         self.failed = r.as_ref().err().map(|e| match e.kind() {
             _ if closed => tr!("Este arquivo pede a senha até para mostrar o que tem dentro").into(),
+            std::io::ErrorKind::PermissionDenied if e.to_string().contains("senha") => tr!("Este arquivo tem uma senha de um tipo que ainda não sei abrir").into(),
             std::io::ErrorKind::PermissionDenied => tr!("O Windows não deixa abrir esta pasta").into(),
             std::io::ErrorKind::NotFound => tr!("Esta pasta não existe mais").into(),
             std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof => tr!("Este arquivo está estragado ou incompleto").into(),

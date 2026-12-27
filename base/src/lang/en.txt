@@ -3881,7 +3881,7 @@
 "As medidas são diferentes" = "The dimensions are different"
 "Os arquivos são diferentes" = "The files are different"
 "a primeira diferença está no byte {}" = "the first difference is at byte {}"
-"Este arquivo tem senha, e só sei abrir zip e 7z com senha" = "This file has a password, and I can only open zip and 7z files with one"
+"Este arquivo tem uma senha de um tipo que ainda não sei abrir" = "This file has a kind of password I cannot open yet"
 "“{}” tem senha" = "“{}” has a password"
 "Agora é só arrastar de novo" = "Now just drag it again"
 "Comentários" = "Comments"

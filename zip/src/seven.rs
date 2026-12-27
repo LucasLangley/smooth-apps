@@ -1,6 +1,6 @@
 //! 7z com senha. Os que não têm senha continuam com o leitor do Windows, que não sabe abrir estes.
 use crate::crc;
-use crate::lock::wrong;
+use crate::lock::{wrong, Cbc};
 use crate::lzma::{fill, Bcj, Bcj2, Delta, Lzma, Lzma2, Src};
 use crate::other::Pour;
 use crate::read::{bad, safe, Item, Why};
@@ -312,19 +312,10 @@ impl<'a> Text<'a> {
     }
 }
 
-struct Shut(BCRYPT_KEY_HANDLE);
-// A chave é só deste leitor, e ele não é usado de dois lugares ao mesmo tempo.
-unsafe impl Send for Shut {}
-impl Drop for Shut {
-    fn drop(&mut self) {
-        let _ = unsafe { BCryptDestroyKey(self.0) };
-    }
-}
 /// AES-256 em CBC.
 struct Aes {
     src: Src,
-    key: Shut,
-    iv: [u8; 16],
+    key: Cbc,
     buf: Vec<u8>,
     at: usize,
 }
@@ -375,11 +366,9 @@ impl Aes {
         let mut iv = [0; 16];
         iv[..begin.len()].copy_from_slice(begin);
         let mut k = grind(key, salt, (a & 63) as u32)?;
-        let mut h = BCRYPT_KEY_HANDLE::default();
-        let r = unsafe { BCryptGenerateSymmetricKey(BCRYPT_AES_CBC_ALG_HANDLE, &mut h, None, &k, 0) };
+        let c = Cbc::new(&k, iv);
         k.fill(0);
-        r.ok().map_err(|_| Error::other("o Windows não abriu a cifra"))?;
-        Ok(Aes { src, key: Shut(h), iv, buf: vec![], at: 0 })
+        Ok(Aes { src, key: c?, buf: vec![], at: 0 })
     }
 }
 impl Read for Aes {
@@ -390,12 +379,8 @@ impl Read for Aes {
             if n % 16 != 0 {
                 return Err(broken());
             }
-            self.buf.resize(n, 0);
+            self.buf = self.key.open(&v[..n])?;
             self.at = 0;
-            if n > 0 {
-                let mut k = 0;
-                unsafe { BCryptDecrypt(self.key.0, Some(&v[..n]), None, Some(&mut self.iv), Some(&mut self.buf), &mut k, BCRYPT_FLAGS(0)) }.ok().map_err(|_| Error::other("o Windows não abriu a cifra"))?;
-            }
         }
         let n = b.len().min(self.buf.len() - self.at);
         b[..n].copy_from_slice(&self.buf[self.at..self.at + n]);
