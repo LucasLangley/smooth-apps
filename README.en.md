@@ -34,10 +34,11 @@ They speak Portuguese and English, following the language of Windows.
 | **Smooth Lens**: a magnifier, full screen or around the pointer | **Smooth Keys**: an on-screen keyboard |
 | **Smooth Run**: the Run window, with memory and suggestions | **Smooth Store**: finds, installs and updates programs |
 | **Smooth Backup**: folder backups, with versions | **Smooth Clean**: disk cleanup |
-| **Smooth Drives**: drive health, optimizing and checking | **Smooth Manage**: services, events, devices, tasks and more |
-| **Smooth Registry**: a Registry editor, with undo | **Smooth Steps**: records the steps of a task, with pictures |
-| **Smooth Monitor**: how busy each part is, minute by minute | **Smooth Night**: night light, on a schedule or with the sun |
-| **Smooth Guard**: Windows protections and virus scans | **Smooth Music**: YouTube Music with your account |
+| **Smooth Bin**: the Recycle Bin, with search and restore | **Smooth Drives**: drive health, optimizing and checking |
+| **Smooth Manage**: services, events, devices, tasks and more | **Smooth Registry**: a Registry editor, with undo |
+| **Smooth Steps**: records the steps of a task, with pictures | **Smooth Monitor**: how busy each part is, minute by minute |
+| **Smooth Night**: night light, on a schedule or with the sun | **Smooth Guard**: Windows protections and virus scans |
+| **Smooth Music**: YouTube Music with your account | |
 
 ## Install
 

@@ -459,7 +459,7 @@ impl Ground {
                     None => ops::open_in("", &p),
                 }
             } else {
-                ops::open_in(if dir { "Files" } else { "" }, &p);
+                ops::open_in(if p.as_os_str() == BIN { "Bin" } else if dir { "Files" } else { "" }, &p);
             }
         }
     }

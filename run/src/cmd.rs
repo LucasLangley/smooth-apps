@@ -68,7 +68,8 @@ pub const TOOLS: [Tool; 48] = [
     (n!("Lixeira"), "shell:recyclebinfolder", '\u{E74D}'),
 ];
 /// O nosso que faz o mesmo que o do Windows, e com que pedido abre.
-const OURS: [(&str, &str, &str); 58] = [
+const OURS: [(&str, &str, &str); 59] = [
+    ("shell:recyclebinfolder", "Bin", ""),
     ("notepad", "Notes", ""),
     ("write", "Write", ""),
     ("wordpad", "Write", ""),
@@ -278,6 +279,7 @@ mod tests {
         // O que é do Windows continua com ele, e um pedido próprio também.
         assert!(f("mmc devmgmt.msc").is_none() && f("control").is_none() && f("ms-settings:about").is_none() && f("rundll32 shell32.dll,Outra").is_none());
         assert_eq!(f("PSR.exe"), Some(("Steps", "", true)));
+        assert_eq!(f("shell:RecycleBinFolder"), Some(("Bin", "", true)));
         assert_eq!(f("perfmon /REL"), Some(("Manage", "--saude", true)));
         // O Monitor de Desempenho é outra coisa, e um pedido que não conhecemos fica com o Windows.
         assert_eq!(f("perfmon"), Some(("Monitor", "--contadores", true)));

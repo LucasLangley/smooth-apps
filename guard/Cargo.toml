@@ -1,7 +1,7 @@
 [package]
 name = "smooth-guard"
 description = "Segurança: o estado das proteções do Windows e a verificação de vírus, no estilo do Smooth"
-version = "1.7.2"
+version = "1.8.0"
 edition = "2021"
 license = "GPL-3.0-only"
 publish = false

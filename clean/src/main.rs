@@ -301,7 +301,11 @@ impl Program for App {
                 d.store();
             }
             Act::Open(i) => match self.kinds[i].how {
-                How::Bin => boss::open(windows::core::w!("shell:RecycleBinFolder")),
+                How::Bin => {
+                    if !ops::sibling("Bin").is_some_and(|x| std::process::Command::new(x).spawn().is_ok()) {
+                        boss::open(windows::core::w!("shell:RecycleBinFolder"));
+                    }
+                }
                 _ => {
                     if let Some(r) = self.kinds[i].roots.iter().find(|r| r.dir.is_dir()) {
                         ops::open_in("Files", &r.dir);

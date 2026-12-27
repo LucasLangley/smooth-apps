@@ -6,7 +6,7 @@
 
 Um gerenciador de arquivos para o Windows 11 com o vidro e as molas do [Smooth](https://github.com/fursonek/smooth).
 
-O instalador faz pastas, discos e `Win+E` abrirem nele; a Lixeira, o Painel de Controle e os arquivos ZIP continuam no Explorador do Windows. Copiar, mover e renomear usam o mecanismo do próprio Windows, que pergunta quando há conflito. Apagar é sempre mandar para a Lixeira; não há como apagar de vez por aqui.
+O instalador faz pastas, discos e `Win+E` abrirem nele; a Lixeira abre no [Smooth Bin](#smooth-bin) pela área de trabalho do Smooth Desk, e o Painel de Controle e os arquivos ZIP continuam no Explorador do Windows. Copiar, mover e renomear usam o mecanismo do próprio Windows, que pergunta quando há conflito. Apagar é sempre mandar para a Lixeira; não há como apagar de vez por aqui.
 
 | Tecla | O que faz |
 |---|---|
@@ -720,6 +720,22 @@ O que ele apaga sai de vez, por isso pergunta antes, dizendo o quê. Arquivos em
 | setas, Espaço | andar, marcar |
 | Enter | limpar |
 | F5, Esc | medir de novo, parar ou fechar |
+
+## Smooth Bin
+
+O que está na Lixeira, de todos os discos: o nome, a pasta de onde saiu, quando foi apagado e o tamanho. A busca vale para o nome e a pasta, sem ligar para acentos, e a mesma ordem escolhida de novo inverte.
+
+**Restaurar** devolve à pasta de origem, que é feita de novo se não existir mais. Nada é substituído: se já houver um arquivo com aquele nome, o que volta vira "nome (2)". **Apagar de vez** e **Esvaziar** perguntam antes, com a quantidade e o tamanho, e apagam só o que a pergunta contou.
+
+Ele abre pelo ícone da Lixeira no Smooth Desk, pelo Smooth Clean, pelo Smooth Run e pela pesquisa do Smooth ajustado. A Lixeira aberta pelo Explorador continua sendo a do Windows.
+
+| Tecla | O que faz |
+|---|---|
+| setas, Shift+setas | andar, escolher uma faixa |
+| clique com Ctrl, com Shift, Ctrl+A | somar, escolher uma faixa, escolher tudo |
+| Enter ou duplo clique | restaurar |
+| Del | apagar de vez |
+| F5, Esc | ler de novo; limpar a busca, a escolha ou fechar |
 
 ## Smooth Drives
 

@@ -85,6 +85,7 @@ $apps = @(
     @{ Name = 'Smooth Resize'; About = (Say 'Muda tamanho e formato de imagens' 'Changes the size and format of images') }
     @{ Name = 'Smooth Net'; About = (Say 'Testa a internet e mostra a rede' 'Tests the internet and shows the network') }
     @{ Name = 'Smooth Clean'; About = (Say 'Limpeza do disco' 'Disk cleanup') }
+    @{ Name = 'Smooth Bin'; About = (Say 'Lixeira: ver, restaurar e apagar de vez' 'Recycle Bin: see, restore and delete for good') }
     @{ Name = 'Smooth Lens'; About = (Say 'Lupa' 'Magnifier') }
     @{ Name = 'Smooth Keys'; About = (Say 'Teclado na tela' 'On-screen keyboard') }
     @{ Name = 'Smooth Run'; About = (Say 'Executar programas, pastas e endereços' 'Runs programs, folders and addresses') }

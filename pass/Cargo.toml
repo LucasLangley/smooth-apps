@@ -1,7 +1,7 @@
 [package]
 name = "smooth-pass"
 description = "Cofre de senhas que fica só neste computador, com Windows Hello"
-version = "1.7.2"
+version = "1.8.0"
 edition = "2021"
 license = "GPL-3.0-only"
 publish = false
