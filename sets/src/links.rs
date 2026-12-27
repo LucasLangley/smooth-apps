@@ -13,7 +13,7 @@ const fn l(page: Page, icon: char, name: &'static str, uri: &'static str, words:
     Link { name, page, icon, uri, words }
 }
 pub const LINKS: &[Link] = &[
-    l(Screen, '\u{E708}', "Luz noturna", "ms-settings:nightlight", "azul amarela noite"),
+    l(Screen, '\u{E708}', "Luz noturna", "smooth:Night", "azul amarela noite quente filtro"),
     l(Screen, '\u{E7F4}', "Todos os ajustes de tela", "ms-settings:display", "monitor sem fio miracast cor perfil"),
     l(Sound, '\u{E9E9}', "Volume de cada programa", "smooth:Mixer", "mixer"),
     l(Sound, '\u{E767}', "Todos os aparelhos de som", "ms-settings:sound-devices", "fone caixa microfone"),
@@ -25,7 +25,7 @@ pub const LINKS: &[Link] = &[
     l(Network, '\u{E88A}', "Compartilhar a internet", "ms-settings:network-mobilehotspot", "hotspot roteador"),
     l(Network, '\u{E709}', "Modo avião", "ms-settings:network-airplanemode", ""),
     l(Look, '\u{E771}', "Temas da Microsoft Store", "ms-settings:themes", "baixar pacote"),
-    l(Look, '\u{E72E}', "Tela de bloqueio", "ms-settings:lockscreen", ""),
+    l(Look, '\u{E72E}', "Tela de bloqueio", "ms-settings:lockscreen", "destaque slides avisos"),
     l(Look, '\u{E7F4}', "Proteção de tela", "smooth:Saver", "descanso screensaver bolhas"),
     l(Look, '\u{E8D2}', "Fontes", "smooth:Fonts", "letras"),
     l(Apps, '\u{E719}', "Procurar e instalar programas", "smooth:Store", "loja baixar atualizar winget"),
@@ -90,6 +90,8 @@ pub const OWN: &[(&str, Page, &str)] = &[
     ("Proxy", Network, "servidor porta script pac"),
     ("Temas", Look, "visual aparencia guardar conjunto"),
     ("Som e lugar de cada aviso", Toasts, "notificacoes quadro lista silencio"),
+    ("Memória em disco", System, "virtual paginacao pagefile arquivo swap espaco"),
+    ("Imagem da tela de bloqueio", Look, "fundo foto lock"),
     ("Pausar atualizações", System, "windows update parar semanas"),
     ("Limpar sozinho", System, "sensor de armazenamento lixeira downloads temporarios"),
     ("Cor de destaque", Look, "cores accent"),

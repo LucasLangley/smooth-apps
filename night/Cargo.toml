@@ -1,0 +1,17 @@
+[package]
+name = "smooth-night"
+description = "Luz noturna: deixa a tela mais quente à noite, no estilo do Smooth"
+version = "1.5.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+smooth-base.workspace = true
+smooth-shapes.workspace = true
+smooth-compose.workspace = true
+windows.workspace = true
+windows-core.workspace = true
+
+[build-dependencies]
+winresource = "0.1"

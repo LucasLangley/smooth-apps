@@ -509,6 +509,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-night"
+version = "1.5.0"
+dependencies = [
+ "smooth-base",
+ "smooth-compose",
+ "smooth-shapes",
+ "windows",
+ "windows-core",
+ "winresource",
+]
+
+[[package]]
 name = "smooth-notes"
 version = "1.5.0"
 dependencies = [

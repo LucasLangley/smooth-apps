@@ -246,6 +246,7 @@ fn apply(op: &[String]) -> Result<()> {
         ["hora", "por", t] => crate::time::set_clock(t),
         ["horario", from, to] => set_hours(index(from)?, index(to)?),
         ["pausa", weeks] => pause(index(weeks)?),
+        ["memoria", gb] => set_swap(index(gb)?),
         ["ponto", "criar"] => point(),
         // O que abre com o Windows para todo mundo: só um que já está na lista.
         ["inicio", how @ ("ligar" | "desligar"), key, value] => {
@@ -363,6 +364,66 @@ fn pause(weeks: u32) -> Result<()> {
         }
     }
     Ok(())
+}
+
+// A memória em disco, para quando a de verdade acaba.
+
+const MEMORY: &str = r"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management";
+/// Até quantos GB; zero deixa o Windows escolher.
+pub const PAGES: [u32; 5] = [0, 4, 8, 16, 32];
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Swap {
+    /// `None`: alguém escolheu outra coisa.
+    pub most: Option<u32>,
+    /// Quanto do disco está reservado agora, e quanto disso está em uso.
+    pub size: u64,
+    pub used: u64,
+}
+/// Cada linha diz um arquivo, o tamanho em que começa e o maior, em MB.
+fn limit(v: &[String]) -> Option<u32> {
+    let [one] = v else { return None };
+    if one.starts_with('?') {
+        return Some(0);
+    }
+    let mb: u32 = one.rsplit(' ').next()?.parse().ok()?;
+    PAGES[1..].iter().copied().find(|g| g * 1024 == mb)
+}
+pub fn swap() -> Swap {
+    use windows::Win32::System::ProcessStatus::*;
+    unsafe extern "system" fn each(to: *mut core::ffi::c_void, i: *mut ENUM_PAGE_FILE_INFORMATION, _: PCWSTR) -> BOOL {
+        let (to, i) = unsafe { (&mut *(to as *mut (u64, u64)), &*i) };
+        to.0 += i.TotalSize as u64;
+        to.1 += i.TotalInUse as u64;
+        true.into()
+    }
+    let v: Vec<String> = crate::sys::values(HKEY_LOCAL_MACHINE, MEMORY).into_iter().find(|v| v.0 == "PagingFiles").map(|v| v.1.chunks_exact(2).map(|b| u16::from_le_bytes([b[0], b[1]])).collect::<Vec<_>>()).map(|w| String::from_utf16_lossy(&w).split('\0').filter(|s| !s.is_empty()).map(str::to_string).collect()).unwrap_or_default();
+    let (mut n, mut s) = ((0u64, 0u64), SYSTEM_INFO::default());
+    unsafe {
+        let _ = K32EnumPageFilesW(Some(each), &mut n as *mut _ as _);
+        GetSystemInfo(&mut s);
+    }
+    let page = s.dwPageSize as u64;
+    Swap { most: limit(&v), size: n.0 * page, used: n.1 * page }
+}
+/// Vale depois de reiniciar, como na tela do Windows.
+fn set_swap(gb: u32) -> Result<()> {
+    if !PAGES.contains(&gb) {
+        return Err(E_INVALIDARG.into());
+    }
+    let drive = std::env::var("SystemDrive").unwrap_or_else(|_| "C:".into());
+    let line = if gb == 0 { r"?:\pagefile.sys".to_string() } else { format!(r"{drive}\pagefile.sys 1024 {}", gb * 1024) };
+    write(HKEY_LOCAL_MACHINE, MEMORY, "PagingFiles", REG_MULTI_SZ, &line.encode_utf16().chain([0, 0]).flat_map(u16::to_le_bytes).collect::<Vec<u8>>())
+}
+
+// A tela de bloqueio.
+
+/// Muda só a imagem; a tela continua sendo a do Windows.
+pub fn set_lock(p: &std::path::Path) -> Result<()> {
+    if !REAL {
+        return Ok(());
+    }
+    let f = windows::Storage::StorageFile::GetFileFromPathAsync(&HSTRING::from(p))?.join()?;
+    windows::System::UserProfile::LockScreen::SetImageFileAsync(&f)?.join()
 }
 
 // Os pontos de restauração.
@@ -551,6 +612,15 @@ pub fn set_help(a: Aid, hotkey: bool, on: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn memoria_em_disco() {
+        let l = |s: &[&str]| limit(&s.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!((l(&[r"?:\pagefile.sys"]), l(&[r"C:\pagefile.sys 1024 8192"]), l(&[r"C:\pagefile.sys 1024 9000"]), l(&[r"C:\pagefile.sys 0 0"]), l(&[]), l(&["a 1 4096", "b 1 4096"])), (Some(0), Some(8), None, None, None, None));
+        assert_eq!(set_swap(3).unwrap_err().code(), E_INVALIDARG);
+        // Só lê.
+        let s = swap();
+        assert!(s.used <= s.size);
+    }
     #[test]
     fn datas_da_pausa() {
         let t = ticks("2027-01-31T23:30:05Z").unwrap();

@@ -66,6 +66,7 @@ $apps = @(
     @{ Name = 'Smooth Color'; About = (Say 'Conta-gotas' 'Color picker') }
     @{ Name = 'Smooth Steps'; About = (Say 'Gravador de passos' 'Steps recorder'); Types = 'passos' }
     @{ Name = 'Smooth Monitor'; About = (Say 'Monitor do computador' 'Computer monitor') }
+    @{ Name = 'Smooth Night'; About = (Say 'Luz noturna' 'Night light') }
     @{ Name = 'Smooth Fonts'; About = (Say 'Fontes e mapa de caracteres' 'Fonts and character map'); Types = 'ttf otf ttc' }
     @{ Name = 'Smooth Backup'; About = (Say 'Cópias das pastas, com versões' 'Folder backups, with versions') }
     @{ Name = 'Smooth Scan'; About = (Say 'Digitaliza papéis e fotos' 'Scans papers and photos') }

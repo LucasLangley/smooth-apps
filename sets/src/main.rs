@@ -123,6 +123,8 @@ enum What {
     Down,
     /// Pausar as atualizações.
     Pause,
+    /// O tamanho da memória em disco.
+    Swap,
     /// O começo e o fim do horário em que o Windows não reinicia sozinho.
     From,
     Till,
@@ -269,6 +271,8 @@ enum Trial {
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Act {
+    /// A imagem da tela de bloqueio.
+    Lock,
     Page(Page),
     Search,
     Clear,
@@ -457,6 +461,7 @@ struct Sets {
     looks: Option<(looks::Look, Vec<looks::Look>)>,
     way_now: Option<who::Way>,
     sweep: more::Sweep,
+    swap: more::Swap,
     /// Até quando as atualizações estão pausadas.
     paused: Option<u64>,
     /// De que hora a que hora o Windows não reinicia sozinho.
@@ -534,6 +539,9 @@ fn seconds(n: u32) -> String {
     if n >= 60 { minutes(n / 60) } else { tr!("{} segundos", n) }
 }
 const IDLES: [u32; 11] = [1, 3, 5, 10, 15, 20, 30, 60, 120, 300, 0];
+fn swap(gb: u32) -> String {
+    if gb == 0 { tr!("O Windows escolhe").into() } else { tr!("Até {} GB", gb) }
+}
 fn every(n: u32) -> String {
     match n {
         0 => tr!("Quando falta espaço").into(),
@@ -689,6 +697,7 @@ impl Sets {
                     self.hours = more::hours();
                     self.sweep = more::sweep();
                     self.paused = more::paused();
+                    self.swap = more::swap();
                 } else {
                     self.machine.name = "COMPUTADOR".into();
                 }
@@ -1081,6 +1090,7 @@ impl Sets {
                 v.push(Piece::Colors);
                 v.push(Piece::Head(tr!("Papel de parede").into()));
                 v.push(Piece::Wall);
+                v.push(line('\u{E72E}', tr!("Imagem da tela de bloqueio"), tr!("A que aparece antes de entrar"), Ctl::Button(tr!("Escolher"), Act::Lock)));
                 v.push(Piece::Head(tr!("Ícones da área de trabalho").into()));
                 for (i, icon) in ['\u{E74D}', '\u{E977}', '\u{E8B7}', '\u{E968}', '\u{E713}'].into_iter().enumerate() {
                     v.push(self.flip(icon, t(sys::ICONS[i].0), "", Flag::Icon(i)));
@@ -1272,6 +1282,13 @@ impl Sets {
                     v.push(line(' ', tr!("Esvaziar a Lixeira"), tr!("Só o que está lá há mais tempo que isso"), Ctl::Pick(age(self.sweep.bin), Act::Drop(What::Bin))));
                     v.push(line(' ', tr!("Apagar de Downloads"), tr!("Só o que você não abre há mais tempo que isso"), Ctl::Pick(age(self.sweep.down), Act::Drop(What::Down))));
                 }
+                let s = &self.swap;
+                let now = match s.most {
+                    Some(g) => swap(g),
+                    None => tr!("Do seu jeito").into(),
+                };
+                let note = if s.size == 0 { tr!("Para quando a memória do computador acaba").into() } else { tr!("Reserva {} do disco; usa {} agora", files::size(s.size), files::size(s.used)) };
+                v.push(line('\u{E964}', tr!("Memória em disco"), &note, Ctl::Pick(now, Act::Drop(What::Swap))));
                 v.push(Piece::Head(tr!("Reiniciar e voltar atrás").into()));
                 let to = self.paused.map(|t| files::when(t).split(' ').next().unwrap_or_default().to_string());
                 v.push(line('\u{E769}', tr!("Pausar atualizações"), tr!("As correções de segurança também param"), Ctl::Pick(to.map_or_else(|| tr!("Não").into(), |t| tr!("Até {}", t)), Act::Drop(What::Pause))));
@@ -1674,6 +1691,7 @@ impl Program for Sets {
             looks: None,
             way_now: None,
             sweep: more::Sweep { every: 0, bin: 30, down: 0 },
+            swap: more::Swap { most: Some(0), size: 5 << 30, used: 300 << 20 },
             paused: None,
             hours: (8, 17),
             hands: None,
@@ -1958,6 +1976,18 @@ impl Program for Sets {
                         d.say(tr!("Copiado"));
                     }
                 }
+                Ok(())
+            }
+            Act::Lock => {
+                d.modal(|h| pick::open(h, &[(tr!("Imagens"), "*.jpg;*.jpeg;*.png;*.bmp")]), |me, d, v: Vec<PathBuf>| {
+                    if let Some(p) = v.into_iter().next() {
+                        me.work(d, move || match more::set_lock(&p) {
+                            Ok(()) => Got::Did(tr!("Imagem trocada")),
+                            Err(e) => Got::Failed(e.message()),
+                        });
+                    }
+                    Ok(())
+                });
                 Ok(())
             }
             Act::Wall => {
@@ -2718,6 +2748,7 @@ impl Sets {
             What::Every => (more::SWEEPS.iter().map(|n| every(*n)).collect(), more::SWEEPS.iter().position(|n| *n == self.sweep.every)),
             What::Bin => (more::AGES.iter().map(|n| age(*n)).collect(), more::AGES.iter().position(|n| *n == self.sweep.bin)),
             What::Down => (more::AGES.iter().map(|n| age(*n)).collect(), more::AGES.iter().position(|n| *n == self.sweep.down)),
+            What::Swap => (more::PAGES.iter().map(|g| swap(*g)).collect(), more::PAGES.iter().position(|g| Some(*g) == self.swap.most)),
             What::Pause => {
                 let none = if self.paused.is_some() { tr!("Voltar a receber") } else { tr!("Não") };
                 (std::iter::once(none.to_string()).chain((1..=more::WEEKS).map(|n| if n == 1 { tr!("Por 1 semana").into() } else { tr!("Por {} semanas", n) })).collect(), self.paused.is_none().then_some(0))
@@ -2928,6 +2959,16 @@ impl Sets {
                     self.sweep = s;
                 }
                 self.changed(d, r);
+            }
+            What::Swap => {
+                let g = more::PAGES[i];
+                if self.swap.most != Some(g) {
+                    if !sys::REAL {
+                        self.swap.most = Some(g);
+                    }
+                    self.boss(d, vec!["memoria".into(), g.to_string()], tr!("Vale depois de reiniciar"));
+                    self.changed(d, Ok(()));
+                }
             }
             What::Pause => {
                 if i > 0 || self.paused.is_some() {
