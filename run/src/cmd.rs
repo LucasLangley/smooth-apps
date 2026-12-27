@@ -67,7 +67,7 @@ pub const TOOLS: [Tool; 47] = [
     (n!("Lixeira"), "shell:recyclebinfolder", '\u{E74D}'),
 ];
 /// O nosso que faz o mesmo que o do Windows, e com que pedido abre.
-const OURS: [(&str, &str, &str); 30] = [
+const OURS: [(&str, &str, &str); 32] = [
     ("notepad", "Notes", ""),
     ("write", "Write", ""),
     ("wordpad", "Write", ""),
@@ -97,6 +97,8 @@ const OURS: [(&str, &str, &str); 30] = [
     ("wfs", "Scan", ""),
     ("fontview", "Fonts", ""),
     ("psr", "Steps", ""),
+    ("resmon", "Monitor", ""),
+    ("perfmon", "Monitor", "--contadores"),
     ("perfmon /rel", "Manage", "--saude"),
 ];
 #[derive(Debug, PartialEq)]
@@ -245,7 +247,7 @@ mod tests {
         assert_eq!(f("PSR.exe"), Some(("Steps", "", true)));
         assert_eq!(f("perfmon /REL"), Some(("Manage", "--saude", true)));
         // O Monitor de Desempenho é outra coisa, e um pedido que não conhecemos fica com o Windows.
-        assert_eq!(f("perfmon"), None);
+        assert_eq!(f("perfmon"), Some(("Monitor", "--contadores", true)));
         assert_eq!(f("ping exemplo.com"), Some(("Net", "--resposta", false)));
         assert_eq!(f("ping"), Some(("Net", "--resposta", true)));
     }

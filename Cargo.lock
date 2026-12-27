@@ -477,6 +477,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-monitor"
+version = "1.5.0"
+dependencies = [
+ "smooth-base",
+ "smooth-compose",
+ "smooth-motion",
+ "smooth-shapes",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
 name = "smooth-motion"
 version = "0.6.0"
 

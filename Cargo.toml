@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = [".", "base", "ask", "dialog", "photos", "tasks", "calc", "notes", "clock", "snip", "play", "voice", "paint", "term", "sets", "disk", "zip", "emoji", "find", "zones", "pdf", "send", "desk", "update", "look", "rename", "clip", "pass", "mail", "cal", "info", "manage", "reg", "sticky", "fonts", "run", "lens", "color", "keys", "camera", "todo", "clean", "speak", "scan", "drives", "store", "board", "games", "resize", "saver", "mixer", "remap", "compare", "people", "write", "net", "backup", "weather", "steps", "vendor/*"]
+members = [".", "base", "ask", "dialog", "photos", "tasks", "calc", "notes", "clock", "snip", "play", "voice", "paint", "term", "sets", "disk", "zip", "emoji", "find", "zones", "pdf", "send", "desk", "update", "look", "rename", "clip", "pass", "mail", "cal", "info", "manage", "reg", "sticky", "fonts", "run", "lens", "color", "keys", "camera", "todo", "clean", "speak", "scan", "drives", "store", "board", "games", "resize", "saver", "mixer", "remap", "compare", "people", "write", "net", "backup", "weather", "steps", "monitor", "vendor/*"]
 
 [workspace.package]
 version = "0.6.0"

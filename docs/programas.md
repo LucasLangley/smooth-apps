@@ -721,9 +721,9 @@ Quem otimiza e verifica é a ferramenta do próprio Windows, com o andamento na 
 
 ## Smooth Manage
 
-O Gerenciamento do Computador num lugar só: informações do sistema, discos, eventos, confiabilidade, atualizações, recursos do Windows, serviços, tarefas agendadas, drivers, aparelhos, impressoras, conexões, firewall, pastas da rede, hosts, contas, senhas guardadas, certificados e variáveis de ambiente.
+O Gerenciamento do Computador num lugar só: informações do sistema, discos, eventos, confiabilidade, energia, atualizações, recursos do Windows, serviços, tarefas agendadas, drivers, aparelhos, impressoras, conexões, firewall, pastas da rede, hosts, contas, senhas guardadas, certificados e variáveis de ambiente.
 
-Tudo tem busca, ordem por coluna e um botão para salvar a lista. Ele liga, desliga e reinicia serviços, desativa aparelhos, cancela impressões e edita o arquivo hosts e as variáveis. Liga e desliga partes do Windows, como o Hyper-V e a Área Restrita. Mostra para onde o Windows guardou senhas, apaga e guarda novas para outros computadores da rede, mas nunca mostra uma senha. A página Confiabilidade junta, dia a dia, o que travou, falhou, foi instalado ou atualizado nos últimos 30 dias, com a causa em palavras simples. O que precisa de administrador é pedido na hora, uma ação por vez. Abra direto numa página com `Smooth Manage.exe --servicos`, `--eventos`, `--saude`, `--pc` e assim por diante.
+Tudo tem busca, ordem por coluna e um botão para salvar a lista. Ele liga, desliga e reinicia serviços, desativa aparelhos, cancela impressões e edita o arquivo hosts e as variáveis. Liga e desliga partes do Windows, como o Hyper-V e a Área Restrita. Mostra para onde o Windows guardou senhas, apaga e guarda novas para outros computadores da rede, mas nunca mostra uma senha. A página Confiabilidade junta, dia a dia, o que travou, falhou, foi instalado ou atualizado nos últimos 30 dias, com a causa em palavras simples. O que precisa de administrador é pedido na hora, uma ação por vez. Abra direto numa página com `Smooth Manage.exe --servicos`, `--eventos`, `--saude`, `--pc` e assim por diante. A página Energia conta quando o computador ligou, dormiu, acordou e desligou nos últimos 30 dias, por quanto tempo e por quê, a saúde da bateria e o que pode acordá-lo, com um botão para tirar essa licença de um aparelho.
 
 | Tecla | O que faz |
 |---|---|
@@ -733,6 +733,22 @@ Tudo tem busca, ordem por coluna e um botão para salvar a lista. Ele liga, desl
 | Ctrl+N, Del | criar, apagar (hosts, variáveis e senhas guardadas) |
 | Ctrl+C, Ctrl+Shift+C | copiar a linha, copiar tudo |
 | Ctrl+S, F5 | salvar a lista, atualizar |
+
+## Smooth Monitor
+
+No lugar do Monitor de Recursos e do Monitor de Desempenho. Mostra o uso do processador (o total ou cada núcleo), da memória, de cada disco, de cada placa de rede e de cada placa de vídeo, com um gráfico do último minuto, dos últimos 10 minutos ou da última hora. Passe o ponteiro no gráfico para ver quanto era em cada instante, e clique num número para copiá-lo. Fechado, ele não mede nada: o gráfico começa quando você abre.
+
+Em **Contadores** dá para acompanhar até oito das centenas de medidas do Windows, como a fila de um disco ou as falhas de um programa, com o menor valor, a média e o maior. O botão de gravar salva tudo numa planilha `.csv`, uma linha por segundo. Para saber qual programa está usando o quê, há um botão que abre o Smooth Tasks.
+
+`Smooth Monitor.exe --memoria` já abre na memória; valem também `--processador`, `--disco`, `--video` e `--contadores`.
+
+| Tecla | O que faz |
+|---|---|
+| Setas para cima e para baixo | trocar de peça |
+| Setas para os lados | trocar o tempo do gráfico |
+| Espaço | pausar, continuar |
+| Ctrl+N | escolher um contador |
+| Ctrl+S, Ctrl+C | gravar numa planilha, copiar os números |
 
 ## Smooth Registry
 
