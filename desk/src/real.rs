@@ -1,5 +1,6 @@
 //! A área de trabalho do Windows: onde os ícones estavam, escondê-los enquanto a nossa está na
 //! frente, e devolvê-los sempre, até se este programa morrer.
+use crate::grid::STEP;
 use smooth_base::win;
 use std::cell::Cell as Slot;
 use std::path::PathBuf;
@@ -108,8 +109,8 @@ pub fn give_back() {
     }
 }
 
-/// Em que coluna e linha cada ícone está na área de trabalho do Windows. Só lê.
-pub fn spots() -> Result<Vec<(PathBuf, (i32, i32))>> {
+/// Em que tela, coluna e linha cada ícone está na área de trabalho do Windows. Só lê.
+pub fn spots(screens: &[(RECT, f32)]) -> Result<Vec<(PathBuf, (i32, i32))>> {
     unsafe {
         let w: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL)?;
         let mut h = 0;
@@ -119,8 +120,14 @@ pub fn spots() -> Result<Vec<(PathBuf, (i32, i32))>> {
         let f: IShellFolder = v.GetFolder()?;
         let mut step = POINT::default();
         v.GetSpacing(&mut step)?;
-        // A janela do Windows cobre todas as telas; a principal começa no zero.
-        let (x0, y0) = (-GetSystemMetrics(SM_XVIRTUALSCREEN), -GetSystemMetrics(SM_YVIRTUALSCREEN));
+        // A janela do Windows também cobre todas as telas.
+        let (x0, y0) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
+        let cell = |p: POINT| {
+            let (x, y) = (p.x + x0, p.y + y0);
+            let s = screens.iter().position(|(r, _)| x >= r.left && x < r.right && y >= r.top && y < r.bottom).unwrap_or(0);
+            let r = screens.get(s).map_or(RECT::default(), |s| s.0);
+            (s as i32 * STEP + (x - r.left).div_euclid(step.x.max(1)), (y - r.top).div_euclid(step.y.max(1)))
+        };
         let mut out = vec![];
         for i in 0..v.ItemCount(SVGIO_ALLVIEW)? {
             let id = v.Item(i)?;
@@ -128,7 +135,7 @@ pub fn spots() -> Result<Vec<(PathBuf, (i32, i32))>> {
             let mut s = PWSTR::null();
             if let (Ok(p), Ok(())) = (v.GetItemPosition(id), f.GetDisplayNameOf(id, SHGDN_FORPARSING, &mut r)) {
                 if StrRetToStrW(&mut r, Some(id), &mut s).is_ok() {
-                    out.push((PathBuf::from(s.to_hstring().to_os_string()), ((p.x - x0).div_euclid(step.x.max(1)), (p.y - y0).div_euclid(step.y.max(1)))));
+                    out.push((PathBuf::from(s.to_hstring().to_os_string()), cell(p)));
                     CoTaskMemFree(Some(s.0 as _));
                 }
             }
@@ -206,8 +213,8 @@ mod tests {
     #[ignore]
     fn le_os_lugares() {
         let _ = unsafe { windows::Win32::System::Ole::OleInitialize(None) };
-        let v = spots().unwrap();
-        let far = v.iter().filter(|s| s.1 .0 < 0 || s.1 .1 < 0 || s.1 .0 > 60 || s.1 .1 > 40).count();
+        let v = spots(&win::screens()).unwrap();
+        let far = v.iter().filter(|s| s.1 .0 < 0 || s.1 .1 < 0 || s.1 .0 % STEP > 60 || s.1 .1 > 40).count();
         let unique: std::collections::HashSet<_> = v.iter().map(|s| s.1).collect();
         println!("{} ícones, {} lugares diferentes, {far} fora; lista achada: {}", v.len(), unique.len(), list().is_some());
         assert_eq!(far, 0);

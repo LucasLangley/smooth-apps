@@ -16,7 +16,7 @@ impl App {
     fn lay(&mut self, rows: &[Line], at: (f32, f32), deck: Deck) -> Result<()> {
         self.unmenu()?;
         let m = self.theme.motion;
-        let s = Sheet::new(&self.gfx, &self.theme.pal, &m, self.theme.glass, self.k, self.size, at, rows)?;
+        let s = Sheet::new(&self.gfx, &self.theme.pal, &m, self.theme.glass, self.k, rect(0.0, 0.0, self.size.0, self.size.1), at, rows)?;
         self.root.Children()?.InsertAtTop(s.root())?;
         self.sheet = Some((s, deck));
         self.over(None)?;

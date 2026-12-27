@@ -1,11 +1,11 @@
-//! A área de trabalho: uma janela transparente presa embaixo de todas as outras, sobre o papel de
-//! parede de verdade. Os ícones do Windows ficam só escondidos, e voltam quando ela fecha.
+//! A área de trabalho: uma janela transparente presa embaixo de todas as outras, cobrindo todas as
+//! telas, sobre o papel de parede de verdade. Os ícones do Windows ficam só escondidos, e voltam quando ela fecha.
 #![windows_subsystem = "windows"]
 mod grid;
 mod land;
 mod real;
 
-use grid::Cell;
+use grid::{Cell, STEP};
 use land::{Land, Spot, Told};
 use real::{BIN, COMPUTER};
 use smooth_base::art::{self, Key, Studio};
@@ -79,11 +79,20 @@ enum Act {
     Name,
     Back,
 }
+/// Uma tela, no espaço da janela.
+#[derive(Clone, Copy, PartialEq)]
+struct Zone {
+    r: Rect,
+    /// Quanto a escala dela difere da escala da janela.
+    f: f32,
+}
 struct Thing {
     e: Entry,
     /// Lixeira, Este Computador…
     odd: bool,
     cell: Cell,
+    /// O tamanho em que foi pintado, pela tela em que está.
+    f: f32,
     layer: Layer,
     dirty: bool,
 }
@@ -130,7 +139,8 @@ struct Ground {
     selecting: bool,
     /// Onde o menu nasceu, para o segundo nascer no mesmo lugar.
     origin: (f32, f32),
-    area: RECT,
+    screens: Vec<(RECT, f32)>,
+    zones: Vec<Zone>,
     leave: bool,
     peek: smooth_base::peek::Peek,
     /// Só nos testes: um papel de parede para as fotos.
@@ -174,13 +184,41 @@ impl Ground {
     fn dims(&self) -> (f32, f32, f32) {
         SIZES[self.size]
     }
-    fn count(&self, d: &Desk<Self>) -> Cell {
+    /// Quantas colunas e linhas cabem em cada tela.
+    fn rooms(&self) -> Vec<Cell> {
         let (_, w, h) = self.dims();
-        ((((d.size.0 - EDGE * 2.0) / w) as i32).max(1), (((d.size.1 - EDGE * 2.0) / h) as i32).max(1))
+        self.zones.iter().map(|z| ((((z.r.w - EDGE * 2.0) / (w * z.f)) as i32).clamp(1, STEP - 1), (((z.r.h - EDGE * 2.0) / (h * z.f)) as i32).max(1))).collect()
+    }
+    fn zone(&self, c: Cell) -> Zone {
+        self.zones[(c.0.max(0) / STEP) as usize % self.zones.len()]
     }
     fn spot_of(&self, c: Cell) -> Rect {
-        let (_, w, h) = self.dims();
-        rect(EDGE + c.0 as f32 * w, EDGE + c.1 as f32 * h, w, h)
+        let ((_, w, h), z) = (self.dims(), self.zone(c));
+        rect(z.r.x + EDGE + (c.0 % STEP) as f32 * w * z.f, z.r.y + EDGE + c.1 as f32 * h * z.f, w * z.f, h * z.f)
+    }
+    /// A tela em que um ponto está, ou a mais perto dele.
+    fn screen(&self, (x, y): (f32, f32)) -> usize {
+        let far = |r: Rect| (r.x - x).max(x - r.right()).max(0.0).hypot((r.y - y).max(y - r.bottom()).max(0.0));
+        (0..self.zones.len()).min_by(|a, b| far(self.zones[*a].r).total_cmp(&far(self.zones[*b].r))).unwrap_or(0)
+    }
+    /// O lugar sob um ponto.
+    fn cell_at(&self, at: (f32, f32)) -> Cell {
+        let (s, (_, w, h)) = (self.screen(at), self.dims());
+        let (z, room) = (self.zones[s], self.rooms()[s]);
+        let n = |v: f32, max: i32| (v.floor() as i32).clamp(0, max - 1);
+        (s as i32 * STEP + n((at.0 - z.r.x - EDGE) / (w * z.f), room.0), n((at.1 - z.r.y - EDGE) / (h * z.f), room.1))
+    }
+    /// Onde cada tela fica dentro da janela. Diz se mudou.
+    fn map(&mut self, d: &mut Desk<Self>) -> bool {
+        let all = bounds(&self.screens);
+        let at = |v: i32, from: i32| (v - from) as f32 / d.k;
+        let zones = self.screens.iter().map(|(r, k)| Zone { r: rect(at(r.left, all.left), at(r.top, all.top), at(r.right, r.left), at(r.bottom, r.top)), f: k / d.k }).collect();
+        let new = zones != self.zones;
+        self.zones = zones;
+        if new {
+            d.place = Some(self.zones[0].r);
+        }
+        new
     }
     fn at(&self, x: f32, y: f32) -> Option<usize> {
         self.things.iter().rposition(|t| self.spot_of(t.cell).inset(5.0, 3.0).contains(x, y))
@@ -219,7 +257,7 @@ impl Ground {
                     let layer = d.gfx.layer()?;
                     kids.InsertAtTop(&layer.visual)?;
                     fade(&layer.visual, Some(0.0), 1.0, d.theme.motion.content_in(), Duration::ZERO)?;
-                    Thing { e, odd, cell: (-1, -1), layer, dirty: true }
+                    Thing { e, odd, cell: (-1, -1), f: 0.0, layer, dirty: true }
                 }
             };
             self.things.push(t);
@@ -236,10 +274,9 @@ impl Ground {
     }
     /// Põe cada um no lugar; quem já estava em outro vai até lá.
     fn arrange(&mut self, d: &mut Desk<Self>, on: Option<Spring>) -> Result<()> {
-        let (cols, rows) = self.count(d);
         let names: Vec<String> = self.things.iter().map(|t| key(&t.e.path)).collect();
         let none = HashMap::new();
-        let cells = grid::seat(if self.auto { &none } else { &self.saved }, &names, cols, rows);
+        let cells = grid::seat(if self.auto { &none } else { &self.saved }, &names, &self.rooms());
         for (i, c) in cells.into_iter().enumerate() {
             let new = self.things[i].cell.0 < 0;
             self.things[i].cell = c;
@@ -249,7 +286,11 @@ impl Ground {
         d.paint();
         Ok(())
     }
-    fn settle(&self, d: &Desk<Self>, i: usize, on: Option<Spring>) -> Result<()> {
+    fn settle(&mut self, d: &Desk<Self>, i: usize, on: Option<Spring>) -> Result<()> {
+        let f = self.zone(self.things[i].cell).f;
+        if self.things[i].f != f {
+            (self.things[i].f, self.things[i].dirty) = (f, true);
+        }
         let r = self.spot_of(self.things[i].cell).scale(d.k);
         glide(&self.things[i].layer.visual, r.x.round(), r.y.round(), on)
     }
@@ -285,7 +326,7 @@ impl Ground {
             let art = if t.odd { Some(Key::Own(t.e.path.clone(), t.e.time)) } else { art };
             let art = art.and_then(|k| pictures.get(&k)).and_then(|a| Some((a.image.as_ref()?, a.thumb)));
             let faint = if cut.contains(&t.e.path) { 0.45 } else { 1.0 };
-            t.layer.paint(w, h, d.k, |p| {
+            t.layer.paint(w, h, d.k * t.f, |p| {
                 if on {
                     let r = p.area().inset(3.0, 2.0);
                     p.fill(r, 13.0, pal.accent.alpha(0.26));
@@ -317,12 +358,13 @@ impl Ground {
                 }
             })?;
         }
-        self.want(d);
+        self.want();
         Ok(())
     }
-    fn want(&mut self, d: &Desk<Self>) {
+    fn want(&mut self) {
         let now = Instant::now();
-        let px = (self.dims().0 * d.k * 1.5) as i32;
+        let big = self.screens.iter().map(|s| s.1).fold(1.0, f32::max);
+        let px = (self.dims().0 * big * 1.5) as i32;
         let mut v = vec![];
         for t in &self.things {
             let j = if t.odd { Some(art::Job { key: Key::Own(t.e.path.clone(), t.e.time), path: t.e.path.clone(), thumb: false, px }) } else { art::job(&t.e, px) };
@@ -452,10 +494,8 @@ impl Ground {
                 self.past.push(vec![Step::Throw(p.clone())]);
                 self.future.clear();
                 // Nasce onde o menu foi aberto.
-                let (_, w, h) = self.dims();
                 let taken = self.things.iter().map(|t| t.cell).collect();
-                let (cols, rows) = self.count(d);
-                let c = grid::settle(&taken, &[(((self.origin.0 - EDGE) / w) as i32, ((self.origin.1 - EDGE) / h) as i32)], cols, rows)[0];
+                let c = grid::settle(&taken, &[self.cell_at(self.origin)], &self.rooms())[0];
                 self.saved.insert(key(&p), c);
                 self.load(d, false)?;
                 self.choose([p]);
@@ -466,17 +506,16 @@ impl Ground {
         }
         Ok(())
     }
-    /// Muda os escolhidos de lugar, tantos lugares para o lado e para baixo.
-    fn shift(&mut self, d: &mut Desk<Self>, by: Cell) -> Result<()> {
+    /// Muda os escolhidos de lugar, tanto para o lado e tanto para baixo.
+    fn shift(&mut self, d: &mut Desk<Self>, by: (f32, f32)) -> Result<()> {
         if self.auto {
             d.say("Os ícones estão se organizando sozinhos; desligue em Exibir");
             return self.arrange(d, d.theme.motion.bounce());
         }
-        let (cols, rows) = self.count(d);
         let moving: Vec<usize> = (0..self.things.len()).filter(|i| self.sel.contains(&self.things[*i].e.path)).collect();
         let taken = self.things.iter().filter(|t| !self.sel.contains(&t.e.path)).map(|t| t.cell).collect();
-        let want: Vec<Cell> = moving.iter().map(|i| self.things[*i].cell).map(|c| (c.0 + by.0, c.1 + by.1)).collect();
-        for (i, c) in moving.iter().zip(grid::settle(&taken, &want, cols, rows)) {
+        let want: Vec<Cell> = moving.iter().map(|i| self.spot_of(self.things[*i].cell)).map(|r| self.cell_at((r.cx() + by.0, r.cy() + by.1))).collect();
+        for (i, c) in moving.iter().zip(grid::settle(&taken, &want, &self.rooms())) {
             self.things[*i].cell = c;
             self.saved.insert(key(&self.things[*i].e.path), c);
             self.settle(d, *i, d.theme.motion.bounce())?;
@@ -494,6 +533,14 @@ impl Ground {
         let order: Vec<PathBuf> = self.things.iter().filter(|t| t.odd).map(|t| t.e.path.clone()).chain(v.into_iter().map(|e| e.path)).collect();
         self.things.sort_by_key(|t| order.iter().position(|p| *p == t.e.path));
         self.saved.clear();
+        // Cada tela se organiza com os ícones que já eram dela.
+        let rooms = self.rooms();
+        let mut n = vec![0; rooms.len()];
+        for t in &self.things {
+            let s = (t.cell.0 / STEP) as usize % rooms.len();
+            self.saved.insert(key(&t.e.path), (s as i32 * STEP + n[s] / rooms[s].1, n[s] % rooms[s].1));
+            n[s] += 1;
+        }
         self.arrange(d, d.theme.motion.sink())?;
         self.remember();
         Ok(())
@@ -523,29 +570,28 @@ impl Ground {
             self.begin(d, if to.as_os_str() == BIN { Op::Recycle(v) } else { Op::Move(v, to) }, None);
             return Ok(());
         }
-        let (_, w, h) = self.dims();
-        self.shift(d, (((at.0 - from.0) / w).round() as i32, ((at.1 - from.1) / h).round() as i32))
+        self.shift(d, (at.0 - from.0, at.1 - from.1))
     }
     fn landed(&mut self, d: &mut Desk<Self>) -> Result<()> {
         let told: Vec<Told> = self.spot.told.borrow_mut().drain(..).collect();
         let (x, y) = self.spot.at.get();
-        let (_, w, h) = self.dims();
-        let cell = (((x as f32 / d.k - EDGE) / w) as i32, ((y as f32 / d.k - EDGE) / h) as i32);
+        let (x, y) = (x as f32 / d.k, y as f32 / d.k);
+        let cell = self.cell_at((x, y));
         for t in told {
             match t {
                 Told::Put(v) => {
                     self.choose(v);
-                    let lead = self.lead.as_ref().and_then(|p| self.find(p)).map(|i| self.things[i].cell);
+                    let lead = self.lead.as_ref().and_then(|p| self.find(p)).map(|i| self.spot_of(self.things[i].cell));
                     if let Some(c) = lead {
-                        self.shift(d, (cell.0 - c.0, cell.1 - c.1))?;
+                        self.shift(d, (x - c.cx(), y - c.cy()))?;
                     }
                 }
                 Told::Do(op) => {
-                    self.hold(d, &op, cell);
+                    self.hold(&op, cell);
                     self.begin(d, op, None);
                 }
                 Told::Did(op, r) => {
-                    self.hold(d, &op, cell);
+                    self.hold(&op, cell);
                     self.done(d, Some(op), None, None, r)?;
                 }
             }
@@ -557,12 +603,11 @@ impl Ground {
         }
     }
     /// Guarda para quem vai chegar o lugar onde foi solto.
-    fn hold(&mut self, d: &Desk<Self>, op: &Op, at: Cell) {
+    fn hold(&mut self, op: &Op, at: Cell) {
         let new: Vec<PathBuf> = op.after().into_iter().filter(|p| p.parent() == self.homes.first().map(|h| h.as_path())).collect();
-        let (cols, rows) = self.count(d);
         let taken = self.things.iter().map(|t| t.cell).collect();
         let want: Vec<Cell> = (0..new.len() as i32).map(|i| (at.0, at.1 + i)).collect();
-        for (p, c) in new.iter().zip(grid::settle(&taken, &want, cols, rows)) {
+        for (p, c) in new.iter().zip(grid::settle(&taken, &want, &self.rooms())) {
             self.saved.insert(key(p), c);
         }
     }
@@ -598,7 +643,7 @@ impl Ground {
         }
         rows.extend(all.iter().map(|e| Line { text: e.text.clone(), keys: e.keys.clone(), icon: None, image: e.image.clone(), on: e.on, bold: e.bold, check: e.check, deep: e.deep(), line: e.line }));
         let t = &d.theme;
-        let s = Sheet::new(&d.gfx, &t.pal, &t.motion, t.glass, d.k, d.size, self.origin, &rows)?;
+        let s = Sheet::new(&d.gfx, &t.pal, &t.motion, t.glass, d.k, self.zones[self.screen(self.origin)].r, self.origin, &rows)?;
         d.front.Children()?.InsertAtTop(s.root())?;
         self.sheet = Some((s, shell, levels));
         self.hover.hide(d.theme.motion.content_in())
@@ -655,6 +700,7 @@ impl Ground {
     }
     fn menu(&mut self, d: &mut Desk<Self>, at: (f32, f32)) -> Result<()> {
         self.origin = at;
+        d.place = Some(self.zones[self.screen(at)].r);
         let i = |icon, text, keys, on, act| Row::Item(Item { icon, text, keys, on, red: false, act });
         let (all, real) = (self.picks(), self.real());
         if let ([one], true) = (&all[..], real.is_empty()) {
@@ -768,18 +814,19 @@ impl Program for Ground {
         let new = saved.is_empty();
         if new && !cfg!(debug_assertions) {
             // Na primeira vez, cada ícone fica onde a pessoa já tinha posto.
-            saved = real::spots().unwrap_or_default().into_iter().map(|(p, c)| (key(&p), c)).collect();
+            saved = real::spots(&win::screens()).unwrap_or_default().into_iter().map(|(p, c)| (key(&p), c)).collect();
         }
         let spot = Rc::new(Spot { homes: homes.clone(), ..Default::default() });
         let _ = Land::open(d.hwnd, spot.clone(), d.bell());
-        let area = win::main_area();
-        win::floor(d.hwnd, inside(area));
+        let screens = screens(d);
+        win::floor(d.hwnd, bounds(&screens));
         let [hover, band, aim] = halos(d)?;
         let size = d.saved("tamanho").and_then(|s| s.parse().ok()).filter(|s| *s < 3).unwrap_or(1);
-        let mut g = Ground { homes, things: vec![], saved, size, auto: d.saved("sozinho") == Some("1"), sel: HashSet::new(), lead: None, press: None, edit: None, hover, band, aim, pictures: HashMap::new(), studio, tx, rx, past: vec![], future: vec![], cut: HashSet::new(), spot, sheet: None, gone: None, selecting: false, origin: (0.0, 0.0), area, leave: false, peek: Default::default(), paper: None };
+        let mut g = Ground { homes, things: vec![], saved, size, auto: d.saved("sozinho") == Some("1"), sel: HashSet::new(), lead: None, press: None, edit: None, hover, band, aim, pictures: HashMap::new(), studio, tx, rx, past: vec![], future: vec![], cut: HashSet::new(), spot, sheet: None, gone: None, selecting: false, origin: (0.0, 0.0), screens, zones: vec![], leave: false, peek: Default::default(), paper: None };
         let mut c = RECT::default();
         unsafe { windows::Win32::UI::WindowsAndMessaging::GetClientRect(d.hwnd, &mut c)? };
         (d.k, d.size) = (win::scale(d.hwnd), (c.right as f32 / win::scale(d.hwnd), c.bottom as f32 / win::scale(d.hwnd)));
+        g.map(d);
         g.stage(d)?;
         g.load(d, true)?;
         g.show(d)?;
@@ -817,16 +864,22 @@ impl Program for Ground {
                 t.dirty = true;
             }
         }
+        self.screens = screens(d);
+        self.map(d);
         self.arrange(d, None)?;
         self.show(d)
+    }
+    fn blank(&self) -> bool {
+        self.edit.is_none()
     }
     fn draw(&mut self, p: &mut Painter, ui: &mut Ui<Act>) {
         let Some((path, ..)) = &self.edit else { return };
         let Some(i) = self.find(path) else { return };
         let (icon, w, _) = self.dims();
-        let c = self.spot_of(self.things[i].cell);
-        let wide = (w + 56.0).max(150.0);
-        let r = rect((c.cx() - wide / 2.0).clamp(4.0, (ui.size.0 - wide - 4.0).max(4.0)), c.y + icon + 11.0, wide, 30.0);
+        let (c, z) = (self.spot_of(self.things[i].cell), self.zone(self.things[i].cell));
+        let wide = (w * z.f + 56.0).max(150.0);
+        let x = (c.cx() - wide / 2.0).min(z.r.right() - wide - 4.0).max(z.r.x + 4.0);
+        let r = rect(x, c.y + icon * z.f + 11.0, wide, 30.0);
         p.fill(r, 11.0, ui.pal.solid.alpha(0.94));
         if let Some((_, f, from)) = &mut self.edit {
             *from = ui.field(p, r, '\0', "", f, true, Act::Name);
@@ -995,9 +1048,32 @@ impl Program for Ground {
         self.show(d)
     }
 }
-/// Um ponto a menos embaixo, para ninguém achar que é um programa em tela cheia.
-fn inside(r: RECT) -> RECT {
-    RECT { bottom: r.bottom - 1, ..r }
+/// A área livre de cada tela. Nos testes a janela faz de conta que é uma, ou as que pedirem, em
+/// pixels dela: "0,0,900,700,1;900,100,500,600,1.25".
+fn screens(d: &Desk<Ground>) -> Vec<(RECT, f32)> {
+    if !cfg!(debug_assertions) {
+        return win::screens();
+    }
+    let list = std::env::var("SMOOTH_DESK_TELAS").unwrap_or_default();
+    let v: Vec<_> = list
+        .split(';')
+        .filter_map(|s| {
+            let n: Vec<f32> = s.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+            let [x, y, w, h, k] = n[..] else { return None };
+            Some((RECT { left: x as i32, top: y as i32, right: (x + w) as i32, bottom: (y + h) as i32 }, k))
+        })
+        .collect();
+    if !v.is_empty() {
+        return v;
+    }
+    let mut c = RECT::default();
+    let _ = unsafe { windows::Win32::UI::WindowsAndMessaging::GetClientRect(d.hwnd, &mut c) };
+    vec![(c, win::scale(d.hwnd))]
+}
+/// O retângulo que cobre todas.
+fn bounds(v: &[(RECT, f32)]) -> RECT {
+    let first = v.first().map_or(RECT::default(), |s| s.0);
+    v.iter().fold(first, |a, (r, _)| RECT { left: a.left.min(r.left), top: a.top.min(r.top), right: a.right.max(r.right), bottom: a.bottom.max(r.bottom) })
 }
 
 impl Ground {
@@ -1071,6 +1147,7 @@ impl Ground {
             Ev::Leave => self.hover.hide(m.content_in()),
             Ev::Down(..) | Ev::Double(..) => {
                 self.named(d, true);
+                d.place = Some(self.zones[self.screen(at)].r);
                 let ctrl = win::held(VK_CONTROL) || win::held(VK_SHIFT);
                 let Some(i) = self.at(at.0, at.1) else {
                     let kept = if ctrl { self.sel.clone() } else { HashSet::new() };
@@ -1147,8 +1224,7 @@ impl Ground {
                 real::icons(false);
                 real::follow();
                 self.gone = self.gone.take().filter(|g| g.1.elapsed().as_millis() < 600);
-                self.fit(d);
-                Ok(())
+                self.fit(d)
             }
             Ev::Timer(real::LIFT) => {
                 d.stop(real::LIFT);
@@ -1157,13 +1233,10 @@ impl Ground {
             }
             Ev::Timer(AGAIN) => {
                 d.stop(AGAIN);
-                self.want(d);
+                self.want();
                 Ok(())
             }
-            Ev::Display => {
-                self.fit(d);
-                Ok(())
-            }
+            Ev::Display => self.fit(d),
             Ev::Active(false) => {
                 self.named(d, true);
                 d.unmenu()
@@ -1212,13 +1285,23 @@ impl Ground {
             _ => Ok(()),
         }
     }
-    /// A janela acompanha a área livre da tela principal.
-    fn fit(&mut self, d: &Desk<Self>) {
-        let a = win::main_area();
-        if a != self.area && !cfg!(debug_assertions) {
-            self.area = a;
-            win::floor(d.hwnd, inside(a));
+    /// A janela acompanha as telas: ligar, desligar, mudar de lugar, de tamanho ou de escala.
+    fn fit(&mut self, d: &mut Desk<Self>) -> Result<()> {
+        if cfg!(debug_assertions) {
+            return Ok(());
         }
+        self.screens = screens(d);
+        let (want, mut now) = (bounds(&self.screens), RECT::default());
+        unsafe {
+            let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(d.hwnd, &mut now);
+        }
+        if now != want {
+            win::floor(d.hwnd, want);
+        }
+        if self.map(d) {
+            self.arrange(d, d.theme.motion.sink())?;
+        }
+        Ok(())
     }
     fn key(&mut self, d: &mut Desk<Self>, k: VIRTUAL_KEY) -> Result<()> {
         let (ctrl, shift) = (win::held(VK_CONTROL), win::held(VK_SHIFT));
@@ -1245,7 +1328,9 @@ impl Ground {
             }
             VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN => {
                 let way = [(VK_LEFT, (-1, 0)), (VK_RIGHT, (1, 0)), (VK_UP, (0, -1)), (VK_DOWN, (0, 1))].iter().find(|w| w.0 == k).map_or((0, 0), |w| w.1);
-                let cells: Vec<Cell> = self.things.iter().map(|t| t.cell).collect();
+                // Pelo lugar na vista, para a seta passar de uma tela para a que está daquele lado.
+                let (_, w, h) = self.dims();
+                let cells: Vec<Cell> = self.things.iter().map(|t| self.spot_of(t.cell)).map(|r| ((r.cx() / w).round() as i32, (r.cy() / h).round() as i32)).collect();
                 let now = self.lead.as_ref().filter(|p| self.sel.contains(*p)).and_then(|p| self.find(p));
                 let to = match now {
                     Some(i) => grid::next(cells[i], &cells, way),

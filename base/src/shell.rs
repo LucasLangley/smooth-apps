@@ -79,6 +79,10 @@ pub trait Program: Sized + 'static {
     fn closing(&mut self, _d: &mut Desk<Self>) -> bool {
         true
     }
+    /// Só para quem é `BARE`: se `draw` não tem nada a desenhar agora.
+    fn blank(&self) -> bool {
+        false
+    }
     /// O que guardar para a próxima vez.
     fn keep(&self) -> Vec<(&'static str, String)> {
         vec![]
@@ -308,6 +312,8 @@ pub struct Desk<P: Program> {
     pub k: f32,
     /// Sem escala.
     pub size: (f32, f32),
+    /// Numa janela que cobre várias telas, a parte em que a pessoa está.
+    pub place: Option<Rect>,
     pub max: bool,
     /// Para o que o programa quiser mover por conta própria: atrás e na frente do desenho.
     pub back: ContainerVisual,
@@ -451,6 +457,7 @@ impl<P: Program> Desk<P> {
             theme,
             k,
             size: (0.0, 0.0),
+            place: None,
             max: false,
             back: q.back,
             front: q.front,
@@ -540,6 +547,10 @@ impl<P: Program> Desk<P> {
             let _ = PostMessageW(Some(HWND(h as _)), win::WAKE, WPARAM(0), LPARAM(0));
         }
     }
+    /// Onde avisos, perguntas e menus cabem: a janela toda, a não ser que ela cubra várias telas.
+    fn room(&self) -> Rect {
+        self.place.unwrap_or(rect(0.0, 0.0, self.size.0, self.size.1))
+    }
     /// Uma mensagem curta no lugar do subtítulo.
     pub fn say(&mut self, s: impl Into<String>) {
         self.note = Some(s.into());
@@ -606,10 +617,13 @@ impl<P: Program> Desk<P> {
         let (k, pal, (w, h)) = (self.k, self.theme.pal, self.size);
         let mut ui = Ui { pal, size: self.size, bar: rect(0.0, 0.0, 0.0, 0.0), caret: None, hits: vec![] };
         let full = win::is_full();
+        let room = self.room();
+        // Sem nada para mostrar, uma janela do tamanho das telas não gasta memória com uma figura vazia.
+        let (w, h) = if P::BARE && self.note.is_none() && app.blank() { (1.0, 1.0) } else { (w, h) };
         self.face.layer.paint(w, h, k, |p| {
             if P::BARE {
                 if let Some(s) = &self.note {
-                    let r = rect(0.0, h - 78.0, w, 42.0).center(p.measure(s, 13.5, 550) + 40.0, 42.0);
+                    let r = rect(room.x, room.bottom() - 78.0, room.w, 42.0).center(p.measure(s, 13.5, 550) + 40.0, 42.0);
                     p.fill(r, 21.0, pal.solid.alpha(0.9));
                     p.stroke(r, 21.0, 1.0, pal.line);
                     p.text(s, r, style(13.5, 550, pal.text, Align::Center));
@@ -764,7 +778,7 @@ impl<P: Program> Desk<P> {
     pub fn menu(&mut self, at: (f32, f32), rows: &[Row<P::Act>]) -> Result<()> {
         self.unmenu()?;
         let t = &self.theme;
-        let m = Menu::new(&self.gfx, &t.pal, &t.motion, t.glass, self.k, self.size, at, rows)?;
+        let m = Menu::new(&self.gfx, &t.pal, &t.motion, t.glass, self.k, (self.room().right(), self.room().bottom()), at, rows)?;
         self.root.Children()?.InsertAtTop(m.root())?;
         self.menu = Some(m);
         self.point()
@@ -777,9 +791,10 @@ impl<P: Program> Desk<P> {
     }
     fn show_ask(&mut self, title: String, body: String, replies: Vec<Reply<P::Act>>, pop: bool) -> Result<()> {
         let (k, pal) = (self.k, self.theme.pal);
-        let w = (self.size.0 - 32.0).min(430.0);
+        let room = self.room();
+        let w = (room.w - 32.0).min(430.0);
         let tall = self.gfx.shared.measure(&body, 13.0, 400, Some(w - 48.0)).1.ceil();
-        let r = rect(0.0, 0.0, self.size.0, self.size.1).center(w, 126.0 + tall);
+        let r = room.center(w, 126.0 + tall);
         let r = rect(r.x.round(), r.y.round(), r.w, r.h);
         let kids = self.root.Children()?;
         kids.Remove(&self.dim)?;

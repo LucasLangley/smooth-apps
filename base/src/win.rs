@@ -404,6 +404,10 @@ unsafe fn message(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             WM_DPICHANGED => {
                 let r = &*(l.0 as *const RECT);
                 push(Ev::Dpi(w.0 as u32 & 0xffff));
+                // O chão já sabe o lugar dele.
+                if FLOOR.get() {
+                    return LRESULT(0);
+                }
                 let _ = SetWindowPos(h, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
             }
             WM_ACTIVATE => {
@@ -619,19 +623,35 @@ pub fn create(kind: Kind) -> Result<HWND> {
         Ok(h)
     }
 }
-/// A área livre da tela principal.
-pub fn main_area() -> RECT {
-    unsafe { area_of(MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY)).0 }
+/// A área livre e a escala de cada tela: a principal primeiro, as outras da esquerda para a direita.
+pub fn screens() -> Vec<(RECT, f32)> {
+    unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> BOOL {
+        (*(l.0 as *mut Vec<HMONITOR>)).push(m);
+        BOOL(1)
+    }
+    unsafe {
+        let main = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let mut all: Vec<HMONITOR> = vec![];
+        let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut all as *mut _ as isize));
+        if !all.contains(&main) {
+            all.push(main);
+        }
+        let mut v: Vec<_> = all.into_iter().map(|m| (m != main, area_of(m))).collect();
+        v.sort_by_key(|(other, (r, _))| (*other, r.left, r.top));
+        v.into_iter().map(|x| x.1).collect()
+    }
 }
-/// Faz da janela o chão da tela: sem moldura, embaixo de todas as outras, em `r`.
+/// Faz da janela o chão das telas: sem moldura, embaixo de todas as outras, em `r`.
 pub fn floor(h: HWND, r: RECT) {
     unsafe {
         FLOOR.set(true);
-        SetWindowLongPtrW(h, GWL_STYLE, GetWindowLongPtrW(h, GWL_STYLE) & !(WS_OVERLAPPEDWINDOW.0 as isize) | WS_POPUP.0 as isize);
+        SetWindowLongPtrW(h, GWL_STYLE, GetWindowLongPtrW(h, GWL_STYLE) & !(WS_OVERLAPPEDWINDOW.0 as isize) | WS_THICKFRAME.0 as isize);
         SetWindowLongPtrW(h, GWL_EXSTYLE, GetWindowLongPtrW(h, GWL_EXSTYLE) | WS_EX_TOOLWINDOW.0 as isize);
         let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_DONOTROUND as *const _ as _, 4);
         let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, &DWMWA_COLOR_NONE as *const _ as _, 4);
-        // Cobrir a tela não a torna um programa em tela cheia.
+        // Cobrir as telas não a torna um programa em tela cheia: o Windows olha isto, e o Smooth, a
+        // borda de redimensionar, que ninguém vê nem alcança.
+        let _ = DwmSetWindowAttribute(h, DWMWA_NCRENDERING_POLICY, &DWMNCRP_DISABLED as *const _ as _, 4);
         let _ = SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
         let keep = if cfg!(debug_assertions) { SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE } else { Default::default() };
         let _ = SetWindowPos(h, Some(HWND_BOTTOM), r.left, r.top, r.right - r.left, r.bottom - r.top, keep | SWP_NOACTIVATE | SWP_FRAMECHANGED);

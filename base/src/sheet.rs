@@ -43,19 +43,19 @@ const TALL: f32 = 32.0;
 const EDGE: f32 = 6.0;
 
 /// Onde abrir: no ponto, ou para o outro lado se não couber. Sem altura, ocupa a que houver.
-fn place(at: (f32, f32), size: (f32, f32), window: (f32, f32)) -> Rect {
-    let h = size.1.min(window.1 - 16.0);
-    let x = if at.0 + size.0 + 8.0 > window.0 { (window.0 - size.0 - 8.0).max(8.0) } else { at.0.max(8.0) };
-    let y = if at.1 + h + 8.0 > window.1 { (window.1 - h - 8.0).max(8.0) } else { at.1.max(8.0) };
+fn place(at: (f32, f32), size: (f32, f32), room: Rect) -> Rect {
+    let h = size.1.min(room.h - 16.0);
+    let x = at.0.min(room.right() - size.0 - 8.0).max(room.x + 8.0);
+    let y = at.1.min(room.bottom() - h - 8.0).max(room.y + 8.0);
     rect(x.round(), y.round(), size.0, h.round())
 }
 
 impl Sheet {
     #[allow(clippy::too_many_arguments)]
-    pub fn new(gfx: &Rc<Gfx>, pal: &Palette, m: &Motion, live: bool, k: f32, window: (f32, f32), at: (f32, f32), rows: &[Row]) -> Result<Sheet> {
+    pub fn new(gfx: &Rc<Gfx>, pal: &Palette, m: &Motion, live: bool, k: f32, room: Rect, at: (f32, f32), rows: &[Row]) -> Result<Sheet> {
         let size = |t: &str, w: u16| gfx.shared.measure(t, 13.0, w, None).0;
         let need = rows.iter().map(|r| size(&r.text, if r.bold { 650 } else { 450 }) + 40.0 + 24.0 + if r.keys.is_empty() { 0.0 } else { size(&r.keys, 400) + 16.0 } + if r.deep { 18.0 } else { 0.0 });
-        let wide = need.fold(0.0, f32::max).clamp(230.0, 380.0f32.min(window.0 - 16.0)).round();
+        let wide = need.fold(0.0, f32::max).clamp(230.0, 380.0f32.min(room.w - 16.0)).round();
         let (mut y, mut items, mut lines) = (0.0, vec![], vec![]);
         for (i, r) in rows.iter().enumerate() {
             if r.line {
@@ -67,9 +67,9 @@ impl Sheet {
             }
         }
         let total = y;
-        let r = place(at, (wide, total + EDGE * 2.0), window);
+        let r = place(at, (wide, total + EDGE * 2.0), room);
 
-        let glass = Glass::new(gfx, (window.0 * k, window.1 * k))?;
+        let glass = Glass::new(gfx, (room.right() * k, room.bottom() * k))?;
         glass.over()?;
         glass.style(&GlassStyle::new(gfx, if live { Backdrop::Live } else { Backdrop::Solid }, k, if pal.dark { 0.9 } else { 0.42 })?, pal)?;
         glass.move_to(Shape { rect: r.scale(k), radius: 14.0 * k }, None)?;
@@ -172,9 +172,9 @@ mod tests {
     use super::*;
     #[test]
     fn sempre_dentro_da_janela() {
-        assert_eq!(place((100.0, 100.0), (300.0, 200.0), (800.0, 600.0)), rect(100.0, 100.0, 300.0, 200.0));
-        assert_eq!(place((700.0, 550.0), (300.0, 200.0), (800.0, 600.0)), rect(492.0, 392.0, 300.0, 200.0));
+        assert_eq!(place((100.0, 100.0), (300.0, 200.0), rect(0.0, 0.0, 800.0, 600.0)), rect(100.0, 100.0, 300.0, 200.0));
+        assert_eq!(place((700.0, 550.0), (300.0, 200.0), rect(0.0, 0.0, 800.0, 600.0)), rect(492.0, 392.0, 300.0, 200.0));
         // Mais alto que a janela: fica com a altura dela, e rola.
-        assert_eq!(place((10.0, 300.0), (300.0, 2000.0), (800.0, 600.0)), rect(10.0, 8.0, 300.0, 584.0));
+        assert_eq!(place((10.0, 300.0), (300.0, 2000.0), rect(0.0, 0.0, 800.0, 600.0)), rect(10.0, 8.0, 300.0, 584.0));
     }
 }
