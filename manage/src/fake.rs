@@ -72,6 +72,13 @@ pub fn load(page: &str) -> Vec<Line> {
                 })
                 .collect()
         }
+        "energia" => {
+            let v = |s: &[&str]| s.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+            let mut l: Vec<Line> = crate::power::battery(&crate::power::Cell { new: 52_000, full: 43_700, turns: 214 }, 0).into_iter().collect();
+            l.extend(crate::power::wakers(&v(&["Teclado de exemplo", "Mouse de exemplo"]), &v(&["Placa de rede Exemplo"])));
+            l.extend(crate::power::lines(&spans(), crate::rely::now()));
+            l
+        }
         "saude" => {
             let v = |s: &[(&str, &str)]| s.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
             let app = v(&[("AppName", "exemplo.exe"), ("AppVersion", "2.4.1"), ("ModuleName", "complemento.dll"), ("ExceptionCode", "c0000005"), ("AppPath", r"C:\Program Files\Exemplo\exemplo.exe")]);
@@ -192,4 +199,32 @@ pub fn load(page: &str) -> Vec<Line> {
             .collect(),
         _ => vec![],
     }
+}
+/// Um mês inventado: liga de manhã, dorme no almoço, desliga à noite, com uma queda e um despertar sozinho.
+pub fn spans() -> Vec<crate::power::Span> {
+    use crate::power::{read, Step};
+    let now = crate::rely::now();
+    let zero = now - crate::rely::local(now) % DAY;
+    let v = |s: &[(&str, &str)]| s.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+    let mut all: Vec<(u64, Step)> = vec![];
+    for n in 0..27u64 {
+        let at = |h: f32| zero - n * DAY + (h * DAY as f32 / 24.0) as u64;
+        let mut put = |h: f32, from: &str, id, s: &[(&str, &str)]| all.extend(read(from, id, &v(s)).map(|s| (at(h), s)).filter(|s| s.0 < now));
+        let wave = (n * 7 % 5) as f32 * 0.4;
+        let (g, p, w) = ("Microsoft-Windows-Kernel-General", "Microsoft-Windows-Kernel-Power", "Microsoft-Windows-Power-Troubleshooter");
+        if n % 7 == 3 {
+            continue;
+        }
+        put(7.5 + wave, g, 12, &[]);
+        if n == 5 {
+            // Caiu às três da tarde, e ligou de novo às cinco.
+            put(17.0, g, 12, &[]);
+        } else {
+            put(12.0 + wave / 2.0, p, 42, &[("TargetState", "4"), ("Reason", "7")]);
+            put(13.5, w, 1, if n % 4 == 1 { &[("WakeSourceType", "6"), ("WakeTimerContext", "Atualização de exemplo")] } else { &[("WakeSourceType", "5"), ("WakeSourceText", "Teclado de exemplo")] });
+        }
+        put(21.5 + wave, "User32", 1074, &[("param1", r"C:\Exemplo\menu.exe (PC)"), ("param7", "Ana")]);
+        put(21.51 + wave, g, 13, &[]);
+    }
+    crate::power::spans(all, now, |t| t - DAY / 12)
 }

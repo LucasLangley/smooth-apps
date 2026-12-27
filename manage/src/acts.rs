@@ -1,7 +1,7 @@
 //! O que os botões fazem. O que mexe no computador inteiro passa por uma cópia deste programa
 //! aberta como administrador, que o Windows só abre se a pessoa deixar, e que faz uma coisa e sai.
 use crate::util::text;
-use crate::{devices, keys, net, parts, prints, services, tasks, vars};
+use crate::{devices, keys, net, parts, power, prints, services, tasks, vars};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Threading::*;
@@ -41,6 +41,7 @@ fn apply(op: &[String]) -> Result<()> {
         "documento" => prints::cancel(a(1)),
         "senha" if op.len() == 5 && a(1) == "guardar" => keys::save(a(2), a(3), a(4)),
         "senha" if op.len() == 3 && a(1) == "apagar" => keys::delete(a(2)),
+        "despertar" => power::set(a(2), a(1) == "ligar"),
         "recurso" => parts::set(a(2), a(1) == "ligar"),
         "regra" => net::set_rule(a(2), a(1) == "ligar"),
         "host" if op.len() == 3 => net::set_host(a(1), a(2)),

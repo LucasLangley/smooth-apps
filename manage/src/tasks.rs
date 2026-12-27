@@ -71,6 +71,10 @@ unsafe fn line(t: &IRegisteredTask) -> Result<Line> {
         l.more.push(("", "rodando".into()));
     }
     if let Ok(d) = t.Definition() {
+        let mut wake = VARIANT_BOOL::default();
+        if d.Settings().and_then(|s| s.WakeToRun(&mut wake)).is_ok() && wake.as_bool() {
+            l.more.push(("", "acorda".into()));
+        }
         if let Ok(i) = d.RegistrationInfo() {
             l = l.with(tr!("O que faz"), got(|b| i.Description(b)));
         }

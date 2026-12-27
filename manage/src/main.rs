@@ -11,6 +11,7 @@ mod parts;
 mod pc;
 mod people;
 mod prints;
+mod power;
 mod rely;
 mod services;
 mod table;
@@ -24,6 +25,7 @@ use smooth_base::shell::{self, About, Desk, Program, Reply, Tone, Ui, BAR, MINE,
 use smooth_base::win::{self, Ev};
 use smooth_base::{ops, pick, style, tr};
 use smooth_compose::{Align, Painter, TextStyle};
+use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -97,11 +99,12 @@ macro_rules! n {
         || tr!($s)
     };
 }
-const PAGES: [Page; 18] = [
+const PAGES: [Page; 19] = [
     Page { id: "pc", icon: '\u{E977}', name: n!("Este computador"), cols: &[(n!("O quê"), 190.0, 0.3), (n!("Valor"), 200.0, 1.0)], grouped: true, live: false, gap: false },
     Page { id: "discos", icon: '\u{EDA2}', name: n!("Discos"), cols: &[(n!("Nome"), 170.0, 1.0), (n!("Formato"), 80.0, 0.1), (n!("Tamanho"), 90.0, 0.1), (n!("Livre"), 90.0, 0.1)], grouped: true, live: false, gap: false },
     Page { id: "eventos", icon: '\u{E7BA}', name: n!("Eventos"), cols: &[(n!("Tipo"), 96.0, 0.0), (n!("Quando"), 130.0, 0.0), (n!("O que aconteceu"), 180.0, 1.0), (n!("Quem"), 120.0, 0.2), (n!("Código"), 62.0, 0.0)], grouped: false, live: false, gap: false },
     Page { id: "saude", icon: '\u{E95E}', name: n!("Confiabilidade"), cols: &[(n!("O que aconteceu"), 230.0, 1.0), (n!("Hora"), 64.0, 0.0), (n!("Quem"), 130.0, 0.3)], grouped: true, live: false, gap: false },
+    Page { id: "energia", icon: '\u{E945}', name: n!("Energia"), cols: &[(n!("O que aconteceu"), 190.0, 0.7), (n!("Hora"), 60.0, 0.0), (n!("Por quanto tempo"), 150.0, 0.2), (n!("Por quê"), 150.0, 0.7)], grouped: true, live: false, gap: false },
     Page { id: "atualizacoes", icon: '\u{E777}', name: n!("Atualizações"), cols: &[(n!("Nome"), 220.0, 1.0), (n!("Resultado"), 90.0, 0.0), (n!("Quando"), 130.0, 0.0)], grouped: false, live: false, gap: false },
     Page { id: "recursos", icon: '\u{E74C}', name: n!("Recursos do Windows"), cols: &[(n!("Nome"), 210.0, 1.0), (n!("Estado"), 110.0, 0.0), (n!("Nome interno"), 150.0, 0.5)], grouped: false, live: false, gap: false },
     Page { id: "servicos", icon: '\u{E9F5}', name: n!("Serviços"), cols: &[(n!("Nome"), 200.0, 1.0), (n!("Estado"), 100.0, 0.0), (n!("Começa"), 160.0, 0.1)], grouped: false, live: true, gap: true },
@@ -119,6 +122,11 @@ const PAGES: [Page; 18] = [
 ];
 /// As variáveis ficam numa página à parte, a última.
 const VARS: Page = Page { id: "variaveis", icon: '\u{E943}', name: n!("Variáveis"), cols: &[(n!("Nome"), 170.0, 0.4), (n!("Valor"), 200.0, 1.0)], grouped: true, live: false, gap: false };
+/// Se esta linha é deste dia. A que diz quanto durou vale para todos os dias por onde passou.
+fn falls(l: &Line, d: u64) -> bool {
+    let n = |i| l.nums.get(i).copied().unwrap_or(0);
+    n(1) > 0 && (rely::day(n(1))..=rely::day(n(1) + n(2))).contains(&d)
+}
 fn page(i: usize) -> &'static Page {
     PAGES.get(i).unwrap_or(&VARS)
 }
@@ -143,6 +151,7 @@ enum Back {
     Shields([bool; 3]),
     /// Desde quando o diário do Windows guarda.
     Since(u64),
+    Power(Vec<power::Span>),
     Done(Op, Result<()>),
 }
 /// O que está sendo escrito no painel da direita.
@@ -175,6 +184,8 @@ struct Manage {
     /// O dia escolhido no gráfico da confiabilidade, e o primeiro que se conhece.
     day: Option<u64>,
     since: u64,
+    /// Quando esteve ligado, para o gráfico da energia.
+    spans: Vec<power::Span>,
     wrong: String,
     loading: bool,
     busy: bool,
@@ -201,9 +212,19 @@ impl Manage {
         std::thread::spawn(move || {
             let id = page(at).id;
             let r = if cfg!(debug_assertions) {
+                if id == "energia" {
+                    let _ = tx.send(Back::Power(fake::spans()));
+                }
                 Ok(fake::load(id))
             } else {
                 match id {
+                    "energia" => power::load().map(|(s, l)| {
+                        // O histórico aparece logo, e os aparelhos chegam depois.
+                        let _ = tx.send(Back::Power(s));
+                        let _ = tx.send(Back::Lines(at, turn, Ok(l.clone())));
+                        ring();
+                        power::whole(l)
+                    }),
                     "pc" => pc::about(),
                     "discos" => pc::disks(),
                     "eventos" => events::load(log, only, most),
@@ -246,7 +267,7 @@ impl Manage {
             "conexoes" | "firewall" | "tarefas" | "recursos" => l.on,
             _ => matches!(l.dot, Dot::Warn | Dot::Bad),
         };
-        self.seen = see(&self.lines, &self.fields[FIND].string(), self.sort, p.grouped, |l| (!bad || keep(l)) && self.day.is_none_or(|d| rely::day(l.nums[1]) == d));
+        self.seen = see(&self.lines, &self.fields[FIND].string(), self.sort, p.grouped, |l| (!bad || keep(l)) && self.day.is_none_or(|d| falls(l, d)));
     }
     /// O nome do filtro desta página, se ela tem um.
     fn filter(&self) -> Option<&'static str> {
@@ -258,6 +279,7 @@ impl Manage {
             "tarefas" => tr!("Só ativas"),
             "recursos" => tr!("Só ligados"),
             "aparelhos" | "atualizacoes" | "saude" => tr!("Só com problema"),
+            "energia" => tr!("Só o inesperado"),
             _ => return None,
         })
     }
@@ -293,6 +315,7 @@ impl Manage {
             "hosts" => vec![if l.on { (Op::Off, tr!("Desligar"), '\u{E733}', true) } else { (Op::On, tr!("Ligar"), '\u{E73E}', true) }, (Op::Edit, tr!("Editar"), '\u{E70F}', true), (Op::Delete, tr!("Apagar"), '\u{E74D}', true)],
             "variaveis" => vec![(Op::Edit, tr!("Editar"), '\u{E70F}', true), (Op::Delete, tr!("Apagar"), '\u{E74D}', true)],
             "discos" if l.on => vec![(Op::Show, tr!("Abrir"), '\u{E8E5}', true), (Op::Analyse, tr!("Ver o que ocupa"), '\u{EB05}', ops::sibling("Disk").is_some())],
+            "energia" if l.id.starts_with("acorda:") => vec![if l.on { (Op::Off, tr!("Não deixar acordar"), '\u{E733}', true) } else { (Op::On, tr!("Deixar acordar"), '\u{E73E}', true) }],
             "saude" if self.file().is_none() => vec![],
             "conexoes" | "saude" => vec![(Op::Show, tr!("Mostrar o programa"), '\u{E838}', self.file().is_some())],
             "senhas" => vec![(Op::Delete, tr!("Apagar"), '\u{E74D}', true)],
@@ -332,6 +355,8 @@ impl Manage {
             ("tarefas", Op::End) => v(&["tarefa", "parar"]),
             ("tarefas", Op::On) => v(&["tarefa", "ligar"]),
             ("tarefas", Op::Off) => v(&["tarefa", "desligar"]),
+            ("energia", Op::On) => Some(vec!["despertar".into(), "ligar".into(), name]),
+            ("energia", Op::Off) => Some(vec!["despertar".into(), "desligar".into(), name]),
             ("aparelhos", Op::On) => v(&["aparelho", "ligar"]),
             ("aparelhos", Op::Off) => v(&["aparelho", "desligar"]),
             ("firewall", Op::On) => v(&["regra", "ligar"]),
@@ -545,19 +570,81 @@ impl Manage {
         let small = |a| style(11.5, 500, pal.faint, a);
         p.text(&rely::name(today + 1 - rely::DAYS as u64), rect(x, y, 120.0, 18.0), small(Align::Left));
         p.text(tr!("hoje"), rect(x + w - 60.0, y, 60.0, 18.0), small(Align::Right));
-        // O que cada cor quer dizer, no meio, quando cabe.
-        let key = [(red, tr!("Problema")), (pal.warn, tr!("Aviso")), (pal.accent, tr!("Algo mudou"))];
+        self.key(p, &pal, r.cx(), y, w, &[(red, tr!("Problema")), (pal.warn, tr!("Aviso")), (pal.accent, tr!("Algo mudou"))]);
+        p.fill(rect(r.x + 1.0, r.bottom() - 1.0, r.w - 2.0, 1.0), 0.0, pal.line);
+    }
+    /// Cada dia é uma coluna, da meia-noite no alto à outra embaixo, pintada nas horas em que ficou ligado.
+    fn draw_power(&mut self, p: &mut Painter, ui: &mut Ui<Act>, r: Rect) {
+        use power::State;
+        let pal = ui.pal;
+        let now = rely::now();
+        let today = rely::day(now);
+        let all = power::days(&self.spans, now);
+        let (x, w) = (r.x + 46.0, r.w - 62.0);
+        let mean = power::mean(&all, self.since, today);
+        if !self.spans.is_empty() {
+            let s = mean.map_or(tr!("Ligado hoje").to_string(), |t| tr!("Ligado {} por dia, em média", power::long(t)));
+            p.text(&s, rect(r.x + 16.0, r.y + 10.0, r.w - 32.0, 24.0), style(15.0, 650, pal.text, Align::Left));
+            let left = r.w - 48.0 - p.measure(&s, 15.0, 650);
+            let lost = self.spans.iter().filter(|s| s.state == State::Lost && today - rely::day(s.from) < rely::DAYS as u64).count();
+            let s = match lost {
+                0 => String::new(),
+                1 => tr!("Desligou de repente 1 vez").to_string(),
+                _ => tr!("Desligou de repente {} vezes", lost),
+            };
+            // Sem lugar, fica só a marca vermelha no gráfico.
+            if p.measure(&s, 12.5, 500) < left {
+                p.text(&s, rect(r.x + 16.0, r.y + 10.0, r.w - 32.0, 24.0), style(12.5, 500, pal.bad, Align::Right));
+            }
+        }
+        const TALL: f32 = 72.0;
+        let (top, step) = (r.y + 42.0, w / rely::DAYS as f32);
+        let small = |a| style(11.5, 500, pal.faint, a);
+        for (h, y) in [("0 h", 0.0), ("12 h", 0.5), ("24 h", 1.0)] {
+            p.text(h, rect(r.x + 8.0, top + TALL * y - 8.0, 32.0, 16.0), small(Align::Right));
+        }
+        for (i, d) in all.iter().enumerate() {
+            let n = today + 1 + i as u64 - rely::DAYS as u64;
+            let c = rect(x + i as f32 * step, top - 4.0, step, TALL + 8.0);
+            if self.day == Some(n) {
+                p.fill(c.inset(0.5, 0.0), 7.0, pal.accent.alpha(0.2));
+            }
+            let bw = (step - 5.0).clamp(4.0, 16.0);
+            let b = rect(c.cx() - bw / 2.0, top, bw, TALL);
+            let known = n >= self.since;
+            if known { p.fill(b, 3.0, pal.track) } else { p.stroke(b, 3.0, 1.0, pal.line) }
+            for (from, to, s) in d {
+                let q = rect(b.x, b.y + from * TALL, bw, ((to - from) * TALL).max(1.5));
+                match s {
+                    State::On => p.fill(q, 2.0, pal.accent),
+                    State::Sleep | State::Deep => p.fill(q, 2.0, pal.accent.alpha(0.35)),
+                    // Só o instante da queda: até ligar de novo ele esteve desligado.
+                    State::Lost => p.fill(rect(q.x - 1.0, q.y - 1.5, q.w + 2.0, 3.0), 1.5, pal.bad),
+                    State::Off => {}
+                }
+            }
+            if known {
+                ui.round(c.inset(0.5, 0.0), 7.0, Act::Day(n));
+            }
+        }
+        let y = top + TALL + 8.0;
+        p.text(&rely::name(today + 1 - rely::DAYS as u64), rect(x, y, 120.0, 18.0), small(Align::Left));
+        p.text(tr!("hoje"), rect(x + w - 60.0, y, 60.0, 18.0), small(Align::Right));
+        self.key(p, &pal, r.cx(), y, w, &[(pal.accent, tr!("Ligado")), (pal.accent.alpha(0.35), tr!("Dormindo")), (pal.bad, tr!("Desligou de repente"))]);
+        p.fill(rect(r.x + 1.0, r.bottom() - 1.0, r.w - 2.0, 1.0), 0.0, pal.line);
+    }
+    /// O que cada cor quer dizer, no meio, quando cabe.
+    fn key(&self, p: &Painter, pal: &Palette, cx: f32, y: f32, w: f32, key: &[(Color, &str)]) {
         let full: f32 = key.iter().map(|k| p.measure(k.1, 11.5, 500) + 28.0).sum();
         if full < w - 200.0 {
-            let mut kx = r.cx() - full / 2.0;
+            let mut kx = cx - full / 2.0;
             for (c, s) in key {
-                p.circle(kx + 5.0, y + 9.5, 3.5, c);
+                p.circle(kx + 5.0, y + 9.5, 3.5, *c);
                 let tw = p.measure(s, 11.5, 500);
-                p.text(s, rect(kx + 14.0, y, tw + 4.0, 18.0), small(Align::Left));
+                p.text(s, rect(kx + 14.0, y, tw + 4.0, 18.0), style(11.5, 500, pal.faint, Align::Left));
                 kx += tw + 28.0;
             }
         }
-        p.fill(rect(r.x + 1.0, r.bottom() - 1.0, r.w - 2.0, 1.0), 0.0, pal.line);
     }
     fn draw_panel(&mut self, p: &mut Painter, ui: &mut Ui<Act>) {
         let (pal, r) = (ui.pal, self.panel(ui.size));
@@ -586,6 +673,7 @@ impl Manage {
             let s = match self.page().id {
                 "eventos" => tr!("Escolha um evento para ler tudo o que ele diz."),
                 "saude" => tr!("O que parou de funcionar, e o que foi instalado por perto. Quando algo começa a falhar, a causa costuma ser o que mudou pouco antes. Clique num dia para ver só ele."),
+                "energia" => tr!("Quando o computador ligou, dormiu e desligou, e por quê. No alto da lista está o que pode acordá-lo: dá para tirar essa licença de um mouse ou de uma placa de rede. Clique num dia para ver só ele."),
                 "hosts" => tr!("Aqui um nome leva direto a um endereço, sem perguntar à internet. É o arquivo hosts do Windows."),
                 "variaveis" => tr!("Valores que os programas consultam ao abrir, como as pastas do Path."),
                 "recursos" => tr!("Partes do Windows que vêm desligadas, ou que dá para tirar. Mudar uma pede o administrador."),
@@ -738,7 +826,7 @@ impl Program for Manage {
         let (tx, rx) = channel();
         let want = std::env::args().nth(1).or_else(|| d.saved("pagina").map(str::to_string)).unwrap_or_default();
         let at = (0..COUNT).find(|i| page(*i).id == want.trim_start_matches("--")).unwrap_or(0);
-        let mut m = Manage { at, lines: vec![], seen: vec![], pick: None, sort: None, only: false, log: 0, most: 400, fields: Default::default(), focus: FIND, left: [0.0; 4], held: false, area: Default::default(), form: None, shields: None, day: None, since: 0, wrong: String::new(), loading: true, busy: false, turn: 0, down: 0.0, deep: 0.0, tx, rx };
+        let mut m = Manage { at, lines: vec![], seen: vec![], pick: None, sort: None, only: false, log: 0, most: 400, fields: Default::default(), focus: FIND, left: [0.0; 4], held: false, area: Default::default(), form: None, shields: None, day: None, since: 0, spans: vec![], wrong: String::new(), loading: true, busy: false, turn: 0, down: 0.0, deep: 0.0, tx, rx };
         m.go(d, at);
         d.timer(LIVE, 4000);
         Ok(m)
@@ -804,6 +892,10 @@ impl Program for Manage {
             self.draw_days(p, ui, rect(l.x, l.y, l.w, CHART));
             under += CHART;
         }
+        if g.id == "energia" {
+            self.draw_power(p, ui, rect(l.x, l.y, l.w, CHART));
+            under += CHART;
+        }
         if g.id != "pc" {
             for (i, (x, w)) in self.cols(l.w).into_iter().enumerate() {
                 let s = (g.cols[i].0)();
@@ -832,7 +924,7 @@ impl Program for Manage {
         let up = match self.page().id {
             "pc" => 1.0,
             "eventos" => HEAD + 44.0,
-            "saude" => HEAD + CHART,
+            "saude" | "energia" => HEAD + CHART,
             _ => HEAD,
         };
         Some((rect(l.x + 1.0, l.y + up, l.w - 2.0, l.h - up - 1.0), self.tall()))
@@ -933,7 +1025,7 @@ impl Program for Manage {
             Act::Day(n) => {
                 self.day = if self.day == Some(n) { None } else { Some(n) };
                 self.look();
-                if self.day.is_some() && self.one().is_some_and(|l| Some(rely::day(l.nums[1])) != self.day) {
+                if self.day.is_some() && self.one().is_some_and(|l| self.day.is_some_and(|d| !falls(l, d))) {
                     self.pick = None;
                 }
                 d.jump(0.0);
@@ -1224,6 +1316,10 @@ impl Manage {
             }
             Back::Lines(..) => {}
             Back::Shields(s) => self.shields = Some(s),
+            Back::Power(s) => {
+                self.since = s.first().map_or(0, |s| rely::day(s.from));
+                self.spans = s;
+            }
             Back::Since(t) => self.since = rely::day(t),
             Back::Done(op, r) => {
                 self.busy = false;

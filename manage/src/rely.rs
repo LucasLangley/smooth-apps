@@ -14,13 +14,17 @@ pub const DAY: u64 = 864_000_000_000;
 pub fn now() -> u64 {
     crate::util::join(unsafe { windows::Win32::System::SystemInformation::GetSystemTimeAsFileTime() })
 }
-/// O dia deste instante pelo relógio daqui, contado desde 1601.
-pub fn day(t: u64) -> u64 {
+/// Este instante pelo relógio daqui.
+pub fn local(t: u64) -> u64 {
     unsafe {
         let (mut u, mut l, mut f) = (SYSTEMTIME::default(), SYSTEMTIME::default(), FILETIME { dwLowDateTime: t as u32, dwHighDateTime: (t >> 32) as u32 });
         let ok = FileTimeToSystemTime(&f, &mut u).is_ok() && SystemTimeToTzSpecificLocalTime(None, &u, &mut l).is_ok() && SystemTimeToFileTime(&l, &mut f).is_ok();
-        if ok { crate::util::join(f) / DAY } else { t / DAY }
+        if ok { crate::util::join(f) } else { t }
     }
+}
+/// O dia deste instante pelo relógio daqui, contado desde 1601.
+pub fn day(t: u64) -> u64 {
+    local(t) / DAY
 }
 /// "sex, 25/12". O dia 0 foi uma segunda-feira.
 pub fn name(day: u64) -> String {
