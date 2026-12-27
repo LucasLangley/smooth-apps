@@ -76,6 +76,10 @@ impl Image {
         Self::read(&b).map_err(|e| if e.code() == E_FAIL { e.message() } else { tr!("Este arquivo não é uma imagem que o Windows saiba abrir").into() })
     }
     pub fn encode(&self, to: Format) -> Result<Vec<u8>> {
+        self.encode_at(to, 0.93)
+    }
+    /// `fine`: o quanto o JPEG guarda, de 0 a 1.
+    pub fn encode_at(&self, to: Format, fine: f32) -> Result<Vec<u8>> {
         unsafe {
             let f = factory()?;
             let s = SHCreateMemStream(None).ok_or(Error::from(E_OUTOFMEMORY))?;
@@ -101,7 +105,7 @@ impl Image {
             if let (Format::Jpeg, Some(b)) = (to, &bag) {
                 let mut n: Vec<u16> = "ImageQuality".encode_utf16().chain([0]).collect();
                 let q = StructuredStorage::PROPBAG2 { pstrName: PWSTR(n.as_mut_ptr()), ..Default::default() };
-                let _ = b.Write(1, &q, &windows::Win32::System::Variant::VARIANT::from(0.93f32));
+                let _ = b.Write(1, &q, &windows::Win32::System::Variant::VARIANT::from(fine));
             }
             frame.Initialize(bag.as_ref())?;
             frame.SetSize(self.w, self.h)?;
