@@ -71,6 +71,13 @@ $apps = @(
     @{ Name = 'Smooth Store'; About = (Say 'Acha, instala e atualiza programas' 'Finds, installs and updates programs') }
     @{ Name = 'Smooth Board'; About = (Say 'Quadro branco sem fim' 'An endless whiteboard') }
     @{ Name = 'Smooth Games'; About = (Say 'Paciência e Campo minado' 'Solitaire and Minesweeper') }
+    @{ Name = 'Smooth Write'; About = (Say 'Editor de documentos' 'Document editor'); Types = 'rtf docx' }
+    @{ Name = 'Smooth People'; About = (Say 'Contatos' 'Contacts'); Types = 'vcf' }
+    @{ Name = 'Smooth Compare'; About = (Say 'Compara arquivos e pastas' 'Compares files and folders') }
+    @{ Name = 'Smooth Remap'; About = (Say 'Teclas, atalhos e textos rápidos' 'Keys, shortcuts and quick texts') }
+    @{ Name = 'Smooth Mixer'; About = (Say 'Volume de cada programa' 'Volume of each program') }
+    @{ Name = 'Smooth Saver'; About = (Say 'Proteção de tela' 'Screen saver') }
+    @{ Name = 'Smooth Resize'; About = (Say 'Muda tamanho e formato de imagens' 'Changes the size and format of images') }
     @{ Name = 'Smooth Clean'; About = (Say 'Limpeza do disco' 'Disk cleanup') }
     @{ Name = 'Smooth Lens'; About = (Say 'Lupa' 'Magnifier') }
     @{ Name = 'Smooth Keys'; About = (Say 'Teclado na tela' 'On-screen keyboard') }
