@@ -353,6 +353,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-zones"
+version = "0.1.0"
+dependencies = [
+ "smooth-base",
+ "smooth-compose",
+ "smooth-motion",
+ "smooth-shapes",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
 name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"

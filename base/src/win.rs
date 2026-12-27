@@ -59,6 +59,8 @@ pub enum Ev {
     Drop,
     /// Clicaram no desenho perto do relógio do Windows; `true` com o botão direito.
     Tray(bool),
+    /// Um atalho pedido com `RegisterHotKey`, de qualquer lugar do Windows.
+    Hot(usize),
     Closing,
 }
 
@@ -417,6 +419,7 @@ unsafe fn message(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                     return LRESULT(1);
                 }
             }
+            WM_HOTKEY => push(Ev::Hot(w.0)),
             WM_CLOSE => push(Ev::Closing),
             WM_DESTROY => PostQuitMessage(0),
             _ => return DefWindowProcW(h, m, w, l),

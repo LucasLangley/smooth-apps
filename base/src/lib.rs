@@ -1,6 +1,7 @@
 //! O que os programas têm em comum: a janela, as cores, o realce que desliza, os arquivos e as
 //! miniaturas. Quem desenha e move é o `smooth-compose`.
 pub mod art;
+pub mod boot;
 pub mod field;
 pub mod files;
 pub mod ground;
