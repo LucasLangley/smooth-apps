@@ -1097,7 +1097,8 @@ impl<P: Program> Host<P> {
                 let t = theme::read();
                 let was = &self.d.theme;
                 if t.pal == was.pal && t.motion == was.motion && t.glass == was.glass && t.font == was.font {
-                    return Ok(());
+                    // Não é das cores: pode ser algo que o programa mostra.
+                    return self.app.event(&mut self.d, e);
                 }
                 self.d.gfx.shared.set_family(&t.font);
                 self.d.theme = t;

@@ -970,6 +970,10 @@ impl Sets {
                 v.push(Piece::Colors);
                 v.push(Piece::Head(tr!("Papel de parede").into()));
                 v.push(Piece::Wall);
+                v.push(Piece::Head(tr!("Ícones da área de trabalho").into()));
+                for (i, icon) in ['\u{E74D}', '\u{E977}', '\u{E8B7}', '\u{E968}', '\u{E713}'].into_iter().enumerate() {
+                    v.push(self.flip(icon, t(sys::ICONS[i].0), "", Flag::Icon(i)));
+                }
             }
             Page::Apps => match &self.apps {
                 None => v.push(Piece::Note(tr!("Lendo a lista…").into())),

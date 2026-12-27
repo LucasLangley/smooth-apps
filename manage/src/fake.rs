@@ -166,10 +166,11 @@ pub fn load(page: &str) -> Vec<Line> {
             .map(|(n, on, allow, ports)| {
                 let mut l = Line::new(*n, s(&[n, if *allow { tr!("Permite") } else { tr!("Bloqueia") }, if *on { tr!("Ligada") } else { tr!("Desligada") }, "exemplo.exe", ports])).group(tr!("Entrada")).dot(if !on { Dot::Off } else { Dot::Good });
                 l.on = *on;
-                l.with(tr!("Programa"), r"C:\Program Files\Exemplo\exemplo.exe").with(tr!("Protocolo"), "TCP").with(tr!("Portas daqui"), *ports)
+                // A primeira faz as vezes de uma que veio com o Windows.
+                l.with("", if *ports == "445" { "" } else { "sua" }).with(tr!("Programa"), r"C:\Program Files\Exemplo\exemplo.exe").with(tr!("Protocolo"), "TCP").with(tr!("Portas daqui"), *ports)
             })
             .collect(),
-        "pastas" => vec![Line::new("Filmes", s(&["Filmes", r"D:\Filmes", "Para a TV", "1"])).group(tr!("Compartilhadas por você")).dot(Dot::Good), Line::new("ADMIN$", s(&["ADMIN$", r"C:\Windows", "", "0"])).group(tr!("Do próprio Windows")).dot(Dot::Off)],
+        "pastas" => vec![Line { on: true, ..Line::new("Filmes", s(&["Filmes", r"D:\Filmes", "Para a TV", "1"])).group(tr!("Compartilhadas por você")).dot(Dot::Good).with(tr!("Pasta"), r"D:\Filmes").with(tr!("Endereço na rede"), r"\\EXEMPLO\Filmes") }, Line::new("ADMIN$", s(&["ADMIN$", r"C:\Windows", "", "0"])).group(tr!("Do próprio Windows")).dot(Dot::Off)],
         "hosts" => ["127.0.0.1 localhost", "192.0.2.10 impressora.casa # sala", "# 0.0.0.0 anuncios.exemplo"]
             .iter()
             .filter_map(|l| {

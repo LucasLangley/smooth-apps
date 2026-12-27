@@ -143,7 +143,17 @@ pub enum Flag {
     Vanish,
     /// A roda rola a janela embaixo do ponteiro, e não a da frente.
     Under,
+    /// Um ícone do Windows na área de trabalho, pela posição em `ICONS`.
+    Icon(usize),
 }
+/// O que o Windows põe na área de trabalho sem ser arquivo: o nome, o código e se já vem à vista.
+pub const ICONS: [(&str, &str, bool); 5] = [
+    ("Lixeira", "{645FF040-5081-101B-9F08-00AA002F954E}", true),
+    ("Este Computador", "{20D04FE0-3AEA-1069-A2D8-08002B30309D}", false),
+    ("Minha pasta", "{59031a47-3f72-44a7-89c5-5595fe6b30ee}", false),
+    ("Rede", "{F02C1A0D-BE21-4350-88B0-7367FC96EF3C}", false),
+    ("Painel de Controle", "{5399E694-6CE5-4D6C-8FCE-1D8870FDCBA0}", false),
+];
 struct Place {
     key: &'static str,
     name: &'static str,
@@ -184,6 +194,8 @@ fn place(f: Flag) -> Option<Place> {
         Flag::SnapBar => p(EXPLORER, "EnableSnapBar", 1, 0, true, "ShellState"),
         Flag::AutoAccent => p(r"Control Panel\Desktop", "AutoColorization", 1, 0, false, ""),
         Flag::Titles => p(r"Software\Microsoft\Windows\DWM", "ColorPrevalence", 1, 0, false, "ImmersiveColorSet"),
+        // Aqui se guarda quem está escondido.
+        Flag::Icon(i) => p(r"Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel", ICONS[i].1, 0, 1, ICONS[i].2, "ShellState"),
         Flag::Animations | Flag::Swap | Flag::Precise | Flag::Snap | Flag::Cues | Flag::Sonar | Flag::Vanish | Flag::Under => None,
     }
 }
@@ -223,6 +235,10 @@ pub fn turn(f: Flag, on: bool) -> Result<()> {
         write(HKEY_CURRENT_USER, p.key, p.name, REG_DWORD, &(if on { p.on } else { p.off }).to_le_bytes())?;
         if !p.news.is_empty() {
             announce(p.news);
+        }
+        if REAL && matches!(f, Flag::Icon(_)) {
+            // O Explorador só refaz a área de trabalho com este aviso.
+            unsafe { windows::Win32::UI::Shell::SHChangeNotify(windows::Win32::UI::Shell::SHCNE_ASSOCCHANGED, windows::Win32::UI::Shell::SHCNF_IDLIST, None, None) };
         }
         return Ok(());
     }

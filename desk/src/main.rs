@@ -1219,7 +1219,8 @@ impl Ground {
                 self.hover.hide(m.content_in())?;
                 self.menu(d, at)
             }
-            Ev::Changed => {
+            // Uma configuração mudou: podem ser os ícones do Windows que aparecem aqui.
+            Ev::Changed | Ev::Settings => {
                 d.timer(READ, 140);
                 Ok(())
             }

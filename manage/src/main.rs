@@ -179,7 +179,8 @@ struct Form {
     id: String,
     /// Uma pasta por linha.
     list: bool,
-    /// De uma tarefa: a posição em `HOWS`, e um bit por dia da semana a partir do domingo.
+    /// A escolha do alto. De uma tarefa, a posição em `HOWS`, e um bit por dia da semana a partir
+    /// do domingo; de uma regra, bloquear ou permitir; de uma pasta, só ver ou também mudar.
     how: usize,
     days: u8,
 }
@@ -349,7 +350,14 @@ impl Manage {
             "aparelhos" => vec![if l.on { (Op::Off, tr!("Desativar"), '\u{E733}', !is("fixo")) } else { (Op::On, tr!("Ativar"), '\u{E73E}', true) }],
             "impressoras" if l.id.starts_with("doc:") => vec![(Op::CancelDoc, tr!("Cancelar"), '\u{E711}', true)],
             "impressoras" => vec![(Op::Prefer, tr!("Usar sempre"), '\u{E735}', !l.on), if l.cells[1] == tr!("Pausada") { (Op::Resume, tr!("Continuar"), '\u{E768}', true) } else { (Op::Pause, tr!("Pausar"), '\u{E769}', true) }, (Op::Clear, tr!("Limpar a fila"), '\u{E74D}', true)],
-            "firewall" | "recursos" => vec![if l.on { (Op::Off, tr!("Desligar"), '\u{E733}', true) } else { (Op::On, tr!("Ligar"), '\u{E73E}', true) }],
+            "firewall" => {
+                let mut v = vec![if l.on { (Op::Off, tr!("Desligar"), '\u{E733}', true) } else { (Op::On, tr!("Ligar"), '\u{E73E}', true) }];
+                if is("sua") {
+                    v.push((Op::Delete, tr!("Apagar"), '\u{E74D}', true));
+                }
+                v
+            }
+            "recursos" => vec![if l.on { (Op::Off, tr!("Desligar"), '\u{E733}', true) } else { (Op::On, tr!("Ligar"), '\u{E73E}', true) }],
             "hosts" => vec![if l.on { (Op::Off, tr!("Desligar"), '\u{E733}', true) } else { (Op::On, tr!("Ligar"), '\u{E73E}', true) }, (Op::Edit, tr!("Editar"), '\u{E70F}', true), (Op::Delete, tr!("Apagar"), '\u{E74D}', true)],
             "variaveis" => vec![(Op::Edit, tr!("Editar"), '\u{E70F}', true), (Op::Delete, tr!("Apagar"), '\u{E74D}', true)],
             "discos" if l.on => vec![(Op::Show, tr!("Abrir"), '\u{E8E5}', true), (Op::Analyse, tr!("Ver o que ocupa"), '\u{EB05}', ops::sibling("Disk").is_some()), (Op::Care, tr!("Nome, letra e saúde"), '\u{E90F}', ops::sibling("Drives").is_some())],
@@ -359,7 +367,13 @@ impl Manage {
             "senhas" => vec![(Op::Delete, tr!("Apagar"), '\u{E74D}', true)],
             "certificados" => vec![(Op::Save, tr!("Salvar uma cópia"), '\u{E74E}', true)],
             "atualizacoes" => vec![(Op::Web, tr!("Mais sobre isto"), '\u{E774}', self.link().is_some())],
-            "pastas" => vec![(Op::Show, tr!("Abrir"), '\u{E8E5}', self.file().is_some())],
+            "pastas" => {
+                let mut v = vec![(Op::Show, tr!("Abrir"), '\u{E8E5}', self.file().is_some())];
+                if l.on && net::share_name(&l.id) {
+                    v.push((Op::Delete, tr!("Tirar da rede"), '\u{E711}', true));
+                }
+                v
+            }
             _ => vec![],
         }
     }
@@ -404,6 +418,8 @@ impl Manage {
             ("aparelhos", Op::Off) => v(&["aparelho", "desligar"]),
             ("firewall", Op::On) => v(&["regra", "ligar"]),
             ("firewall", Op::Off) => v(&["regra", "desligar"]),
+            ("firewall", Op::Delete) => v(&["regra", "apagar"]),
+            ("pastas", Op::Delete) => v(&["pasta", "fechar"]),
             ("recursos", Op::On) => v(&["recurso", "ligar"]),
             ("recursos", Op::Off) => v(&["recurso", "desligar"]),
             ("senhas", Op::Delete) => v(&["senha", "apagar"]),
@@ -461,6 +477,11 @@ impl Manage {
             ("aparelhos", Op::Off) => (tr!("Desativar {}?", n), tr!("Ele para de funcionar até você ativar de novo. Cuidado com o teclado, o mouse e a tela que você está usando.").into(), tr!("Desativar")),
             ("impressoras", Op::Clear) => (tr!("Limpar a fila de {}?", n), tr!("Os documentos que ainda não saíram não vão ser impressos.").into(), tr!("Limpar")),
             ("firewall", Op::On) if l.cells[1] == tr!("Permite") => (tr!("Ligar esta regra?").into(), tr!("{} vai poder passar pelo firewall.", n), tr!("Ligar")),
+            ("firewall", Op::Delete) => {
+                let s = if l.cells[1] == tr!("Permite") { tr!("O que ela deixava entrar pode parar de funcionar. Não dá para desfazer.") } else { tr!("O que ela bloqueava volta a passar. Não dá para desfazer.") };
+                (tr!("Apagar {}?", n), s.into(), tr!("Apagar"))
+            }
+            ("pastas", Op::Delete) => (tr!("Tirar {} da rede?", n), tr!("Quem está usando perde o acesso. A pasta e os arquivos continuam aqui.").into(), tr!("Tirar")),
             ("variaveis", Op::Delete) => (tr!("Apagar {}?", n), tr!("Programas que usam esta variável podem parar de funcionar. O valor de agora: {}", l.cells[1].chars().take(200).collect::<String>()), tr!("Apagar")),
             ("recursos", Op::On) => (tr!("Ligar {}?", n), tr!("O Windows instala esta parte, e às vezes baixa arquivos da Microsoft. Pode ser preciso reiniciar o computador.").into(), tr!("Ligar")),
             ("recursos", Op::Off) => (tr!("Desligar {}?", n), tr!("Os programas que usam esta parte param de funcionar. Dá para ligar de novo aqui mesmo. Pode ser preciso reiniciar o computador.").into(), tr!("Desligar")),
@@ -478,8 +499,10 @@ impl Manage {
         if list {
             self.fields[VALUE] = Field::new(&values[1].split(';').filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join("\n"));
         }
-        self.focus = if fixed { VALUE } else { NAME };
-        self.form = Some(Form { title, fixed, id, list, how: 1, days: 0 });
+        // O programa ou a pasta vem primeiro, e o nome sai dele.
+        let first = fixed || matches!(self.page().id, "firewall" | "pastas");
+        self.focus = if first { VALUE } else { NAME };
+        self.form = Some(Form { title, fixed, id, list, how: (self.page().id == "tarefas").into(), days: 0 });
         self.area = Default::default();
         self.wrong.clear();
     }
@@ -487,6 +510,9 @@ impl Manage {
     fn order_fields(&self) -> Vec<usize> {
         match &self.form {
             Some(f) if f.fixed => vec![VALUE],
+            // Bloquear um programa não pede porta.
+            Some(f) if self.page().id == "firewall" && f.how == 1 => vec![VALUE, NOTE, NAME],
+            Some(_) if matches!(self.page().id, "firewall" | "pastas") => vec![VALUE, NAME],
             // Ao entrar na conta não tem hora.
             Some(f) if self.page().id == "tarefas" && f.how != 3 => vec![NAME, VALUE, NOTE],
             Some(_) if matches!(self.page().id, "hosts" | "senhas") => vec![NAME, VALUE, NOTE],
@@ -525,6 +551,53 @@ impl Manage {
         }
         Ok(vec!["tarefa".into(), "criar".into(), s(NAME), s(VALUE), HOWS[f.how].into(), moment::plain(&at), f.days.to_string()])
     }
+    /// O nome que a regra ou a pasta ganha quando a pessoa não escreve um.
+    fn call(&self, how: usize) -> String {
+        let s = |i: usize| self.fields[i].string().trim().trim_matches('"').to_string();
+        let at = s(VALUE);
+        let leaf = util::leaf(at.trim_end_matches('\\'));
+        if self.page().id == "pastas" {
+            return if net::share_name(leaf) { leaf.into() } else { String::new() };
+        }
+        let who = leaf.rsplit_once('.').map_or(leaf, |x| x.0);
+        match (how, who.is_empty()) {
+            (0, false) => tr!("Bloquear {}", who),
+            (1, false) => tr!("Permitir {}", who),
+            (1, true) if !s(NOTE).is_empty() => tr!("Permitir porta {}", s(NOTE)),
+            _ => String::new(),
+        }
+    }
+    /// O pedido de uma regra ou de uma pasta nova, ou o que falta.
+    fn gate(&self, f: &Form) -> std::result::Result<Vec<String>, String> {
+        let s = |i: usize| self.fields[i].string().trim().to_string();
+        let name = Some(s(NAME)).filter(|n| !n.is_empty()).unwrap_or_else(|| self.call(f.how));
+        if self.page().id == "pastas" {
+            let dir = net::shareable(&s(VALUE)).ok_or(tr!("Escolha uma pasta deste computador. Um disco inteiro e a pasta do Windows não entram."))?;
+            if !net::share_name(&name) {
+                return Err(tr!("O nome na rede não pode ter sinais como / : * ? $").into());
+            }
+            if self.lines.iter().any(|l| l.id.eq_ignore_ascii_case(&name)) {
+                return Err(tr!("Já existe uma pasta na rede com esse nome.").into());
+            }
+            return Ok(vec!["pasta".into(), "abrir".into(), name, dir.to_string_lossy().into(), if f.how == 1 { "mudar" } else { "ver" }.into()]);
+        }
+        let exe = s(VALUE);
+        let gates = if f.how == 1 { s(NOTE) } else { String::new() };
+        if exe.is_empty() && f.how == 1 && gates.is_empty() {
+            return Err(tr!("Diga qual programa, qual porta, ou os dois.").into());
+        }
+        if net::app(&exe).is_none() && !(exe.is_empty() && f.how == 1) {
+            return Err(tr!("Escolha um programa que exista, com o caminho inteiro e .exe no fim.").into());
+        }
+        if !gates.is_empty() && net::ports(&gates).is_none() {
+            return Err(tr!("Escreva as portas assim: 80, 443, 5000-5010").into());
+        }
+        if !net::rule_name(&name) {
+            return Err(tr!("Escolha outro nome para a regra.").into());
+        }
+        let exe = net::app(&exe).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        Ok(vec!["regra".into(), "criar".into(), if f.how == 1 { "permitir" } else { "bloquear" }.into(), name, exe, gates])
+    }
     /// Um exemplo de quando: a próxima hora cheia.
     fn sooner(&self, day: bool) -> String {
         let n = moment::now();
@@ -547,8 +620,8 @@ impl Manage {
             // Uma linha desligada continua desligada depois de editada.
             let line = if f.id.starts_with('#') { format!("# {line}") } else { line };
             vec!["host".to_string(), f.id.clone(), line]
-        } else if self.page().id == "tarefas" {
-            match self.task(f) {
+        } else if matches!(self.page().id, "tarefas" | "firewall" | "pastas") {
+            match if self.page().id == "tarefas" { self.task(f) } else { self.gate(f) } {
                 Ok(v) => v,
                 Err(s) => {
                     self.wrong = s;
@@ -842,6 +915,8 @@ impl Manage {
                 "energia" => tr!("Quando o computador ligou, dormiu e desligou, e por quê. No alto da lista está o que pode acordá-lo: dá para tirar essa licença de um mouse ou de uma placa de rede. Clique num dia para ver só ele."),
                 "hosts" => tr!("Aqui um nome leva direto a um endereço, sem perguntar à internet. É o arquivo hosts do Windows."),
                 "variaveis" => tr!("Valores que os programas consultam ao abrir, como as pastas do Path."),
+                "firewall" => tr!("O firewall decide o que entra e sai pela rede. No + dá para tirar a internet de um programa, ou deixar um jogo ou servidor receber conexões."),
+                "pastas" => tr!("O que os outros computadores da rede enxergam neste. No + dá para pôr uma pasta."),
                 "recursos" => tr!("Partes do Windows que vêm desligadas, ou que dá para tirar. Mudar uma pede o administrador."),
                 "senhas" => tr!("O que os programas e a rede guardaram para não perguntar de novo. As senhas não aparecem em lugar nenhum daqui."),
                 "drivers" => tr!("Programas que fazem o Windows conversar com cada peça. Aqui é só para ver."),
@@ -924,6 +999,9 @@ impl Manage {
         if self.page().id == "tarefas" {
             return self.draw_task(p, ui, r, f.how, f.days);
         }
+        if matches!(self.page().id, "firewall" | "pastas") {
+            return self.draw_gate(p, ui, r, f.title, f.how);
+        }
         let (host, list, key) = (self.page().id == "hosts", f.list, self.page().id == "senhas");
         p.text(f.title, rect(x, r.y + 14.0, w, 24.0), style(16.0, 650, pal.text, Align::Left));
         let mut y = r.y + 50.0;
@@ -962,6 +1040,42 @@ impl Manage {
         let (bw, y) = ((w - 8.0) / 2.0, r.bottom() - 52.0);
         ui.button(p, rect(x, y, bw, 38.0), tr!("Cancelar"), Tone::Plain, Act::Leave);
         ui.button(p, rect(x + bw + 8.0, y, bw, 38.0), if self.busy { tr!("Guardando…") } else { tr!("Guardar") }, Tone::Accent, Act::Keep);
+    }
+    /// Uma regra do firewall ou uma pasta da rede.
+    fn draw_gate(&mut self, p: &mut Painter, ui: &mut Ui<Act>, r: Rect, title: &str, how: usize) {
+        let pal = ui.pal;
+        let (x, w, dir) = (r.x + 16.0, r.w - 32.0, self.page().id == "pastas");
+        let label = |p: &Painter, s: &str, y: f32| p.text(s, rect(x + 2.0, y, w, 16.0), style(11.5, 600, pal.faint, Align::Left));
+        p.text(title, rect(x, r.y + 14.0, w, 24.0), style(16.0, 650, pal.text, Align::Left));
+        let mut y = r.y + 50.0;
+        label(p, if dir { tr!("Quem entrar pode") } else { tr!("O que fazer") }, y);
+        let two = if dir { [tr!("Só ver"), tr!("Ver e mudar")] } else { [tr!("Bloquear"), tr!("Permitir")] };
+        ui.choice(p, rect(x, y + 20.0, w, 36.0), &[(two[0], Act::When(0)), (two[1], Act::When(1))], how);
+        y += 68.0;
+        label(p, if dir { tr!("Pasta") } else if how == 1 { tr!("Programa, se quiser") } else { tr!("Programa") }, y);
+        self.left[VALUE] = ui.field(p, rect(x, y + 20.0, w - 44.0, 38.0), '\0', if dir { r"C:\…\Filmes" } else { r"C:\…\programa.exe" }, &self.fields[VALUE], self.focus == VALUE, Act::Field(VALUE));
+        ui.icon(p, rect(x + w - 38.0, y + 20.0, 38.0, 38.0), '\u{E8E5}', false, if dir { tr!("Escolher a pasta") } else { tr!("Escolher o programa") }, Act::Browse);
+        y += 70.0;
+        if !dir && how == 1 {
+            label(p, tr!("Portas, se quiser"), y);
+            self.left[NOTE] = ui.field(p, rect(x, y + 20.0, w, 38.0), '\0', "80, 443, 5000-5010", &self.fields[NOTE], self.focus == NOTE, Act::Field(NOTE));
+            y += 70.0;
+        }
+        label(p, if dir { tr!("Nome na rede") } else { tr!("Nome da regra") }, y);
+        let hint = self.call(how);
+        self.left[NAME] = ui.field(p, rect(x, y + 20.0, w, 38.0), '\0', &hint, &self.fields[NAME], self.focus == NAME, Act::Field(NAME));
+        y += 70.0;
+        let (s, c) = match (&self.wrong, dir, how) {
+            (s, ..) if !s.is_empty() => (s.as_str(), pal.warn),
+            (_, true, _) => (tr!("Só entra quem tiver o usuário e a senha de uma conta deste computador, e só vê o que essa conta pode ver."), pal.dim),
+            (_, _, 0) => (tr!("O programa continua abrindo, mas não envia nem recebe nada pela rede."), pal.dim),
+            _ => (tr!("Vale para redes privadas, como a de casa. Numa rede pública continua fechado."), pal.dim),
+        };
+        let t = p.height(s, 12.5, 500, w);
+        p.text(s, rect(x, y + 2.0, w, t + 2.0), TextStyle { wrap: true, ..style(12.5, 500, c, Align::Left) });
+        let (bw, y) = ((w - 8.0) / 2.0, r.bottom() - 52.0);
+        ui.button(p, rect(x, y, bw, 38.0), tr!("Cancelar"), Tone::Plain, Act::Leave);
+        ui.button(p, rect(x + bw + 8.0, y, bw, 38.0), if self.busy { tr!("Guardando…") } else if dir { tr!("Compartilhar") } else { tr!("Criar") }, Tone::Accent, Act::Keep);
     }
     fn draw_task(&mut self, p: &mut Painter, ui: &mut Ui<Act>, r: Rect, how: usize, days: u8) {
         let pal = ui.pal;
@@ -1070,7 +1184,7 @@ impl Program for Manage {
         ui.icon(p, rect(x, BAR + 3.0, 36.0, 36.0), '\u{E712}', false, tr!("Mais"), Act::Menu);
         x -= 40.0;
         ui.icon(p, rect(x, BAR + 3.0, 36.0, 36.0), '\u{E72C}', self.loading, if g.id == "atualizacoes" { tr!("Procurar atualizações (F5)") } else { tr!("Ler de novo (F5)") }, Act::Fresh);
-        if matches!(g.id, "hosts" | "variaveis" | "senhas" | "tarefas") {
+        if matches!(g.id, "hosts" | "variaveis" | "senhas" | "tarefas" | "firewall" | "pastas") {
             x -= 40.0;
             ui.icon(p, rect(x, BAR + 3.0, 36.0, 36.0), '\u{E710}', false, tr!("Nova (Ctrl+N)"), Act::Do(Op::NewMine));
         }
@@ -1310,6 +1424,16 @@ impl Program for Manage {
                 return d.menu((l.right() - 20.0, BAR + 42.0), &v);
             }
             Act::Do(op) => return self.want(d, op),
+            Act::When(i) if self.page().id != "tarefas" => {
+                if let Some(f) = &mut self.form {
+                    f.how = i;
+                    self.wrong.clear();
+                }
+                // O campo das portas some ao bloquear.
+                if !self.order_fields().contains(&self.focus) {
+                    self.focus = VALUE;
+                }
+            }
             Act::When(i) => {
                 if let Some(f) = &mut self.form {
                     // De um dia e hora para só hora, o que estava escrito não serve mais.
@@ -1327,6 +1451,15 @@ impl Program for Manage {
                     self.wrong.clear();
                 }
             }
+            Act::Browse if self.page().id == "pastas" => d.modal(pick::dir, |me, d, v: Option<PathBuf>| {
+                if let (Some(p), Some(_)) = (v, &me.form) {
+                    me.fields[VALUE] = Field::new(&p.display().to_string());
+                    me.focus = VALUE;
+                    me.wrong.clear();
+                    d.paint();
+                }
+                Ok(())
+            }),
             Act::Browse => d.modal(|h| pick::open(h, &[(tr!("Programas"), "*.exe;*.bat;*.cmd;*.com")]), |me, d, v: Vec<std::path::PathBuf>| {
                 if let (Some(p), Some(_)) = (v.first(), &me.form) {
                     me.fields[VALUE] = Field::new(&format!("\"{}\"", p.display()));
@@ -1418,7 +1551,7 @@ impl Program for Manage {
                         self.focus = FIND;
                         self.fields[FIND].mark_all();
                     }
-                    VK_N if ctrl && matches!(self.page().id, "hosts" | "variaveis" | "senhas" | "tarefas") => return self.want(d, Op::NewMine),
+                    VK_N if ctrl && matches!(self.page().id, "hosts" | "variaveis" | "senhas" | "tarefas" | "firewall" | "pastas") => return self.want(d, Op::NewMine),
                     VK_S if ctrl && self.form.is_some() => return self.act(d, Act::Keep),
                     VK_S if ctrl => return self.act(d, Act::Export),
                     VK_C if ctrl && shift => return self.act(d, Act::CopyAll),
@@ -1505,6 +1638,8 @@ impl Manage {
                 self.open(id, tr!("Editar o nome"), [&n, &ip, &note], false);
             }
             ("senhas", Op::NewMine) => self.open(String::new(), tr!("Nova senha guardada"), ["", "", ""], false),
+            ("firewall", Op::NewMine) => self.open(String::new(), tr!("Nova regra"), ["", "", ""], false),
+            ("pastas", Op::NewMine) => self.open(String::new(), tr!("Compartilhar uma pasta"), ["", "", ""], false),
             ("tarefas", Op::NewMine) => self.open(String::new(), tr!("Nova tarefa"), ["", "", ""], false),
             ("variaveis", Op::NewMine) => self.open("u:".into(), tr!("Nova variável sua"), ["", "", ""], false),
             ("variaveis", Op::NewAll) => self.open("s:".into(), tr!("Nova variável do computador"), ["", "", ""], false),
@@ -1589,6 +1724,7 @@ impl Manage {
                         d.say(match op {
                             _ if later => tr!("Feito. Falta reiniciar"),
                             Op::Scan => tr!("Procura feita"),
+                            Op::Delete if self.page().id == "pastas" => tr!("Não está mais na rede"),
                             Op::Delete => tr!("Apagado"),
                             Op::Edit => tr!("Guardado"),
                             _ => tr!("Feito"),

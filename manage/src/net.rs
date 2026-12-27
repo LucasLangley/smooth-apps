@@ -141,6 +141,10 @@ pub fn firewall() -> Result<Vec<Line>> {
             l.group = if enters { tr!("Entrada") } else { tr!("Saída") }.into();
             let pr = r.Profiles().unwrap_or(0);
             let nets: Vec<&str> = [(NET_FW_PROFILE2_DOMAIN.0, tr!("domínio")), (NET_FW_PROFILE2_PRIVATE.0, tr!("privada")), (NET_FW_PROFILE2_PUBLIC.0, tr!("pública"))].into_iter().filter(|x| pr & x.0 != 0).map(|x| x.1).collect();
+            // As que vêm com o Windows têm o nome do grupo guardado num arquivo dele, com uma arroba.
+            if !s(r.Grouping()).starts_with('@') {
+                l = l.with("", "sua");
+            }
             out.push(l.with(tr!("O que faz"), s(r.Description())).with(tr!("Programa"), app).with(tr!("Serviço"), s(r.ServiceName())).with(tr!("Protocolo"), proto).with(tr!("Portas daqui"), any(ports)).with(tr!("Portas de lá"), any(s(r.RemotePorts()))).with(tr!("Endereços de lá"), any(s(r.RemoteAddresses()))).with(tr!("Em rede"), nets.join(", ")));
         }
         out.sort_by_key(|l| (l.group != tr!("Entrada"), !l.on, smooth_base::files::plain(&l.cells[0])));
@@ -167,7 +171,184 @@ pub fn set_rule(id: &str, on: bool) -> Result<()> {
         if any { Ok(()) } else { Err(E_INVALIDARG.into()) }
     }
 }
+/// As portas de um texto como "80, 443, 5000-5010", do jeito que o firewall escreve.
+pub fn ports(s: &str) -> Option<String> {
+    let one = |s: &str| s.trim().parse::<u16>().ok().filter(|n| *n > 0);
+    let v: Option<Vec<String>> = s
+        .split(',')
+        .map(|s| match s.split_once('-') {
+            Some((a, b)) => one(a).zip(one(b)).filter(|(a, b)| a < b).map(|(a, b)| format!("{a}-{b}")),
+            None => one(s).map(|n| n.to_string()),
+        })
+        .collect();
+    v.map(|v| v.join(","))
+}
+/// O programa de uma regra: o caminho inteiro de um .exe que existe.
+pub fn app(s: &str) -> Option<PathBuf> {
+    let p = PathBuf::from(s.trim().trim_matches('"'));
+    (p.is_absolute() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) && p.is_file()).then_some(p)
+}
+/// Se o firewall aceita este nome.
+pub fn rule_name(s: &str) -> bool {
+    let s = s.trim();
+    !s.is_empty() && s.chars().count() <= 100 && !s.eq_ignore_ascii_case("all") && !s.starts_with('@') && !s.chars().any(|c| c.is_control() || c == '|')
+}
+/// As regras de um pedido, ainda fora do firewall. "bloquear" fecha a rede toda para um programa;
+/// "permitir" deixa ele, ou uma porta, receber conexões, e só em rede privada ou de domínio.
+unsafe fn draft(how: &str, name: &str, exe: &str, gates: &str) -> Result<Vec<INetFwRule>> {
+    let bad = || Error::from(E_INVALIDARG);
+    let name = name.trim();
+    let exe = if exe.trim().is_empty() { None } else { Some(app(exe).ok_or_else(bad)?) };
+    let gates = if gates.trim().is_empty() { None } else { Some(ports(gates).ok_or_else(bad)?) };
+    let block = match how {
+        "bloquear" if exe.is_some() && gates.is_none() => true,
+        "permitir" if exe.is_some() || gates.is_some() => false,
+        _ => return Err(bad()),
+    };
+    if !rule_name(name) {
+        return Err(bad());
+    }
+    let any = NET_FW_IP_PROTOCOL_ANY.0;
+    let all: Vec<(String, NET_FW_RULE_DIRECTION, i32)> = if block {
+        vec![(tr!("{} (saída)", name), NET_FW_RULE_DIR_OUT, any), (tr!("{} (entrada)", name), NET_FW_RULE_DIR_IN, any)]
+    } else if gates.is_some() {
+        vec![(format!("{name} (TCP)"), NET_FW_RULE_DIR_IN, NET_FW_IP_PROTOCOL_TCP.0), (format!("{name} (UDP)"), NET_FW_RULE_DIR_IN, NET_FW_IP_PROTOCOL_UDP.0)]
+    } else {
+        vec![(name.to_string(), NET_FW_RULE_DIR_IN, any)]
+    };
+    all.into_iter()
+        .map(|(n, dir, proto)| {
+            let r: INetFwRule = CoCreateInstance(&NetFwRule, None, CLSCTX_ALL)?;
+            r.SetName(&n.into())?;
+            r.SetDescription(&BSTR::from(tr!("Criada no Smooth Manage")))?;
+            if let Some(e) = &exe {
+                r.SetApplicationName(&e.to_string_lossy().as_ref().into())?;
+            }
+            // O tipo vem antes das portas: sem ele o firewall não as aceita.
+            r.SetProtocol(proto)?;
+            if let Some(g) = &gates {
+                r.SetLocalPorts(&g.as_str().into())?;
+            }
+            r.SetDirection(dir)?;
+            r.SetAction(if block { NET_FW_ACTION_BLOCK } else { NET_FW_ACTION_ALLOW })?;
+            r.SetProfiles(if block { NET_FW_PROFILE2_ALL.0 } else { NET_FW_PROFILE2_DOMAIN.0 | NET_FW_PROFILE2_PRIVATE.0 })?;
+            r.SetEnabled(VARIANT_TRUE)?;
+            Ok(r)
+        })
+        .collect()
+}
+pub fn make_rule(how: &str, name: &str, exe: &str, gates: &str) -> Result<()> {
+    unsafe {
+        let p = policy()?;
+        let new = draft(how, name, exe, gates)?;
+        let names = |v: &[INetFwRule]| v.iter().map(|r| r.Name().unwrap_or_default().to_string().to_lowercase()).collect::<Vec<_>>();
+        let (old, mine) = (names(&rules(&p)?), names(&new));
+        if mine.iter().any(|n| old.contains(n)) {
+            return Err(ERROR_ALREADY_EXISTS.into());
+        }
+        let all = p.Rules()?;
+        for (i, r) in new.iter().enumerate() {
+            if let Err(e) = all.Add(r) {
+                // Metade de um bloqueio engana: ou entram todas, ou nenhuma.
+                for r in &new[..i] {
+                    let _ = all.Remove(&r.Name()?);
+                }
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+}
+/// O Windows só apaga pelo nome, e nomes se repetem: antes ela ganha um que é só dela.
+pub fn delete_rule(id: &str) -> Result<()> {
+    unsafe {
+        let p = policy()?;
+        let mut any = false;
+        for (i, r) in rules(&p)?.into_iter().enumerate() {
+            if key(&r) != id {
+                continue;
+            }
+            if r.Grouping().unwrap_or_default().to_string().starts_with('@') {
+                return Err(E_ACCESSDENIED.into());
+            }
+            let (old, own) = (r.Name()?, BSTR::from(format!("smooth-{}-{i}", std::process::id())));
+            r.SetName(&own)?;
+            if let Err(e) = p.Rules()?.Remove(&own) {
+                let _ = r.SetName(&old);
+                return Err(e);
+            }
+            any = true;
+        }
+        if any { Ok(()) } else { Err(E_INVALIDARG.into()) }
+    }
+}
 
+const SHARES: &str = r"SYSTEM\CurrentControlSet\Services\LanmanServer\Shares";
+/// A pasta de uma compartilhada, de onde qualquer conta pode ler.
+fn shared_path(name: &str) -> Option<String> {
+    use windows::Win32::System::Registry::*;
+    let mut n = 0u32;
+    unsafe {
+        let (k, v) = (HSTRING::from(SHARES), HSTRING::from(name));
+        RegGetValueW(HKEY_LOCAL_MACHINE, &k, &v, RRF_RT_REG_MULTI_SZ, None, None, Some(&mut n)).ok().ok()?;
+        let mut b = vec![0u16; n as usize / 2 + 2];
+        RegGetValueW(HKEY_LOCAL_MACHINE, &k, &v, RRF_RT_REG_MULTI_SZ, None, Some(b.as_mut_ptr() as _), Some(&mut n)).ok().ok()?;
+        b.split(|c| *c == 0).find_map(|s| String::from_utf16_lossy(s).strip_prefix("Path=").map(str::to_string))
+    }
+}
+/// Se dá para compartilhar esta pasta: uma daqui, e nunca um disco inteiro nem a do Windows.
+pub fn shareable(s: &str) -> Option<PathBuf> {
+    use std::path::{Component, Prefix};
+    let p = PathBuf::from(s.trim().trim_matches('"').trim_end_matches('\\'));
+    let local = matches!(p.components().next(), Some(Component::Prefix(x)) if matches!(x.kind(), Prefix::Disk(_)));
+    let win = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()).to_lowercase();
+    let low = p.to_string_lossy().to_lowercase();
+    let inside = low == win || low.starts_with(&format!("{win}\\"));
+    let up = p.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir));
+    (local && p.is_absolute() && p.parent().is_some() && !up && !inside && p.is_dir()).then_some(p)
+}
+/// Se a rede aceita este nome. Com `$` no fim ela ficaria escondida.
+pub fn share_name(s: &str) -> bool {
+    let s = s.trim();
+    !s.is_empty() && s.chars().count() <= 80 && !["pipe", "mailslot"].iter().any(|n| s.eq_ignore_ascii_case(n)) && !s.chars().any(|c| c.is_control() || r#""/\[]:|<>+=;,*?$"#.contains(c))
+}
+/// Quem pode: as contas deste computador ou da rede, com senha; nunca um convidado.
+fn grant(change: bool) -> &'static str {
+    if change { "D:(A;;0x1301bf;;;AU)" } else { "D:(A;;0x1200a9;;;AU)" }
+}
+pub fn share(name: &str, path: &str, how: &str) -> Result<()> {
+    use windows::Win32::Security::Authorization::*;
+    use windows::Win32::Security::PSECURITY_DESCRIPTOR;
+    let bad = || Error::from(E_INVALIDARG);
+    let dir = shareable(path).ok_or_else(bad)?;
+    let change = match how {
+        "ver" => false,
+        "mudar" => true,
+        _ => return Err(bad()),
+    };
+    if !share_name(name) {
+        return Err(bad());
+    }
+    let (mut n, mut p) = (HSTRING::from(name.trim()).to_vec(), HSTRING::from(dir.as_path()).to_vec());
+    n.push(0);
+    p.push(0);
+    unsafe {
+        let mut sd = PSECURITY_DESCRIPTOR::default();
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(&HSTRING::from(grant(change)), SDDL_REVISION_1, &mut sd, None)?;
+        let i = SHARE_INFO_502 { shi502_netname: PWSTR(n.as_mut_ptr()), shi502_type: STYPE_DISKTREE, shi502_max_uses: u32::MAX, shi502_path: PWSTR(p.as_mut_ptr()), shi502_security_descriptor: sd, ..Default::default() };
+        let r = NetShareAdd(None, 502, &i as *const _ as _, None);
+        let _ = LocalFree(Some(HLOCAL(sd.0)));
+        // 2118 é o "já existe" da rede, que o Windows não sabe explicar por este caminho.
+        if r == 2118 { Err(ERROR_ALREADY_EXISTS.into()) } else { WIN32_ERROR(r).ok() }
+    }
+}
+/// A pasta fica onde está; só deixa de aparecer na rede.
+pub fn unshare(name: &str) -> Result<()> {
+    if !share_name(name) {
+        return Err(E_INVALIDARG.into());
+    }
+    unsafe { WIN32_ERROR(NetShareDel(None, &HSTRING::from(name), None)).ok() }
+}
 pub fn shares() -> Result<Vec<Line>> {
     unsafe {
         let mut out = vec![];
@@ -190,7 +371,9 @@ pub fn shares() -> Result<Vec<Line>> {
                 }
             } else {
                 for s in std::slice::from_raw_parts(b as *const SHARE_INFO_1, n as usize) {
-                    push(text(s.shi1_netname.0), s.shi1_type, text(s.shi1_remark.0), String::new(), None);
+                    let n = text(s.shi1_netname.0);
+                    let at = shared_path(&n).unwrap_or_default();
+                    push(n, s.shi1_type, text(s.shi1_remark.0), at, None);
                 }
             }
             NetApiBufferFree(Some(b as _));
@@ -281,6 +464,42 @@ mod tests {
         assert_eq!(swap(a, "", "3.3.3.3 c").unwrap(), "# oi\r\n1.1.1.1 a\r\n2.2.2.2 b\r\n3.3.3.3 c\r\n");
         assert_eq!(swap(a, "9.9.9.9 z", "x"), None);
         assert_eq!(swap("", "", "3.3.3.3 c").unwrap(), "3.3.3.3 c\n");
+    }
+    #[test]
+    fn regras_novas() {
+        assert_eq!(ports("80, 443,5000-5010").as_deref(), Some("80,443,5000-5010"));
+        assert!(["", "0", "a", "80,", "70000", "90-80", "80-80", "*"].iter().all(|s| ports(s).is_none()));
+        assert!(rule_name("Jogo") && !["", " ", "ALL", "a|b", "@x"].iter().any(|s| rule_name(s)));
+        let exe = std::env::current_exe().unwrap().display().to_string();
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let d = |how, exe: &str, g| draft(how, "Exemplo", exe, g);
+            // Nada disto entra no firewall: são só os papéis preenchidos.
+            let v = d("bloquear", &exe, "").unwrap();
+            assert_eq!(v.len(), 2);
+            for r in &v {
+                assert!(r.Action().unwrap() == NET_FW_ACTION_BLOCK && r.Profiles().unwrap() == NET_FW_PROFILE2_ALL.0 && r.Enabled().unwrap().as_bool());
+                assert!(r.ApplicationName().unwrap().to_string().eq_ignore_ascii_case(&exe));
+            }
+            assert!(v[0].Direction().unwrap() == NET_FW_RULE_DIR_OUT && v[1].Direction().unwrap() == NET_FW_RULE_DIR_IN);
+            let v = d("permitir", "", "80, 443").unwrap();
+            assert_eq!(v.iter().map(|r| (r.Protocol().unwrap(), r.LocalPorts().unwrap().to_string())).collect::<Vec<_>>(), [(6, "80,443".to_string()), (17, "80,443".into())]);
+            // Numa rede pública continua fechado.
+            assert!(v.iter().all(|r| r.Profiles().unwrap() & NET_FW_PROFILE2_PUBLIC.0 == 0 && r.Direction().unwrap() == NET_FW_RULE_DIR_IN));
+            assert_eq!(d("permitir", &exe, "").unwrap().len(), 1);
+            // Abrir tudo para todos, ou fechar sem dizer quem, não existe.
+            assert!(d("permitir", "", "").is_err() && d("bloquear", "", "").is_err() && d("bloquear", "", "80").is_err() && d("bloquear", r"C:\nao\existe.exe", "").is_err() && d("outra", &exe, "").is_err());
+        }
+    }
+    #[test]
+    fn pastas_que_se_compartilham() {
+        let t = std::env::temp_dir();
+        let t = t.to_str().unwrap();
+        assert!(shareable(t).is_some() && shareable(&format!("\"{t}\"")).is_some());
+        let win = std::env::var("SystemRoot").unwrap();
+        assert!([win.as_str(), &format!("{win}\\System32"), "C:\\", "C:", "", "pasta", r"\\outro\pasta", &format!("{t}\\..")].iter().all(|s| shareable(s).is_none()));
+        assert!(share_name("Filmes de casa") && !["", "ADMIN$", "a/b", "pipe", "a:b"].iter().any(|s| share_name(s)));
+        assert!([share("a$", t, "ver"), share("a", "C:\\", "ver"), share("a", t, "tudo"), unshare("C$"), unshare("")].into_iter().all(|r| r.unwrap_err().code() == E_INVALIDARG));
     }
     #[test]
     #[ignore = "lê a rede deste computador e só diz quantos itens são"]
