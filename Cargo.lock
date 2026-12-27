@@ -350,6 +350,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-games"
+version = "1.4.0"
+dependencies = [
+ "smooth-base",
+ "smooth-compose",
+ "smooth-motion",
+ "smooth-shapes",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
 name = "smooth-info"
 version = "1.4.0"
 dependencies = [
