@@ -10,6 +10,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::*;
 use windows::core::{w, Interface, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -36,6 +37,9 @@ pub enum Do {
     Drop(usize),
     Add(String, bool),
     Like(String, bool),
+    /// Clipe ou só a música.
+    Film(bool),
+    Words(String),
 }
 impl Do {
     fn script(&self) -> String {
@@ -57,17 +61,37 @@ impl Do {
             Do::Drop(i) => format!("SM.drop({i})"),
             Do::Add(v, soon) => format!("SM.add({},{soon})", q(v)),
             Do::Like(v, on) => format!("SM.like({},{on})", q(v)),
+            Do::Film(on) => format!("SM.film({on})"),
+            Do::Words(v) => format!("SM.words({})", q(v)),
         }
     }
     /// Escondida, a página não começa a carregar uma música: nestas ordens ela precisa se achar à vista.
     fn loads(&self) -> bool {
-        matches!(self, Do::Go(_) | Do::Next | Do::Back | Do::Pick(_) | Do::Play(true))
+        matches!(self, Do::Go(_) | Do::Next | Do::Back | Do::Pick(_) | Do::Play(true) | Do::Film(_))
     }
 }
 
+/// O tamanho da página enquanto ninguém a vê.
+const SMALL: (i32, i32) = (900, 600);
+/// O lugar do vídeo na janela, em pontos da tela.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Spot {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub round: i32,
+    /// O que fica por cima dele: os quatro lados e o raio dos cantos.
+    pub cut: Option<(i32, i32, i32, i32, i32)>,
+    /// Já pode aparecer.
+    pub up: bool,
+}
 struct In {
     win: Cell<HWND>,
     ctl: RefCell<Option<ICoreWebView2Controller>>,
+    /// A janela do programa, dona da janela da página.
+    host: HWND,
+    film: Cell<Option<Spot>>,
     web: RefCell<Option<ICoreWebView2>>,
     env: RefCell<Option<ICoreWebView2Environment>>,
     tx: Sender<Say>,
@@ -115,6 +139,7 @@ impl In {
         self.turn.set(self.turn.get() + 1);
         self.ready.set(false);
         self.web.take();
+        self.film.set(None);
         if let Some(c) = self.ctl.take() {
             let _ = unsafe { c.Close() };
         }
@@ -131,10 +156,16 @@ impl In {
             let c = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst.into(), lpszClassName: w!("SmoothMusicPage"), hIcon: icon, hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
             RegisterClassW(&c);
             let k = windows::Win32::UI::HiDpi::GetDpiForSystem() as f32 / 96.0;
-            let (w, h) = if login { ((1000.0 * k) as i32, (760.0 * k) as i32) } else { (900, 600) };
+            let (w, h) = if login { ((1000.0 * k) as i32, (760.0 * k) as i32) } else { SMALL };
             let at = |n, long: i32| ((GetSystemMetrics(n) - long) / 2).max(0);
             let title = HSTRING::from(smooth_base::tr!("Entre na sua conta do Google"));
-            let win = CreateWindowExW(if login { WINDOW_EX_STYLE(0) } else { WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE }, w!("SmoothMusicPage"), &title, if login { WS_OVERLAPPEDWINDOW } else { WS_POPUP }, at(SM_CXSCREEN, w), at(SM_CYSCREEN, h), w, h, None, None, Some(inst.into()), None)?;
+            // Para tocar, uma filha escondida da janela do programa, que só aparece com o vídeo. Desligada, os cliques passam
+            // para o programa; em camada, ela tem onde desenhar mesmo dentro de uma janela que não tem.
+            let (over, style) = if login { (WINDOW_EX_STYLE(0), WS_OVERLAPPEDWINDOW) } else { (WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_NOPARENTNOTIFY, WS_CHILD | WS_DISABLED | WS_CLIPCHILDREN) };
+            let win = CreateWindowExW(over, w!("SmoothMusicPage"), &title, style, if login { at(SM_CXSCREEN, w) } else { 0 }, if login { at(SM_CYSCREEN, h) } else { 0 }, w, h, (!login).then_some(self.host), None, Some(inst.into()), None)?;
+            if !login {
+                SetLayeredWindowAttributes(win, COLORREF(0), 255, LWA_ALPHA)?;
+            }
             self.win.set(win);
             if login {
                 // Criada escondida, a página de entrada fica em branco.
@@ -167,6 +198,7 @@ impl In {
         unsafe { CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &HSTRING::from(self.dir.as_path()), &o, &done) }
     }
     fn controller(self: &Rc<Self>, turn: u32) -> windows::core::Result<()> {
+        let env = self.env.borrow().clone().ok_or(windows::core::Error::from(E_FAIL))?;
         let me = self.clone();
         let done = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(move |e, v| {
             match (e, v) {
@@ -182,7 +214,6 @@ impl In {
             }
             Ok(())
         }));
-        let env = self.env.borrow().clone().ok_or(windows::core::Error::from(E_FAIL))?;
         unsafe { env.CreateCoreWebView2Controller(self.win.get(), &done) }
     }
     fn set(self: &Rc<Self>, turn: u32, c: ICoreWebView2Controller) -> windows::core::Result<()> {
@@ -191,6 +222,11 @@ impl In {
             let web = c.CoreWebView2()?;
             *self.ctl.borrow_mut() = Some(c.clone());
             *self.web.borrow_mut() = Some(web.clone());
+            if let (false, Ok(c)) = (login, c.cast::<ICoreWebView2Controller3>()) {
+                // O tamanho já vai em pontos da tela.
+                c.SetShouldDetectMonitorScaleChanges(false)?;
+                c.SetRasterizationScale(1.0)?;
+            }
             self.fit();
             c.SetIsVisible(true)?;
             c.NotifyParentWindowPositionChanged()?;
@@ -261,7 +297,7 @@ impl In {
     }
     /// Tocando, a página pode se esconder e devolver memória.
     fn rest(&self) {
-        if self.login.get() {
+        if self.login.get() || self.film.get().is_some() {
             return;
         }
         if let Some(c) = &*self.ctl.borrow() {
@@ -282,10 +318,57 @@ impl In {
     }
 }
 impl Web {
-    pub fn new(tx: Sender<Say>, bell: impl Fn() + 'static, dir: PathBuf) -> Web {
-        let i = Rc::new(In { win: Default::default(), ctl: Default::default(), web: Default::default(), env: Default::default(), tx, bell: Box::new(bell), dir, login: Cell::new(false), ready: Cell::new(false), turn: Cell::new(0) });
+    pub fn new(host: HWND, tx: Sender<Say>, bell: impl Fn() + 'static, dir: PathBuf) -> Web {
+        let i = Rc::new(In { win: Default::default(), ctl: Default::default(), host, film: Default::default(), web: Default::default(), env: Default::default(), tx, bell: Box::new(bell), dir, login: Cell::new(false), ready: Cell::new(false), turn: Cell::new(0) });
         HERE.with(|s| *s.borrow_mut() = Some(i.clone()));
         Web(i)
+    }
+    /// Mostra o vídeo neste lugar da janela, ou volta a só tocar.
+    pub fn film(&self, to: Option<Spot>) {
+        if cfg!(debug_assertions) || !self.0.ready.get() {
+            return self.0.film.set(None);
+        }
+        let was = self.0.film.replace(to);
+        if was == to {
+            return;
+        }
+        let win = self.0.win.get();
+        match to {
+            Some(s) => unsafe {
+                let _ = SetWindowPos(win, None, s.x, s.y, s.w, s.h, SWP_NOZORDER | SWP_NOACTIVATE);
+                // Uma janela filha fica por cima do desenho: o que precisa aparecer por cima dela é recortado.
+                let all = CreateRoundRectRgn(0, 0, s.w + 1, s.h + 1, s.round * 2, s.round * 2);
+                if let Some((l, t, r, b, q)) = s.cut {
+                    let c = CreateRoundRectRgn(l - s.x, t - s.y, r - s.x + 1, b - s.y + 1, q * 2, q * 2);
+                    CombineRgn(Some(all), Some(all), Some(c), RGN_DIFF);
+                    let _ = DeleteObject(c.into());
+                }
+                SetWindowRgn(win, Some(all), true);
+                let _ = ShowWindow(win, if s.up { SW_SHOWNA } else { SW_HIDE });
+                if was.is_none() {
+                    if let Some(c) = &*self.0.ctl.borrow() {
+                        let _ = c.SetIsVisible(true);
+                    }
+                    if let Some(Ok(w)) = self.0.web.borrow().as_ref().map(|w| w.cast::<ICoreWebView2_19>()) {
+                        let _ = w.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL);
+                    }
+                }
+            },
+            None => unsafe {
+                let _ = ShowWindow(win, SW_HIDE);
+            },
+        }
+        let look = |s: Option<Spot>| s.map_or("", |s| if s.h > 900 { "hd1080" } else if s.h > 420 { "hd720" } else { "large" });
+        if look(was) != look(to) {
+            let me = self.0.clone();
+            self.0.run(&format!("SM.look('{}');0", look(to)), move |_| {
+                // Escondido, o vídeo volta a gastar pouco.
+                if me.film.get().is_none() {
+                    let _ = unsafe { SetWindowPos(me.win.get(), None, 0, 0, SMALL.0, SMALL.1, SWP_NOZORDER | SWP_NOACTIVATE) };
+                    me.rest();
+                }
+            });
+        }
     }
     /// Abre a página; com `login`, à vista, na entrada do Google.
     pub fn open(&self, login: bool) {

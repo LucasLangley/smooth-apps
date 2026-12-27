@@ -782,15 +782,17 @@ Ele liga o firewall, e mais nada: não há aqui como desligar proteção nenhuma
 
 O YouTube Music com as telas do Smooth: busca, as suas playlists, curtidas, álbuns e artistas, a fila e um tocador embaixo, com o fundo na cor da capa. As teclas de música do teclado funcionam, e a música aparece na barra do Smooth.
 
-Quem toca é a página oficial do YouTube Music, com a sua conta, numa janela que nunca aparece e sem carregar as imagens dela. Por isso o que você ouve entra no seu histórico, e sem o Premium os anúncios tocam como na página. Precisa do WebView2, que já vem no Windows 11.
+Quem toca é a página oficial do YouTube Music, com a sua conta, escondida e sem carregar as imagens dela; só o vídeo aparece, quando você o liga. Por isso o que você ouve entra no seu histórico, e sem o Premium os anúncios tocam como na página. Precisa do WebView2, que já vem no Windows 11.
 
 - Para entrar, use **Entrar com o Google**: a senha é digitada na janela do próprio Google, e o programa não a vê. A entrada fica em `%LOCALAPPDATA%\Smooth Music`. **Sair da conta**, no menu de três pontos, apaga ela dali.
 - Clique com o botão direito numa música para tocar a seguir, pôr na fila, começar uma rádio, curtir ou abrir o álbum e o artista.
-- Clique na capa, embaixo, para ver a fila.
+- Clique na capa, embaixo, para ver a música em tela grande. Ao lado ficam **A seguir**, com a fila, e **Letra**.
+- Em cima da capa, escolha entre **Só música** e **Vídeo**. Com o vídeo, F11 ou dois cliques nele abrem a tela cheia. A troca entre a música e o clipe dela é do YouTube Music e só existe para quem tem o Premium; sem ele, dá para ver os vídeos que você mesmo tocar. O vídeo usa mais memória, e em **Só música** a imagem dele vem na menor qualidade.
+- A **Letra** acompanha a música, verso a verso, e um clique no verso leva até ele. Ela vem do [LRCLIB](https://lrclib.net), que recebe só o nome da música, o artista e a duração. Quando não há letra com tempo lá, aparece a do YouTube Music, parada. A barra do Smooth também mostra o verso, se a letra estiver ligada nela.
 - Enquanto você digita aparecem só sugestões; a busca é feita com Enter.
 - Fechar a janela para a música.
 
-O Google pode mudar a página sem avisar, e aí alguma parte pode parar até uma versão nova. Não há letras nem músicas baixadas. O programa não é do Google nem do YouTube.
+O Google pode mudar a página sem avisar, e aí alguma parte pode parar até uma versão nova. Não há músicas baixadas. O programa não é do Google nem do YouTube.
 
 | Tecla | O que faz |
 |---|---|
@@ -798,6 +800,8 @@ O Google pode mudar a página sem avisar, e aí alguma parte pode parar até uma
 | Ctrl+←, Ctrl+→ | anterior, próxima |
 | ←, → | 5 segundos para trás, para a frente |
 | M | sem som |
+| L | letra |
+| F, F11 | tela cheia, com o vídeo |
 | Ctrl+F | busca |
 | Alt+←, Esc | volta |
 | F5 | atualiza a página |

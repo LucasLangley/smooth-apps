@@ -3,27 +3,31 @@
 mod data;
 mod fake;
 mod keys;
+mod lyrics;
 mod pics;
 mod web;
 
 use data::{list_of, quote, Item, Page, Say};
 use keys::{Keys, Press};
+use lyrics::Words;
 use pics::Pics;
 use smooth_base::field::{Did, Field};
 use smooth_base::menu::{Item as Entry, Row};
 use smooth_base::shell::{self, About, Desk, Program, Reply, Tone, Ui, BAR, MINE, PAD};
 use smooth_base::win::{self, Ev};
 use smooth_base::{ops, style, tr};
-use smooth_compose::glass::{fade, scale};
-use smooth_compose::{Align, Gfx, Layer, Painter};
+use smooth_compose::glass::{fade, scale, ui_color};
+use smooth_compose::{Align, Gfx, Layer, Painter, TextStyle};
 use smooth_shapes::color::Color;
 use smooth_shapes::{rect, Rect};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
-use web::{Do, Web};
+use web::{Do, Spot, Web};
 use windows::core::*;
+use windows::UI::Composition::{RectangleClip, SpriteVisual};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_numerics::{Vector2, Vector3};
 
@@ -33,6 +37,10 @@ const TYPED: usize = MINE + 2;
 const REST: usize = MINE + 3;
 const PICS: usize = MINE + 4;
 const TIDY: usize = MINE + 5;
+/// A hora do próximo verso, a de mostrar o vídeo e a de esconder os botões na tela cheia.
+const LINE: usize = MINE + 6;
+const FILM: usize = MINE + 7;
+const IDLE: usize = MINE + 8;
 const FOOT: f32 = 96.0;
 const SIDE: f32 = 220.0;
 const ROW: f32 = 56.0;
@@ -67,6 +75,13 @@ enum Act {
     Repeat,
     Like,
     Stage,
+    /// A fila ou a letra: pelo rodapé, e pelas abas da tela.
+    Side(bool),
+    Tab(bool),
+    /// Clipe ou só a música.
+    Clip(bool),
+    Full,
+    Verse(usize),
     Track(usize),
     Singer,
     More,
@@ -108,6 +123,28 @@ enum Cell {
     Card(usize, usize),
     Hint(usize),
     Track(usize),
+    Verse(usize),
+    /// Um recado antes da letra, e de quem ela é, no fim.
+    Note,
+    From,
+}
+/// Os lugares da tela do que está tocando.
+struct Spots {
+    /// A capa, ou o vídeo.
+    art: Option<Rect>,
+    /// Música ou vídeo.
+    pick: Rect,
+    /// A seguir ou letra.
+    tabs: Rect,
+    list: Rect,
+}
+#[derive(Default)]
+enum Lyric {
+    #[default]
+    None,
+    Wait,
+    Got(Words),
+    Nothing,
 }
 #[derive(PartialEq)]
 enum Net {
@@ -118,6 +155,9 @@ enum Net {
 struct Stage {
     mood: Layer,
     cover: Layer,
+    /// O fundo preto do vídeo; por cima dele vai a janela da página.
+    black: SpriteVisual,
+    clip: RectangleClip,
     /// De que capa são, para não refazer à toa.
     shown: (String, bool),
 }
@@ -146,6 +186,24 @@ struct Music {
     on: bool,
     wait: bool,
     ad: bool,
+    /// O que toca agora tem imagem de vídeo.
+    film: bool,
+    /// A pessoa prefere os clipes.
+    clip: bool,
+    /// Desde quando o vídeo está pedido: até a página se arrumar, fica o fundo preto.
+    since: Option<Instant>,
+    /// Ao lado, a letra em vez da fila.
+    wordy: bool,
+    /// A letra, e de que música.
+    words: (String, Lyric),
+    verse: Option<usize>,
+    /// As alturas dos versos, para esta música e esta largura.
+    highs: RefCell<(String, f32, Vec<f32>)>,
+    /// Quando a pessoa rolou a letra, e quando fomos nós.
+    hand: Option<Instant>,
+    led: Instant,
+    seek_words: Box<dyn Fn(String, String, Vec<String>, f64)>,
+    moved: Instant,
     spot: (f64, Instant),
     len: f64,
     repeat: u8,
@@ -161,12 +219,17 @@ struct Music {
 }
 
 fn stage(d: &Desk<Music>) -> Result<Stage> {
-    let s = Stage { mood: d.gfx.layer()?, cover: d.gfx.layer()?, shown: Default::default() };
+    let c = &d.gfx.compositor;
+    let s = Stage { mood: d.gfx.layer()?, cover: d.gfx.layer()?, black: c.CreateSpriteVisual()?, clip: c.CreateRectangleClip()?, shown: Default::default() };
+    s.black.SetBrush(&c.CreateColorBrushWithColor(ui_color(Color::BLACK))?)?;
+    s.black.SetClip(&s.clip)?;
+    s.black.SetIsVisible(false)?;
     s.mood.visual.SetOpacity(0.0)?;
     s.cover.visual.SetIsVisible(false)?;
     for l in [&s.mood, &s.cover] {
         d.back.Children()?.InsertAtTop(&l.visual)?;
     }
+    d.back.Children()?.InsertAtTop(&s.black)?;
     Ok(s)
 }
 fn time(s: f64) -> String {
@@ -217,16 +280,41 @@ impl Music {
         let x = self.side(size).map_or(PAD, |s| s.right() + PAD);
         rect(x, BAR, size.0 - PAD - x, (size.1 - BAR - FOOT - PAD).max(10.0))
     }
-    /// Na tela do que está tocando: a capa grande e onde vai a fila.
-    fn halves(&self, size: (f32, f32)) -> (Option<Rect>, Rect) {
+    /// Se é o vídeo que aparece no lugar da capa.
+    fn filming(&self) -> bool {
+        self.clip && self.film && self.now().is_some()
+    }
+    fn staged(&self) -> bool {
+        self.view().what == What::Stage
+    }
+    /// Os lugares da tela do que está tocando.
+    fn spots(&self, size: (f32, f32)) -> Spots {
+        let film = self.filming();
+        if win::is_full() {
+            let none = rect(0.0, 0.0, 0.0, 0.0);
+            return Spots { art: Some(rect(0.0, 0.0, size.0, size.1)), pick: none, tabs: none, list: none };
+        }
         let m = self.main(size);
         if m.w < 560.0 {
-            return (None, m);
+            let half = (m.w - 8.0) / 2.0;
+            let art = film.then(|| rect(m.x, m.y + 44.0, m.w, (m.w * 9.0 / 16.0).min(m.h * 0.5)));
+            let y = art.map_or(m.y + 42.0, |a| a.bottom() + 8.0);
+            return Spots { art, pick: rect(m.x, m.y, half, 34.0), tabs: rect(m.x + half + 8.0, m.y, half, 34.0), list: rect(m.x, y, m.w, m.bottom() - y) };
         }
         let list = (m.w * 0.44).clamp(280.0, 420.0);
         let left = rect(m.x, m.y, m.w - list - PAD, m.h);
-        let n = (left.w - 60.0).min(left.h - 130.0).clamp(80.0, 460.0);
-        (Some(rect(left.cx() - n / 2.0, left.y + ((left.h - n - 76.0) / 2.0).max(6.0), n, n)), rect(m.right() - list, m.y, list, m.h))
+        let room = left.h - 34.0 - 16.0 - 76.0;
+        let (w, h) = if film {
+            let w = (left.w - 24.0).min((room - 8.0) * 16.0 / 9.0).clamp(140.0, 1280.0);
+            (w, w * 9.0 / 16.0)
+        } else {
+            let n = (left.w - 60.0).min(room - 8.0).clamp(80.0, 460.0);
+            (n, n)
+        };
+        // O seletor fica parado, na altura das abas; quem muda de tamanho embaixo é a imagem.
+        let y = left.y + 50.0 + ((room - h) / 2.0).max(0.0);
+        let x = m.right() - list;
+        Spots { art: Some(rect(left.cx() - w / 2.0, y, w, h)), pick: rect(left.cx() - 110.0, left.y, 220.0, 34.0), tabs: rect(x, m.y, list - 12.0, 34.0), list: rect(x, m.y + 42.0, list, m.h - 42.0) }
     }
     fn foot(&self, size: (f32, f32)) -> Rect {
         rect(PAD, size.1 - FOOT - PAD * 0.4, size.0 - PAD * 2.0, FOOT)
@@ -239,7 +327,7 @@ impl Music {
     }
     fn loud(&self, size: (f32, f32)) -> Rect {
         let f = self.foot(size);
-        rect(f.right() - 170.0, f.y + 36.0, 104.0, 24.0)
+        rect(f.right() - 206.0, f.y + 36.0, 104.0, 24.0)
     }
     /// Os espaços da tela aberta, de cima para baixo, e a altura toda.
     fn lay(&self, w: f32, measure: impl Fn(&str) -> f32) -> (Vec<(Rect, Cell)>, f32) {
@@ -247,6 +335,26 @@ impl Music {
         let w = w - 12.0;
         let mut out = vec![];
         let mut y = 4.0;
+        if v.what == What::Stage && self.wordy {
+            let Lyric::Got(l) = &self.words.1 else { return (out, y) };
+            if l.timed && !self.follows(l) && self.len > 0.0 && !self.ad {
+                out.push((rect(0.0, y, w, 44.0), Cell::Note));
+                y += 50.0;
+            }
+            let mut high = self.highs.borrow_mut();
+            if (high.0.as_str(), high.1, high.2.len()) != (self.words.0.as_str(), w, l.lines.len()) {
+                let (size, weight, gap) = if l.timed { (20.0, 700, 14.0) } else { (15.5, 500, 5.0) };
+                let all = l.lines.iter().map(|s| if s.1.is_empty() { if l.timed { 40.0 } else { 16.0 } } else { self.gfx.shared.measure(&s.1, size, weight, Some(w - 24.0)).1.ceil() + gap }).collect();
+                *high = (self.words.0.clone(), w, all);
+            }
+            for (i, h) in high.2.iter().enumerate() {
+                out.push((rect(0.0, y, w, *h), Cell::Verse(i)));
+                y += h;
+            }
+            out.push((rect(0.0, y + 10.0, w, 24.0), Cell::From));
+            // Espaço para o último verso também ficar no meio.
+            return (out, y + if l.timed { 160.0 } else { 44.0 });
+        }
         if v.what == What::Stage {
             for i in 0..self.queue.len() {
                 out.push((rect(0.0, y, w, ROW - 2.0), Cell::Track(i)));
@@ -347,6 +455,9 @@ impl Music {
         self.show(d, false)
     }
     fn back(&mut self, d: &mut Desk<Self>) -> Result<()> {
+        if win::is_full() {
+            return self.go_full(d, false);
+        }
         if self.views.len() < 2 {
             return Ok(());
         }
@@ -414,6 +525,80 @@ impl Music {
             self.web.send(Do::Seek(to));
         }
     }
+    // ---- a letra ---------------------------------------------------------------------------
+
+    fn follows(&self, l: &Words) -> bool {
+        !self.ad && l.follows(self.len)
+    }
+    /// Pede a letra desta música, só quando ela vai aparecer.
+    fn want_words(&mut self, d: &mut Desk<Self>) {
+        if !self.wordy || !self.staged() {
+            return d.stop(LINE);
+        }
+        let Some(i) = self.now().cloned() else { return };
+        if self.words.0 != i.video {
+            self.words = (i.video.clone(), Lyric::Wait);
+            (self.verse, self.hand) = (None, None);
+            self.led = Instant::now();
+            d.jump(0.0);
+            if cfg!(debug_assertions) {
+                let _ = self.heard(d, Say::Found(i.video.clone(), fake::words(&i.video)));
+            } else {
+                (self.seek_words)(i.video.clone(), i.title.clone(), i.who.clone(), i.secs());
+            }
+        }
+        self.sing(d);
+    }
+    /// Acende o verso da vez, leva a lista até ele e marca a hora do próximo.
+    fn sing(&mut self, d: &mut Desk<Self>) {
+        d.stop(LINE);
+        let t = self.position() + 0.15;
+        let (at, wait) = match &self.words.1 {
+            Lyric::Got(l) if self.wordy && self.staged() && self.follows(l) => (l.at(t), l.wait(t)),
+            _ => (None, None),
+        };
+        if let (Some(s), true, true) = (wait, self.on && !self.wait, win::seen(d.hwnd)) {
+            d.timer(LINE, (s * 1000.0) as u32 + 15);
+        }
+        if at != std::mem::replace(&mut self.verse, at) {
+            d.paint();
+            if self.hand.is_none_or(|h| h.elapsed().as_secs() >= 4) {
+                self.lead(d, false);
+            }
+        }
+    }
+    fn lead(&mut self, d: &mut Desk<Self>, now: bool) {
+        let (Some(n), Some((r, _))) = (self.verse, self.body(d.size)) else { return };
+        let Some(c) = self.lay(r.w, |_| 0.0).0.into_iter().find(|c| matches!(c.1, Cell::Verse(i) if i == n)) else { return };
+        let y = (c.0.y - r.h * 0.36).max(0.0);
+        (self.led, self.hand) = (Instant::now(), None);
+        if now {
+            d.jump(y);
+        } else {
+            let _ = d.scroll_to(y, d.theme.motion.sink());
+        }
+    }
+    /// Mudou o que está ao lado: a fila começa na música da vez, a letra no verso da vez.
+    fn turn(&mut self, d: &mut Desk<Self>) {
+        self.led = Instant::now();
+        if self.wordy {
+            self.want_words(d);
+            self.lead(d, true);
+        } else if let Some(i) = self.at {
+            d.jump((i as f32 * ROW - 120.0).max(0.0));
+        }
+        d.paint();
+    }
+    fn go_full(&mut self, d: &mut Desk<Self>, on: bool) -> Result<()> {
+        if on == win::is_full() || (on && !(self.staged() && self.filming())) {
+            return Ok(());
+        }
+        win::full(d.hwnd, on);
+        self.moved = Instant::now();
+        d.conceal(false)?;
+        if on { d.timer(IDLE, 600) } else { d.stop(IDLE) }
+        self.show(d, false)
+    }
     /// Conta ao Windows o que toca, quando muda.
     fn tell(&mut self) {
         let Some(k) = &self.keys else { return };
@@ -423,7 +608,12 @@ impl Music {
                 self.told = s;
             }
         }
-        let _ = k.state(self.on, self.position(), self.len);
+        // Num anúncio, a duração continua sendo a da música: é por ela que a barra acha a letra.
+        let (at, len) = match self.now() {
+            Some(i) if self.ad && i.secs() > 0.0 => (0.0, i.secs()),
+            _ => (self.position(), self.len),
+        };
+        let _ = k.state(self.on, at, len);
     }
 
     // ---- o que se move ---------------------------------------------------------------------
@@ -431,7 +621,29 @@ impl Music {
     fn show(&mut self, d: &mut Desk<Self>, fresh: bool) -> Result<()> {
         let (k, m) = (d.k, d.theme.motion);
         d.paint();
-        let big = if self.view().what == What::Stage { self.halves(d.size).0 } else { None };
+        let art = if self.staged() { self.spots(d.size).art } else { None };
+        let film = art.filter(|_| self.filming());
+        if film.is_none() && win::is_full() {
+            // Acabou o vídeo: não há o que ver na tela toda.
+            return self.go_full(d, false);
+        }
+        let big = art.filter(|_| film.is_none());
+        let s = &self.stage;
+        s.black.SetIsVisible(film.is_some())?;
+        if let Some(a) = film {
+            let a = a.scale(k);
+            s.black.SetOffset(Vector3 { X: a.x.round(), Y: a.y.round(), Z: 0.0 })?;
+            s.black.SetSize(Vector2 { X: a.w, Y: a.h })?;
+            s.clip.SetRight(a.w)?;
+            s.clip.SetBottom(a.h)?;
+            let q = if win::is_full() { 0.0 } else { 16.0 * k };
+            let q = Vector2 { X: q, Y: q };
+            s.clip.SetTopLeftRadius(q)?;
+            s.clip.SetTopRightRadius(q)?;
+            s.clip.SetBottomLeftRadius(q)?;
+            s.clip.SetBottomRightRadius(q)?;
+        }
+        self.watch(d);
         let v = &self.stage.cover.visual;
         v.SetIsVisible(big.is_some())?;
         let Some(url) = self.now().map(|i| i.pic.clone()) else {
@@ -470,6 +682,36 @@ impl Music {
         Ok(())
     }
 
+    /// Pede a imagem do vídeo à página só enquanto alguém a vê.
+    fn watch(&mut self, d: &Desk<Self>) {
+        let a = self.spots(d.size).art.filter(|_| self.staged() && self.filming() && win::seen(d.hwnd)).map(|a| a.scale(d.k));
+        let Some(a) = a else {
+            self.since = None;
+            self.web.film(None);
+            return;
+        };
+        if self.since.is_none() {
+            self.since = Some(Instant::now());
+            d.timer(FILM, 500);
+        }
+        let full = win::is_full();
+        let cut = match d.over() {
+            Some(r) => Some((r, 14.0)),
+            None if full && !d.hidden => Some((self.foot(d.size), 18.0)),
+            None => None,
+        };
+        let px = |v: f32| (v * d.k).round() as i32;
+        self.web.film(Some(Spot {
+            x: a.x.round() as i32,
+            y: a.y.round() as i32,
+            w: a.w.round() as i32,
+            h: a.h.round() as i32,
+            round: if full { 0 } else { px(16.0) },
+            cut: cut.map(|(r, q)| (px(r.x), px(r.y), px(r.right()), px(r.bottom()), px(q))),
+            up: self.since.is_some_and(|t| t.elapsed().as_millis() >= 450),
+        }));
+    }
+
     // ---- o que a página conta --------------------------------------------------------------
 
     fn heard(&mut self, d: &mut Desk<Self>, s: Say) -> Result<()> {
@@ -485,6 +727,7 @@ impl Music {
                 self.net = Net::Ready(on);
                 self.falls = 0;
                 self.send_volume();
+                self.web.send(Do::Film(self.clip));
                 if on {
                     self.web.send(Do::Browse(MY_LISTS, PLACES[2].0.into(), String::new()));
                 }
@@ -537,15 +780,24 @@ impl Music {
                 self.show(d, false)?;
             }
             Say::At { at, repeat, mix } => {
+                let was = self.now().map(|i| i.video.clone());
                 (self.at, self.repeat, self.mix) = (at, repeat, mix);
+                if let Some(s) = self.now().filter(|i| Some(&i.video) != was.as_ref()).map(|i| i.secs()) {
+                    // Outra música: até a página contar, vale o que a fila diz dela.
+                    if s > 0.0 {
+                        (self.len, self.spot, self.film) = (s, (0.0, Instant::now()), false);
+                    }
+                }
                 self.show(d, false)?;
+                self.want_words(d);
                 self.tell();
             }
             Say::Like(v, on) => {
                 self.loved.insert(v, on);
             }
-            Say::State { on, wait, at, len, video, ad } => {
-                let was = self.on;
+            Say::State { on, wait, at, len, video, film, ad } => {
+                let (was, seen) = (self.on, self.filming());
+                self.film = film;
                 (self.on, self.wait, self.len, self.ad) = (on, wait, len, ad);
                 self.spot = (at, Instant::now());
                 self.video = video;
@@ -553,8 +805,27 @@ impl Music {
                     let v = &self.stage.cover.visual;
                     scale(v, None, if on { 1.0 } else { 0.95 }, d.theme.motion.bounce(), Duration::ZERO)?;
                 }
+                if seen != self.filming() {
+                    self.show(d, false)?;
+                }
                 self.tell();
+                self.sing(d);
             }
+            Say::Found(v, w) if v == self.words.0 => match w {
+                Some(w) => {
+                    self.words.1 = Lyric::Got(w);
+                    self.verse = None;
+                    d.jump(0.0);
+                    self.sing(d);
+                    self.lead(d, true);
+                }
+                None => self.web.send(Do::Words(v)),
+            },
+            Say::Words(v, w, from) if v == self.words.0 => {
+                self.words.1 = Words::plain(&w, &from).map_or(Lyric::Nothing, Lyric::Got);
+                d.jump(0.0);
+            }
+            Say::Found(..) | Say::Words(..) => {}
             Say::Run => self.wait = false,
             Say::Added(soon) => d.say(if soon { tr!("Vai tocar a seguir") } else { tr!("No fim da fila") }),
         }
@@ -725,7 +996,12 @@ impl Music {
     fn draw_foot(&self, p: &mut Painter, ui: &mut Ui<Act>, k: f32) {
         let pal = ui.pal;
         let f = self.foot(ui.size);
-        ui.card(p, f);
+        if win::is_full() {
+            p.fill(f, 18.0, pal.solid.alpha(0.9));
+            p.stroke(f, 18.0, 1.0, pal.line);
+        } else {
+            ui.card(p, f);
+        }
         let t = self.track(ui.size);
         let song = self.now();
         // O que toca.
@@ -781,7 +1057,12 @@ impl Music {
             ui.icon(p, rect(l.x - 44.0, l.y - 5.0, 34.0, 34.0), g, false, tr!("Sem som (M)"), Act::Mute);
             ui.slider(p, l, if self.mute { 0.0 } else { self.volume }, Act::Volume);
         }
-        ui.icon(p, rect(f.right() - 48.0, l.y - 5.0, 34.0, 34.0), '\u{EA37}', self.view().what == What::Stage, tr!("Tocando agora e a fila"), Act::Stage);
+        if win::is_full() {
+            return ui.icon(p, rect(f.right() - 48.0, l.y - 5.0, 34.0, 34.0), '\u{E73F}', false, tr!("Sair da tela cheia (Esc)"), Act::Full);
+        }
+        let on = self.staged();
+        ui.icon(p, rect(f.right() - 84.0, l.y - 5.0, 34.0, 34.0), '\u{ED1E}', on && self.wordy, tr!("Letra (L)"), Act::Side(true));
+        ui.icon(p, rect(f.right() - 48.0, l.y - 5.0, 34.0, 34.0), '\u{EA37}', on && !self.wordy, tr!("Tocando agora e a fila"), Act::Side(false));
     }
     /// O recado no meio da tela, quando não há o que listar.
     fn word(&self) -> Option<(char, String, String, bool)> {
@@ -866,7 +1147,7 @@ fn blank(p: &Painter, r: Rect, radius: f32, a: Color, ink: Color) {
 
 impl Program for Music {
     type Act = Act;
-    const ABOUT: About = About { class: "SmoothMusic", name: "Música", folder: "Smooth Music", icon: '\u{E8D6}', size: (1120.0, 740.0), min: (560.0, 440.0) };
+    const ABOUT: About = About { class: if cfg!(feature = "teste") { "SmoothMusicTeste" } else { "SmoothMusic" }, name: "Música", folder: "Smooth Music", icon: '\u{E8D6}', size: (1120.0, 740.0), min: (560.0, 440.0) };
 
     fn new(d: &mut Desk<Self>) -> Result<Self> {
         let (tx, news) = channel();
@@ -880,11 +1161,18 @@ impl Program for Music {
         .ok();
         let dir = shell::folder(Self::ABOUT.folder).unwrap_or_default().join("pagina");
         let mut s = Music {
-            web: Web::new(tx, bell.clone(), dir),
+            web: Web::new(d.hwnd, tx.clone(), bell.clone(), dir),
             news,
             keys,
             presses,
-            pics: Pics::new(bell),
+            pics: Pics::new(bell.clone()),
+            seek_words: Box::new(move |v, title, who, len| {
+                let (tx, bell) = (tx.clone(), bell.clone());
+                std::thread::spawn(move || {
+                    let _ = tx.send(Say::Found(v, lyrics::ask(&title, &who, len)));
+                    bell();
+                });
+            }),
             stage: stage(d)?,
             net: Net::Opening(Instant::now()),
             falls: 0,
@@ -903,6 +1191,16 @@ impl Program for Music {
             on: false,
             wait: false,
             ad: false,
+            film: false,
+            clip: d.saved("video") == Some("1"),
+            since: None,
+            wordy: d.saved("letra") == Some("1"),
+            words: Default::default(),
+            verse: None,
+            highs: Default::default(),
+            hand: None,
+            led: Instant::now(),
+            moved: Instant::now(),
             spot: (0.0, Instant::now()),
             len: 0.0,
             repeat: 0,
@@ -921,7 +1219,7 @@ impl Program for Music {
         Ok(s)
     }
     fn keep(&self) -> Vec<(&'static str, String)> {
-        vec![("volume", format!("{:.2}", self.volume)), ("mudo", (self.mute as u8).to_string())]
+        vec![("volume", format!("{:.2}", self.volume)), ("mudo", (self.mute as u8).to_string()), ("video", (self.clip as u8).to_string()), ("letra", (self.wordy as u8).to_string())]
     }
     fn closing(&mut self, _d: &mut Desk<Self>) -> bool {
         self.web.close();
@@ -938,6 +1236,9 @@ impl Program for Music {
         let pal = ui.pal;
         let k = p.scale;
         let m = self.main(ui.size);
+        if win::is_full() {
+            return self.draw_foot(p, ui, k);
+        }
         // A barra: voltar, a busca e as opções.
         let x = ui.bar.right() - 34.0;
         ui.icon(p, rect(x, 11.0, 34.0, 34.0), '\u{E712}', false, tr!("Mais opções"), Act::More);
@@ -974,8 +1275,29 @@ impl Program for Music {
                 ui.button(p, rect(m.cx() - 80.0, y + 120.0, 160.0, 38.0), tr!("Tentar de novo"), Tone::Accent, Act::Again);
             }
         } else if self.view().what == What::Stage {
-            if let ((Some(c), _), Some(i)) = (self.halves(ui.size), self.now()) {
-                let w = c.w.max(240.0) + 40.0;
+            let s = self.spots(ui.size);
+            ui.choice(p, s.tabs, &[(tr!("A seguir"), Act::Tab(false)), (tr!("Letra"), Act::Tab(true))], self.wordy as usize);
+            if let Some(i) = self.now() {
+                let film = self.filming();
+                let b = rect(s.pick.x, s.pick.y, s.pick.w - if film && m.w < 560.0 { 42.0 } else { 0.0 }, s.pick.h);
+                if i.films > 0 {
+                    ui.choice(p, b, &[(tr!("Só música"), Act::Clip(false)), (tr!("Vídeo"), Act::Clip(true))], self.clip as usize);
+                } else {
+                    p.fill(b, 11.0, pal.well.alpha(pal.well.a * 0.6));
+                    p.text(tr!("Sem vídeo para esta música"), b, style(12.5, 500, pal.faint, Align::Center));
+                }
+                if film {
+                    ui.icon(p, rect(b.right() + 8.0, b.y, 34.0, 34.0), '\u{E740}', false, tr!("Tela cheia (F11)"), Act::Full);
+                }
+            }
+            if self.wordy && !matches!(self.words.1, Lyric::Got(_)) {
+                let l = s.list;
+                let t = if matches!(self.words.1, Lyric::Nothing) { tr!("Ninguém escreveu a letra desta música ainda") } else { tr!("Procurando a letra…") };
+                p.icon('\u{ED1E}', rect(l.x, l.cy() - 60.0, l.w, 40.0), 28.0, pal.faint);
+                p.text(t, rect(l.x + 20.0, l.cy() - 10.0, l.w - 40.0, 44.0), TextStyle { wrap: true, ..style(13.5, 500, pal.dim, Align::Center) });
+            }
+            if let (Some(c), Some(i), true) = (s.art, self.now(), m.w >= 560.0) {
+                let w = c.w.clamp(240.0, 520.0) + 40.0;
                 let q = rect(c.cx() - w / 2.0, c.bottom() + 18.0, w, 30.0);
                 p.text(&i.title, q, style(20.0, 700, pal.text, Align::Center));
                 p.text(&i.sub, rect(q.x, q.y + 31.0, w, 20.0), style(13.5, 450, pal.dim, Align::Center));
@@ -984,10 +1306,10 @@ impl Program for Music {
         self.draw_foot(p, ui, k);
     }
     fn body(&mut self, size: (f32, f32)) -> Option<(Rect, f32)> {
-        if self.word().is_some() {
+        if win::is_full() || self.word().is_some() || (self.staged() && self.wordy && !matches!(self.words.1, Lyric::Got(_))) {
             return None;
         }
-        let r = if self.view().what == What::Stage { self.halves(size).1 } else { self.main(size) };
+        let r = if self.staged() { self.spots(size).list } else { self.main(size) };
         let tall = self.lay(r.w, |s| self.gfx.shared.measure(s, 12.5, 550, None).0).1;
         (r.h > 30.0).then_some((r, tall))
     }
@@ -1031,6 +1353,31 @@ impl Program for Music {
                 Cell::Row(n, i) => self.draw_row(p, ui, r, &page.parts[n].items[i], i, Act::Item(n, i), k),
                 Cell::Card(n, i) => self.draw_card(p, ui, r, &page.parts[n].items[i], (n, i), k),
                 Cell::Track(i) => self.draw_row(p, ui, r, &self.queue[i], i, Act::Track(i), k),
+                Cell::Verse(i) => {
+                    let Lyric::Got(l) = &self.words.1 else { continue };
+                    let q = rect(r.x + 12.0, r.y, r.w - 24.0, r.h);
+                    if !l.timed {
+                        p.text(&l.lines[i].1, q, TextStyle { wrap: true, ..style(15.5, 500, pal.text, Align::Left) });
+                        continue;
+                    }
+                    let follows = self.follows(l);
+                    let c = if self.verse == Some(i) || !follows { pal.text } else { pal.text.alpha(pal.text.a * 0.38) };
+                    if l.lines[i].1.is_empty() {
+                        p.text("♪", q, style(18.0, 600, c, Align::Left));
+                    } else {
+                        p.text(&l.lines[i].1, rect(q.x, r.y + 6.0, q.w, r.h - 8.0), TextStyle { wrap: true, ..style(20.0, 700, c, Align::Left) });
+                    }
+                    if follows {
+                        ui.round(r, 12.0, Act::Verse(i));
+                    }
+                }
+                Cell::Note => p.text(tr!("O vídeo tem outra duração, então a letra não acompanha."), rect(r.x + 12.0, r.y + 4.0, r.w - 24.0, r.h), TextStyle { wrap: true, ..style(12.5, 450, pal.dim, Align::Left) }),
+                Cell::From => {
+                    if let Lyric::Got(l) = &self.words.1 {
+                        let s = if l.from == "LRCLIB" { tr!("Letra do LRCLIB").to_string() } else { l.from.clone() };
+                        p.text(&s, rect(r.x + 12.0, r.y, r.w - 24.0, r.h), style(11.5, 450, pal.dim, Align::Left));
+                    }
+                }
                 Cell::Hint(i) => {
                     p.icon('\u{E721}', rect(r.x + 10.0, r.y, 24.0, r.h), 13.0, pal.dim);
                     p.text(&self.hints[i], rect(r.x + 46.0, r.y, r.w - 56.0, r.h), style(14.0, 500, pal.text, Align::Left));
@@ -1134,9 +1481,39 @@ impl Program for Music {
                     return self.back(d);
                 }
                 self.enter(d, What::Stage)?;
-                if let Some(i) = self.at {
-                    d.jump((i as f32 * ROW - 120.0).max(0.0));
+                self.turn(d);
+            }
+            Act::Side(w) => {
+                if self.staged() && self.wordy == w {
+                    return self.back(d);
                 }
+                self.wordy = w;
+                if !self.staged() {
+                    return self.act(d, Act::Stage);
+                }
+                self.turn(d);
+            }
+            Act::Tab(w) => {
+                if self.wordy != w {
+                    self.wordy = w;
+                    self.turn(d);
+                }
+            }
+            Act::Clip(on) => {
+                if self.clip != on {
+                    self.clip = on;
+                    self.web.send(Do::Film(on));
+                    d.timer(REST, 8000);
+                    return self.show(d, false);
+                }
+            }
+            Act::Full => return self.go_full(d, !win::is_full()),
+            Act::Verse(i) => {
+                let Lyric::Got(l) = &self.words.1 else { return Ok(()) };
+                let t = l.lines.get(i).map_or(0.0, |l| l.0);
+                self.hand = None;
+                self.jump(t);
+                self.sing(d);
             }
             Act::Track(i) => {
                 if Some(i) == self.at { self.toggle() } else { self.web.send(Do::Pick(i)) }
@@ -1245,8 +1622,14 @@ impl Program for Music {
         match e {
             Ev::Timer(TICK) => {
                 // Escondido ou parado, não há o que redesenhar.
-                if win::seen(d.hwnd) && (self.on || matches!(self.net, Net::Opening(_))) {
+                let bare = win::is_full() && self.moved.elapsed().as_millis() > 2600;
+                if win::seen(d.hwnd) && !bare && (self.on || matches!(self.net, Net::Opening(_))) {
                     d.paint();
+                }
+                // Minimizada, a janela não precisa da imagem; de volta, precisa.
+                self.watch(d);
+                if self.wordy && self.staged() {
+                    self.sing(d);
                 }
                 Ok(())
             }
@@ -1287,9 +1670,38 @@ impl Program for Music {
                 self.gfx.trim();
                 Ok(())
             }
+            Ev::Timer(LINE) => {
+                self.sing(d);
+                Ok(())
+            }
+            Ev::Timer(FILM) => {
+                d.stop(FILM);
+                self.watch(d);
+                Ok(())
+            }
+            Ev::Timer(IDLE) => {
+                if !win::is_full() {
+                    d.stop(IDLE);
+                    return d.conceal(false);
+                }
+                let over = d.mouse.is_some_and(|m| self.foot(d.size).contains(m.0, m.1));
+                if self.moved.elapsed().as_millis() > 2500 && self.on && !over && !d.busy() {
+                    d.conceal(true)?;
+                    self.watch(d);
+                }
+                Ok(())
+            }
+            Ev::Move(..) => {
+                self.moved = Instant::now();
+                if win::is_full() && d.hidden {
+                    d.conceal(false)?;
+                    self.watch(d);
+                }
+                Ok(())
+            }
             Ev::Timer(REST) => {
                 d.stop(REST);
-                if !self.on && !self.wait {
+                if !self.wait {
                     self.web.rest();
                 }
                 Ok(())
@@ -1314,7 +1726,14 @@ impl Program for Music {
                 self.more(d);
                 Ok(())
             }
+            Ev::Covered => {
+                self.watch(d);
+                Ok(())
+            }
             Ev::Scrolled => {
+                if self.led.elapsed().as_millis() > 60 {
+                    self.hand = Some(Instant::now());
+                }
                 self.more(d);
                 Ok(())
             }
@@ -1329,6 +1748,10 @@ impl Program for Music {
                 self.field.mark_all();
                 d.paint();
                 Ok(())
+            }
+            Ev::Double(x, y) if self.staged() && self.filming() && self.spots(d.size).art.is_some_and(|a| a.contains(x as f32 / d.k, y as f32 / d.k)) => {
+                let on = !win::is_full();
+                self.go_full(d, on)
             }
             Ev::Menu(x, y) => {
                 let at = (x as f32 / d.k, y as f32 / d.k);
@@ -1411,6 +1834,9 @@ impl Program for Music {
                         self.jump(t);
                     }
                     VK_M => return self.act(d, Act::Mute),
+                    VK_L => return self.act(d, Act::Side(true)),
+                    VK_F11 | VK_F => return self.act(d, Act::Full),
+                    VK_ESCAPE if win::is_full() => return self.go_full(d, false),
                     VK_F5 => return self.act(d, Act::Again),
                     VK_ESCAPE | VK_BACK => return self.back(d),
                     VK_DOWN | VK_UP | VK_NEXT | VK_PRIOR | VK_HOME | VK_END => {

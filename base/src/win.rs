@@ -38,6 +38,8 @@ pub enum Ev {
     Side(bool),
     /// O conteúdo rolou; `Desk::unrolled` diz onde está.
     Scrolled,
+    /// Abriu ou fechou um menu ou uma pergunta; `Desk::over` diz onde.
+    Covered,
     /// Quanto girou, e onde está o ponteiro.
     Wheel(i32, i32, i32),
     Key(u16),

@@ -1,4 +1,5 @@
 //! O que a página conta, já em Rust.
+use super::lyrics::Words;
 use windows::core::HSTRING;
 use windows::Data::Json::{JsonArray, JsonObject, JsonValueType};
 
@@ -21,8 +22,16 @@ pub struct Item {
     pub off: bool,
     pub liked: bool,
     pub card: bool,
+    /// Os artistas, um a um.
+    pub who: Vec<String>,
+    /// 2: há a música e o clipe. 1: só o vídeo. 0: só a música.
+    pub films: u8,
 }
 impl Item {
+    /// A duração escrita, em segundos.
+    pub fn secs(&self) -> f64 {
+        self.len.split(':').try_fold(0u32, |a, p| Some(a.checked_mul(60)? + p.trim().parse::<u32>().ok()?)).unwrap_or(0) as f64
+    }
     pub fn round(&self) -> bool {
         self.kind.contains("ARTIST") || self.kind.contains("USER_CHANNEL")
     }
@@ -65,7 +74,11 @@ pub enum Say {
     Queue(Vec<Item>),
     At { at: Option<usize>, repeat: u8, mix: bool },
     Like(String, bool),
-    State { on: bool, wait: bool, at: f64, len: f64, video: String, ad: bool },
+    State { on: bool, wait: bool, at: f64, len: f64, video: String, film: bool, ad: bool },
+    /// A letra sem tempos que a página tem, e de quem é.
+    Words(String, String, String),
+    /// O que o LRCLIB respondeu sobre esta música.
+    Found(String, Option<Words>),
     /// A música começou mesmo a andar.
     Run,
     Added(bool),
@@ -115,6 +128,8 @@ fn item(o: &JsonObject) -> Item {
         off: num(o, "x") > 0.0,
         liked: num(o, "l") > 0.0,
         card: num(o, "c") > 0.0,
+        who: s("by").lines().map(str::to_string).collect(),
+        films: num(o, "f") as u8,
     }
 }
 pub fn read(json: &str) -> Option<Say> {
@@ -146,7 +161,8 @@ pub fn read(json: &str) -> Option<Say> {
         "queue" => Say::Queue(each(&o, "it", item)),
         "at" => Say::At { at: (num(&o, "at") >= 0.0).then(|| num(&o, "at") as usize), repeat: num(&o, "rep") as u8, mix: yes("mix") },
         "like" => Say::Like(text(&o, "v"), yes("on")),
-        "st" => Say::State { on: yes("on"), wait: yes("wait"), at: num(&o, "c"), len: num(&o, "d"), video: text(&o, "v"), ad: yes("ad") },
+        "st" => Say::State { on: yes("on"), wait: yes("wait"), at: num(&o, "c"), len: num(&o, "d"), video: text(&o, "v"), film: yes("f"), ad: yes("ad") },
+        "words" => Say::Words(text(&o, "v"), text(&o, "w"), text(&o, "src")),
         "run" => Say::Run,
         "added" => Say::Added(yes("soon")),
         "ready" => Say::Ready(yes("in")),
@@ -194,6 +210,9 @@ mod tests {
             assert!(read(s).is_none(), "{s}");
         }
         assert_eq!(list_of("lixo"), None);
+        for (s, n) in [("3:20", 200.0), ("1:00:05", 3605.0), ("", 0.0), ("x", 0.0)] {
+            assert_eq!(Item { len: s.into(), ..Default::default() }.secs(), n);
+        }
     }
     #[test]
     fn texto_nao_escapa_das_aspas() {

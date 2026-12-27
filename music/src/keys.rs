@@ -1,5 +1,6 @@
 //! As teclas de música do teclado, o painel do Windows e a barra do Smooth.
 use super::data::Item;
+use super::lyrics::{bare, together};
 use super::pics::sized;
 use windows::core::*;
 use windows::Foundation::{TimeSpan, TypedEventHandler, Uri};
@@ -47,13 +48,14 @@ impl Keys {
         Ok(Keys(c))
     }
     pub fn song(&self, i: &Item) -> Result<()> {
-        self.0.SetIsEnabled(!cfg!(debug_assertions))?;
+        self.0.SetIsEnabled(!cfg!(any(debug_assertions, feature = "teste")))?;
         let u = self.0.DisplayUpdater()?;
         u.ClearAll()?;
         u.SetType(MediaPlaybackType::Music)?;
         let m = u.MusicProperties()?;
-        m.SetTitle(&HSTRING::from(&i.title))?;
-        m.SetArtist(&HSTRING::from(&i.sub))?;
+        // Escritos como nos outros tocadores: é por eles que a barra do Smooth acha a letra.
+        m.SetTitle(&HSTRING::from(bare(&i.title)))?;
+        m.SetArtist(&HSTRING::from(if i.who.is_empty() { i.sub.clone() } else { together(&i.who) }))?;
         if i.pic.starts_with("https://") {
             u.SetThumbnail(&RandomAccessStreamReference::CreateFromUri(&Uri::CreateUri(&HSTRING::from(sized(&i.pic, 300)))?)?)?;
         }

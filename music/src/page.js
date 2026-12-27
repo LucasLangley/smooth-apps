@@ -117,7 +117,17 @@
   // ---- fila e estado ----
   const inner = i => { const w = i.playlistPanelVideoWrapperRenderer; return w ? w.primaryRenderer.playlistPanelVideoRenderer : i.playlistPanelVideoRenderer; };
   const store = () => { const q = app() && app().queue; return q && q.store && typeof q.store.getState === 'function' ? q.store : q && q.store && q.store.store; };
-  const track = r => ({ t: text(r.title), s: text(r.shortBylineText), i: pic(r.thumbnail), v: r.videoId || '', d: text(r.lengthText), l: liked(r.menu), ...links(r.longBylineText && r.longBylineText.runs) });
+  // Os artistas, um a um: os pedaços entre eles são só "," e "e".
+  const names = r => ((r.shortBylineText || {}).runs || []).map(x => x.text.trim()).filter(x => x && !/^([,&•]|e|and|y|x|feat\.?)$/i.test(x)).join('\n');
+  const sort = r => r && first(r.navigationEndpoint, 'musicVideoType') || '';
+  const isClip = s => !!s && !/_ATV$/.test(s);
+  // 2: há a música e o clipe. 1: só o vídeo. 0: só a música.
+  const films = i => {
+    const w = i.playlistPanelVideoWrapperRenderer, r = inner(i);
+    if (w && (w.counterpart || []).length) return 2;
+    return isClip(sort(r)) ? 1 : 0;
+  };
+  const track = (r, i) => ({ by: names(r), f: films(i), t: text(r.title), s: text(r.shortBylineText), i: pic(r.thumbnail), v: r.videoId || '', d: text(r.lengthText), l: liked(r.menu), ...links(r.longBylineText && r.longBylineText.runs) });
   // A música e o clipe dela são dois vídeos na mesma linha da fila.
   const ids = i => {
     const w = i.playlistPanelVideoWrapperRenderer, all = w ? [w.primaryRenderer, ...(w.counterpart || []).map(c => c.counterpartRenderer)] : [i];
@@ -125,13 +135,13 @@
   };
   let was = {}, tapped = false, fix = null, begun = '', settled = '', loud = null;
   const raw = i => { const s = store(), q = s && s.getState().queue; return q && (i < q.items.length ? q.items[i] : (q.automixItems || [])[i - q.items.length]); };
-  const list = q => q.items.concat(q.automixItems || []).map(inner);
+  const list = q => q.items.concat(q.automixItems || []);
   const queue = () => {
     const s = store(); if (!s) return;
     const q = s.getState().queue;
     if (q.items !== was.items || q.automixItems !== was.auto) {
       was.items = q.items; was.auto = q.automixItems;
-      post({ k: 'queue', it: list(q).map(r => r ? track(r) : { t: '' }) });
+      post({ k: 'queue', it: list(q).map(i => { const r = inner(i); return r ? track(r, i) : { t: '' }; }) });
     }
     // Às vezes a página marca a primeira da fila e toca outra: vale a que toca.
     const v = current(), sel = q.selectedItemIndex;
@@ -158,11 +168,43 @@
     const now = v + (on ? 1 : 0);
     if (now !== was.like) { was.like = now; post({ k: 'like', v, on: on ? 1 : 0 }); }
   };
+  // Música ou clipe: aperta o botão da página, que sabe trocar de um para o outro no mesmo ponto.
+  let film = null, tried = '', look = '';
+  const aim = () => {
+    const av = $('ytmusic-av-toggle'), v = current(); if (film === null || !av || !v || tried === v) return;
+    if ((av.playbackMode === 'OMV_PREFERRED') === film) return;
+    tried = v;
+    const b = av.querySelector(film ? '.video-button' : '.song-button'); if (b) b.click();
+  };
+  const quality = () => {
+    const a = api(); if (!a || !a.setPlaybackQualityRange) return;
+    const now = a.getPlaybackQuality ? a.getPlaybackQuality() : '';
+    if (look ? now !== look : !/^(tiny|small)$/.test(now)) a.setPlaybackQualityRange(look || 'small', look || 'small');
+  };
+  const isFilm = () => { const a = api(), r = a && a.getPlayerResponse && a.getPlayerResponse(); return isClip(r && r.videoDetails && r.videoDetails.musicVideoType); };
+  // Só o vídeo à vista, do tamanho da página: os botões são os do programa.
+  const dress = on => {
+    let s = document.getElementById('sm-film');
+    if (!s) {
+      s = document.createElement('style'); s.id = 'sm-film';
+      s.textContent = `html.sm-film, html.sm-film body { background: #000 !important; overflow: hidden !important; }
+html.sm-film body, html.sm-film body * { visibility: hidden !important; transition: none !important; animation: none !important; }
+html.sm-film .sm-up { transform: none !important; translate: none !important; scale: none !important; backdrop-filter: none !important; container-type: normal !important; contain: none !important; overflow: visible !important; opacity: 1 !important; filter: none !important; perspective: none !important; will-change: auto !important; clip-path: none !important; display: block !important; }
+html.sm-film #movie_player { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; z-index: 2147483647 !important; background: #000 !important; }
+html.sm-film #movie_player, html.sm-film #movie_player .html5-video-container, html.sm-film #movie_player video { visibility: visible !important; opacity: 1 !important; }
+html.sm-film #movie_player .html5-video-container { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important; }
+html.sm-film #movie_player video { position: absolute !important; left: 0 !important; top: 0 !important; width: 100% !important; height: 100% !important; object-fit: contain !important; transform: none !important; display: block !important; }`;
+      document.documentElement.appendChild(s);
+    }
+    document.querySelectorAll('.sm-up').forEach(e => e.classList.remove('sm-up'));
+    if (on) for (let e = $('#movie_player'); e && (e = e.parentElement) && e !== document.body;) e.classList.add('sm-up');
+    document.documentElement.classList.toggle('sm-film', on);
+  };
   const current = () => { const d = api() && api().getVideoData && api().getVideoData(); return d && d.video_id || ''; };
   const state = () => {
     const v = $('video'); if (!v) return;
     const d = isFinite(v.duration) ? v.duration : 0;
-    post({ k: 'st', on: !v.paused && !v.ended ? 1 : 0, wait: v.readyState < 3 && !v.paused ? 1 : 0, c: v.currentTime, d, v: current(), ad: $('.ad-showing') ? 1 : 0 });
+    post({ k: 'st', on: !v.paused && !v.ended ? 1 : 0, wait: v.readyState < 3 && !v.paused ? 1 : 0, c: v.currentTime, d, v: current(), f: isFilm() ? 1 : 0, ad: $('.ad-showing') ? 1 : 0 });
   };
   for (const e of ['play', 'pause', 'playing', 'waiting', 'seeked', 'durationchange', 'ended', 'emptied'])
     document.addEventListener(e, x => { if (x.target.tagName === 'VIDEO') { state(); hook(); queue(); } }, true);
@@ -181,8 +223,8 @@
     const v = x.target; if (v.tagName !== 'VIDEO' || !v.currentTime) return;
     const n = current(), a = api();
     if (n !== begun) {
-      begun = n; volume(); state(); queue();
-      if (a.setPlaybackQualityRange && !/^(tiny|small)$/.test(a.getPlaybackQuality ? a.getPlaybackQuality() : '')) a.setPlaybackQualityRange('small', 'small');
+      begun = n; volume(); state(); queue(); quality(); aim();
+      if (look) dress(true);
     }
     if (was.knew !== n) like();
     // Mudar a qualidade recarrega o vídeo; a página só pode se esconder depois disso.
@@ -201,6 +243,14 @@
     play: on => { here(); want = on; const a = api(); if (a && a.playVideo) on ? a.playVideo() : a.pauseVideo(); },
     seek: t => { here(); const a = api(); if (a && a.seekTo) a.seekTo(t, true); },
     volume: v => { loud = v; volume(); },
+    film: on => { here(); film = on; tried = ''; aim(); },
+    // Com o vídeo à vista vem a imagem boa; sem ele, a menor que houver.
+    look: q => { look = q; dress(!!q); quality(); },
+    words: v => app().networkManager.fetch('/next', { videoId: v, isAudioOnly: true })
+      .then(r => (first(r, 'tabs', 14) || []).map(t => first(t, 'browseId')).find(b => /^MPLY/.test(b || '')))
+      .then(b => b ? app().networkManager.fetch('/browse', { browseId: b }) : null)
+      .then(r => { const d = r && first(r, 'musicDescriptionShelfRenderer', 14); post({ k: 'words', v, w: d ? text(d.description) : '', src: d ? text(d.footer) : '' }); })
+      .catch(() => post({ k: 'words', v, w: '', src: '' })),
     next: () => { here(); want = true; bar().querySelector('.next-button').click(); },
     back: () => { here(); want = true; bar().querySelector('.previous-button').click(); },
     repeat: () => { here(); bar().onRepeatButtonClick(); },

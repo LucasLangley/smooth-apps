@@ -1,5 +1,6 @@
 //! Dados inventados: os programas de teste nunca abrem a página nem mostram a conta de ninguém.
 use super::data::quote;
+use super::lyrics::Words;
 use super::web::Do;
 use smooth_base::pic::Image;
 use std::cell::RefCell;
@@ -39,16 +40,26 @@ struct Now {
     rep: u8,
     mix: u8,
     n: usize,
+    film: bool,
 }
-thread_local!(static NOW: RefCell<Now> = RefCell::new(Now { at: 2, on: false, c: 71.0, since: std::time::Instant::now(), rep: 0, mix: 0, n: 40 }));
+thread_local!(static NOW: RefCell<Now> = RefCell::new(Now { at: 2, on: false, c: 71.0, since: std::time::Instant::now(), rep: 0, mix: 0, n: 40, film: false }));
 
 fn clock(s: u32) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
+fn films(i: usize) -> u8 {
+    [0, 1, 2][i % 3]
+}
+/// Versos inventados: uma música com tempos, uma sem, uma sem letra.
+const VERSES: [&str; 13] = ["O trem das seis e pouco nunca chega às seis", "Mas eu espero na mesma cadeira", "Com o café esfriando devagar", "", "Tem gente que corre, tem gente que lê", "Tem gente que só olha para o relógio e para a porta da estação", "E eu contando as janelas acesas", "", "Volta, volta, estação", "Guarda um lugar do lado da janela", "Que hoje eu não tenho pressa", "Volta, volta, estação", ""];
+pub fn words(v: &str) -> Option<Words> {
+    let i: usize = v.strip_prefix('v')?.parse().ok()?;
+    (i % 3 == 2).then(|| Words { lines: (0..39).map(|n| (12.0 + n as f64 * 5.5, VERSES[n % 13].to_string())).collect(), timed: true, from: "LRCLIB".into(), len: SONGS[i % SONGS.len()].3 as f64 })
+}
 fn song(i: usize, list: &str) -> String {
     let (t, a, al, s) = SONGS[i % SONGS.len()];
     let e = quote(&format!("{{\"watchEndpoint\":{{\"videoId\":\"v{i}\",\"playlistId\":\"{list}\",\"index\":{i}}}}}"));
-    format!(r#"{{"t":"{t}","s":"{a}","s2":"{al}","i":"cor:{}","v":"v{i}","e":{e},"d":"{}","ar":"UC{i}","al":"MPRE{i}","l":{}}}"#, i % SONGS.len(), clock(s), (i % 5 == 0) as u8)
+    format!(r#"{{"t":"{t}","s":"{a}","s2":"{al}","i":"cor:{}","v":"v{i}","e":{e},"d":"{}","ar":"UC{i}","al":"MPRE{i}","by":"{a}","f":{},"l":{}}}"#, i % SONGS.len(), clock(s), films(i), (i % 5 == 0) as u8)
 }
 fn card(t: &str, s: &str, i: usize, b: &str, kind: &str) -> String {
     let e = quote(&format!("{{\"watchPlaylistEndpoint\":{{\"playlistId\":\"PL{i}\"}}}}"));
@@ -82,7 +93,7 @@ fn state() -> Vec<String> {
         let len = SONGS[n.at % SONGS.len()].3;
         vec![
             format!(r#"{{"k":"at","at":{},"rep":{},"mix":{}}}"#, n.at, n.rep, n.mix),
-            format!(r#"{{"k":"st","on":{},"wait":0,"c":{},"d":{len},"v":"v{}","ad":0}}"#, n.on as u8, n.c, n.at),
+            format!(r#"{{"k":"st","on":{},"wait":0,"c":{},"d":{len},"v":"v{}","f":{},"ad":0}}"#, n.on as u8, n.c, n.at, (films(n.at) == 1 || films(n.at) == 2 && n.film) as u8),
             format!(r#"{{"k":"like","v":"v{}","on":{}}}"#, n.at, (n.at % 5 == 0) as u8),
         ]
     })
@@ -109,7 +120,7 @@ pub fn answer(a: &Do) -> Vec<String> {
                     let c = chips(&["Energia", "Relaxar", "Treino", "Foco", "Festa", "No caminho"], p);
                     let quick = (0..12).map(|i| card(SONGS[i].0, SONGS[i].1, i, "", "")).collect();
                     let mut v = vec![page(*id, "null", &[part("Ouvir de novo", quick), part("Suas playlists", lists(9)), part("Álbuns para você", albums())], &c, "")];
-                    if *id == 1 {
+                    if *id == 3 {
                         v.push(queue());
                         v.extend(state());
                     }
@@ -176,6 +187,14 @@ pub fn answer(a: &Do) -> Vec<String> {
         }
         Do::Add(_, soon) => vec![format!(r#"{{"k":"added","soon":{}}}"#, *soon as u8)],
         Do::Like(v, on) => vec![format!(r#"{{"k":"like","v":"{v}","on":{}}}"#, *on as u8)],
+        Do::Film(on) => {
+            NOW.with(|n| n.borrow_mut().film = *on);
+            state()
+        }
+        Do::Words(v) => {
+            let one = v.trim_start_matches('v').parse().is_ok_and(|i: usize| i % 3 == 1);
+            vec![format!(r#"{{"k":"words","v":"{v}","w":{},"src":"Fonte: Musixmatch"}}"#, quote(&if one { VERSES.join("\n") } else { String::new() }))]
+        }
         Do::Volume(..) => vec![],
     }
 }

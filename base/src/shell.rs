@@ -332,6 +332,8 @@ pub struct Desk<P: Program> {
     mid: ContainerVisual,
     /// O desenho está escondido, com `conceal`.
     pub hidden: bool,
+    /// O que `over` dizia da última vez que o programa soube.
+    covered: Option<Rect>,
     face: Face<P::Act>,
     inner: Face<P::Act>,
     hold: ContainerVisual,
@@ -473,6 +475,7 @@ impl<P: Program> Desk<P> {
             root,
             mid: q.mid,
             hidden: false,
+            covered: None,
             face: q.face,
             inner: q.inner,
             hold: q.hold,
@@ -579,6 +582,10 @@ impl<P: Program> Desk<P> {
             let v = ask(h);
             Box::new(move |p, d| then(p, d, v))
         }));
+    }
+    /// O que o menu aberto cobre, ou a janela toda, com uma pergunta à vista.
+    pub fn over(&self) -> Option<Rect> {
+        self.ask.as_ref().map(|_| rect(0.0, 0.0, self.size.0, self.size.1)).or(self.menu.as_ref().map(|m| m.r))
     }
     pub fn busy(&self) -> bool {
         self.menu.is_some() || self.ask.is_some()
@@ -1158,6 +1165,10 @@ impl<P: Program> Drive for Host<P> {
             let to = self.d.scroll.target();
             if std::mem::replace(&mut self.d.told, to) != to {
                 let _ = self.app.event(&mut self.d, Ev::Scrolled);
+            }
+            let over = self.d.over();
+            if std::mem::replace(&mut self.d.covered, over) != over {
+                let _ = self.app.event(&mut self.d, Ev::Covered);
             }
             if std::mem::take(&mut self.d.store) {
                 self.save();

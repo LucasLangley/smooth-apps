@@ -193,7 +193,7 @@ FFF0 FFFF Especiais
 13000 1342F Hieróglifos egípcios
 1B000 1B0FF Kana suplementar
 1D000 1D0FF Música bizantina
-1D100 1D1FF Música
+1D100 1D1FF Símbolos musicais
 1D200 1D24F Música grega antiga
 1D300 1D35F Tai Xuan Jing
 1D360 1D37F Varetas de contar
