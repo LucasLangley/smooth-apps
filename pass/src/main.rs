@@ -1,15 +1,14 @@
 //! O cofre de senhas: contas, cartões e anotações num arquivo cifrado que nunca sai do computador.
 #![windows_subsystem = "windows"]
-mod area;
 mod code;
 mod hello;
 mod item;
 mod safe;
 
-use area::Area;
 use code::{Otp, Recipe};
 use item::{Item as Entry, Kind, CODE, NAME, NOTE, PARTS, PASS, SITE, USER};
 use safe::{Oops, Safe, Secret};
+use smooth_base::area::Area;
 use smooth_base::field::{Did, Field};
 use smooth_base::menu::{Item, Row};
 use smooth_base::shell::{self, About, Desk, Program, Reply, Tone, Ui, BAR, MINE, PAD};

@@ -242,6 +242,20 @@ impl Shared {
     }
 }
 impl Para {
+    /// Makes these stretches bold; the rows may break elsewhere after this.
+    pub fn heavy(&mut self, parts: &[(usize, usize)]) {
+        unsafe {
+            for (a, b) in parts {
+                let _ = self.layout.SetFontWeight(DWRITE_FONT_WEIGHT_BOLD, DWRITE_TEXT_RANGE { startPosition: *a as u32, length: b.saturating_sub(*a) as u32 });
+            }
+            let mut m = DWRITE_TEXT_METRICS::default();
+            if self.layout.GetMetrics(&mut m).is_ok() {
+                let row = self.height / self.rows as f32;
+                self.rows = m.lineCount.max(1) as usize;
+                self.height = self.rows as f32 * row;
+            }
+        }
+    }
     /// The place in the text nearest to a point.
     pub fn at(&self, x: f32, y: f32) -> usize {
         unsafe {
@@ -485,6 +499,14 @@ impl<'a> Painter<'a> {
         }
         let Some(b) = self.brush(col) else { return };
         unsafe { self.dc.DrawTextLayout(v2(x, y), &l.layout, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) }
+    }
+    /// The same paragraph again, only where these boxes are: a stretch in another colour.
+    pub fn para_in(&mut self, l: &Para, x: f32, y: f32, boxes: &[Rect], col: Color) {
+        for b in boxes {
+            self.clip(rect(x + b.x, y + b.y, b.w, b.h));
+            self.para(l, x, y, col);
+            self.unclip();
+        }
     }
     /// A line through these points, with round ends and corners.
     pub fn line(&self, points: &[(f32, f32)], width: f32, col: Color) {

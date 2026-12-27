@@ -1,5 +1,5 @@
 //! Um texto de várias linhas que se edita: as anotações. O conteúdo é um `Field` com quebras.
-use smooth_base::field::Field;
+use crate::field::Field;
 use smooth_compose::painter::{Para, Type};
 use smooth_compose::Painter;
 use smooth_shapes::color::Palette;
@@ -15,6 +15,11 @@ pub struct Area {
     room: Rect,
     para: Option<Para>,
     kind: Option<Type>,
+    /// O texto e a largura com que as linhas foram quebradas.
+    made: (String, f32),
+    /// De onde até onde, em unidades de UTF-16: negritos, e os links com a sua cor.
+    bold: Vec<(usize, usize)>,
+    links: Vec<(usize, usize)>,
 }
 /// Lugares em letras para lugares em UTF-16, e de volta.
 fn units(f: &Field, n: usize) -> usize {
@@ -29,13 +34,24 @@ fn letters(f: &Field, n: usize) -> usize {
     .count()
 }
 impl Area {
+    /// Só para ler: com negritos e links.
+    pub fn page(bold: Vec<(usize, usize)>, links: Vec<(usize, usize)>) -> Area {
+        Area { bold, links, ..Area::default() }
+    }
     /// Devolve onde pisca o cursor, se ele está à vista.
     pub fn draw(&mut self, p: &mut Painter, pal: &Palette, r: Rect, f: &Field, edit: bool) -> Option<Rect> {
         if self.kind.is_none() {
             self.kind = p.shared().kind("", 13.0, 450, true, ROW).ok();
         }
         self.room = r;
-        self.para = self.kind.as_ref().and_then(|k| p.shared().para(k, &f.string(), r.w, 0.0).ok());
+        let text = f.string();
+        if self.para.is_none() || self.made.1 != r.w || self.made.0 != text {
+            self.para = self.kind.as_ref().and_then(|k| p.shared().para(k, &text, r.w, 0.0).ok());
+            if let Some(p) = self.para.as_mut().filter(|_| !self.bold.is_empty()) {
+                p.heavy(&self.bold);
+            }
+            self.made = (text, r.w);
+        }
         let para = self.para.as_ref()?;
         let (x, y) = para.spot(units(f, f.caret));
         if std::mem::take(&mut self.follow) {
@@ -44,15 +60,35 @@ impl Area {
         self.top = self.top.clamp(0.0, (para.height - r.h).max(0.0));
         p.clip(r.inset(-2.0, 0.0));
         let (a, b) = f.span();
-        if a != b && edit {
+        if a != b {
             for q in para.boxes(units(f, a), units(f, b)) {
                 p.fill(rect(r.x + q.x, r.y - self.top + q.y, q.w.max(3.0), q.h), 3.0, pal.accent.alpha(0.38));
             }
         }
         p.para(para, r.x, r.y - self.top, pal.text);
+        for (a, b) in &self.links {
+            let v = para.boxes(*a, *b);
+            p.para_in(para, r.x, r.y - self.top, &v, pal.accent);
+            for q in v {
+                p.fill(rect(r.x + q.x, r.y - self.top + q.y + ROW * 0.86, q.w, 1.0), 0.0, pal.accent.alpha(0.5));
+            }
+        }
         p.unclip();
         let c = rect(r.x + x, r.y - self.top + y + 1.0, 1.4, 18.0);
-        (c.y >= r.y - 2.0 && c.bottom() <= r.bottom() + 2.0).then_some(c)
+        (edit && c.y >= r.y - 2.0 && c.bottom() <= r.bottom() + 2.0).then_some(c)
+    }
+    /// O link debaixo deste ponto.
+    pub fn link(&self, (x, y): (f32, f32)) -> Option<usize> {
+        let p = self.para.as_ref().filter(|_| self.room.contains(x, y))?;
+        let (x, y) = (x - self.room.x, y - self.room.y + self.top);
+        self.links.iter().position(|(a, b)| p.boxes(*a, *b).iter().any(|q| q.contains(x, y)))
+    }
+    pub fn room(&self) -> Rect {
+        self.room
+    }
+    /// Quanto do texto não cabe, e onde se está.
+    pub fn slack(&self) -> (f32, f32) {
+        (self.para.as_ref().map_or(0.0, |p| p.height - self.room.h).max(0.0), self.top)
     }
     pub fn at(&self, (x, y): (f32, f32), f: &Field) -> usize {
         self.para.as_ref().map_or(0, |p| letters(f, p.at(x - self.room.x, y - self.room.y + self.top)))

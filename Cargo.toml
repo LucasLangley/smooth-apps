@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = [".", "base", "ask", "dialog", "photos", "tasks", "calc", "notes", "clock", "snip", "play", "voice", "paint", "term", "sets", "disk", "zip", "emoji", "find", "zones", "pdf", "send", "desk", "update", "look", "rename", "clip", "pass", "vendor/*"]
+members = [".", "base", "ask", "dialog", "photos", "tasks", "calc", "notes", "clock", "snip", "play", "voice", "paint", "term", "sets", "disk", "zip", "emoji", "find", "zones", "pdf", "send", "desk", "update", "look", "rename", "clip", "pass", "mail", "vendor/*"]
 
 [workspace.package]
 version = "0.6.0"
@@ -29,7 +29,7 @@ features = [
   "Devices", "Devices_Bluetooth", "Devices_Enumeration", "Devices_Radios", "Globalization", "Graphics_Imaging", "Media", "Media_Core", "Media_Editing", "Media_MediaProperties", "Media_Transcoding", "Media_Ocr", "Media_Playback", "Storage", "Storage_FileProperties", "Storage_Streams",
   "Win32_Devices", "Win32_Devices_Display", "Win32_Devices_FunctionDiscovery", "Win32_Media", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_Media_KernelStreaming", "Win32_Media_MediaFoundation", "Win32_Media_Multimedia",
   "Win32_NetworkManagement_WiFi", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Power", "Win32_UI_Accessibility",
-  "Networking", "Networking_Sockets", "Security", "Security_Credentials", "Win32_System_RemoteDesktop",
+  "Security", "Security_Credentials", "Win32_Security_Authentication_Identity", "Win32_Security_Credentials", "Win32_System_RemoteDesktop",
   "Win32_Foundation", "Win32_Globalization", "Win32_Security",
   "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11",
   "Win32_Graphics_DirectComposition", "Win32_Graphics_DirectWrite", "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging", "Win32_Graphics_Printing", "Win32_Storage_Xps", "Win32_UI_Controls_Dialogs",
