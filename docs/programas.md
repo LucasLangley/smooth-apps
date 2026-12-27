@@ -166,14 +166,14 @@ Os ajustes do Windows em treze páginas. Digitar já procura. O que não é feit
 | Aparência | tema, cor de destaque, efeitos, papel de parede e os ícones da área de trabalho, como a Lixeira |
 | Programas, Inicialização | desinstalar, também os da Microsoft Store; o que abre com o Windows, seja só para você, para todos ou da Microsoft Store |
 | Energia | tempos, plano, o que fazem os botões e a tampa, e as opções avançadas do plano (disco, USB, processador, placas) |
-| Mouse e teclado | velocidade, rolagem, tamanho e cor do ponteiro, repetição, correção ao digitar e reprodução automática |
+| Mouse e teclado | velocidade, rolagem, tamanho, cor e desenhos do ponteiro (os do Windows, os de um pacote que você baixou ou um por um), repetição, correção ao digitar e reprodução automática |
 | Avisos | quem pode avisar e por quanto tempo |
 | Privacidade | quem pode usar câmera, microfone, localização, contatos, pastas e mais, com a última vez que cada programa usou |
 | Data e região | fuso, hora pela internet ou à mão, país, formatos e teclados |
-| Acessibilidade | teclas de aderência, filtragem e alternância, os atalhos que as ligam, cursor de texto e barras de rolagem |
+| Acessibilidade | teclas de aderência, filtragem e alternância, os atalhos que as ligam, cursor de texto, nitidez das letras (ClearType) e barras de rolagem |
 | Sistema | nome do computador, discos, encaixe das janelas e arquivos |
 
-Mudar resolução, orientação ou o uso de várias telas pede confirmação e volta sozinho em 15 segundos. O brilho só aparece em monitores que aceitam ajuste pelo cabo. DNS, endereço fixo, nome do computador, a hora e o que abre para todos os usuários pedem a permissão do Windows. As VPNs são as mesmas que o Windows mostra: IKEv2, SSTP e L2TP com chave, com usuário e senha, que o Windows guarda cifrada se você quiser. As que usam certificado ou cartão continuam na tela do Windows. Os programas que não vieram da Microsoft Store têm uma permissão só, para todos juntos: é assim que o Windows faz. Desinstalar um programa comum abre o desinstalador dele.
+Mudar resolução, orientação ou o uso de várias telas pede confirmação e volta sozinho em 15 segundos. O brilho só aparece em monitores que aceitam ajuste pelo cabo. DNS, endereço fixo, nome do computador, a hora e o que abre para todos os usuários pedem a permissão do Windows. As VPNs são as mesmas que o Windows mostra: IKEv2, SSTP e L2TP com chave, com usuário e senha, que o Windows guarda cifrada se você quiser. As que usam certificado ou cartão continuam na tela do Windows. Os programas que não vieram da Microsoft Store têm uma permissão só, para todos juntos: é assim que o Windows faz. Desinstalar um programa comum abre o desinstalador dele. Dos pacotes de ponteiros só se copiam os desenhos: nada que venha neles é executado.
 
 ## Smooth PDF
 
@@ -633,7 +633,7 @@ Abra ou solte um arquivo .ttf, .otf ou .ttc para ver antes de instalar. A instal
 
 ## Smooth Lens
 
-A lupa do Windows, para a tela inteira ou só em volta do ponteiro. Aumenta aos poucos, pode seguir também o lugar onde você escreve e troca as cores (invertidas, cinza ou cinza invertido). Com o Smooth ajustado, `Win +` e `Win −` funcionam com ela.
+A lupa do Windows, para a tela inteira ou só em volta do ponteiro. Aumenta aos poucos, pode seguir também o lugar onde você escreve e troca as cores (invertidas, cinza ou cinza invertido). Para quem tem daltonismo, três filtros separam as cores que se confundem: vermelho, verde ou azul. Com o Smooth ajustado, `Win +` e `Win −` funcionam com ela.
 
 | Tecla, de qualquer lugar | O que faz |
 |---|---|

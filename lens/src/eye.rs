@@ -20,11 +20,43 @@ pub enum Tint {
     Turned,
     Gray,
     GrayTurned,
+    /// Para quem confunde cores: o que se perde numa passa para as que se veem.
+    Red,
+    Green,
+    Blue,
 }
+/// Como vê quem não tem cada tipo de cone (Machado, Oliveira e Fernandes, 2009). Linha: a cor que
+/// se vê. Coluna: a que chega.
+const CONES: [[[f32; 3]; 3]; 3] = [
+    [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+    [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]],
+    [[1.255528, -0.076749, -0.178779], [-0.078411, 0.930809, 0.147602], [0.004733, 0.691367, 0.303900]],
+];
 impl Tint {
-    pub const ALL: [Tint; 4] = [Tint::Plain, Tint::Turned, Tint::Gray, Tint::GrayTurned];
+    pub const ALL: [Tint; 7] = [Tint::Plain, Tint::Turned, Tint::Gray, Tint::GrayTurned, Tint::Red, Tint::Green, Tint::Blue];
+    /// Qual tabela de `CONES` este filtro compensa.
+    fn lack(self) -> Option<usize> {
+        [Tint::Red, Tint::Green, Tint::Blue].iter().position(|t| *t == self)
+    }
+    /// A cor original mais o que a pessoa não veria dela, somado nas cores que ela vê.
+    fn mend(n: usize) -> [f32; 25] {
+        let share: [[f32; 3]; 3] = if n == 2 { [[1.0, 0.0, 0.7], [0.0, 1.0, 0.7], [0.0; 3]] } else { [[0.0; 3], [0.7, 1.0, 0.0], [0.7, 0.0, 1.0]] };
+        let one = |a: usize, b: usize| (a == b) as u8 as f32;
+        let mut m = [0.0; 25];
+        for i in 0..3 {
+            for o in 0..3 {
+                m[i * 5 + o] = one(i, o) + (0..3).map(|k| share[o][k] * (one(k, i) - CONES[n][k][i])).sum::<f32>();
+            }
+        }
+        m[18] = 1.0;
+        m[24] = 1.0;
+        m
+    }
     /// Linha: a cor que entra. Coluna: a que sai.
     pub fn matrix(self) -> [f32; 25] {
+        if let Some(n) = self.lack() {
+            return Tint::mend(n);
+        }
         let (gray, turned) = (matches!(self, Tint::Gray | Tint::GrayTurned), matches!(self, Tint::Turned | Tint::GrayTurned));
         let s = if turned { -1.0 } else { 1.0 };
         let mut m = [0.0; 25];
@@ -353,6 +385,16 @@ mod tests {
         assert_eq!(go(Tint::Gray, [1.0, 1.0, 1.0]), [1.0; 3]);
         assert_eq!(go(Tint::GrayTurned, [1.0, 1.0, 1.0]), [0.0; 3]);
         assert_eq!(go(Tint::GrayTurned, [0.0, 1.0, 0.0]), [0.41; 3]);
+        // Cores que cada um confunde, e que o filtro separa. O branco e os cinzas não mudam.
+        let mix = [([0.6, 0.35, 0.2], [0.4, 0.4, 0.2]), ([0.6, 0.35, 0.2], [0.4, 0.45, 0.2]), ([0.3, 0.6, 0.8], [0.3, 0.7, 0.55])];
+        for (n, t) in [Tint::Red, Tint::Green, Tint::Blue].into_iter().enumerate() {
+            let see = |c: [f32; 3]| CONES[n].map(|r| r.iter().zip(c).map(|(a, b)| a * b).sum::<f32>());
+            let far = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).map(|(x, y)| (x - y).powi(2)).sum::<f32>().sqrt();
+            assert_eq!((go(t, [1.0; 3]), go(t, [0.5; 3])), ([1.0; 3], [0.5; 3]));
+            let (a, b) = mix[n];
+            let (before, after) = (far(see(a), see(b)), far(see(go(t, a)), see(go(t, b))));
+            assert!(after > before * 1.3, "{t:?}: {before} {after}");
+        }
     }
     #[test]
     fn segue_o_que_andou() {

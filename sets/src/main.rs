@@ -6,6 +6,7 @@ mod power;
 mod show;
 mod sys;
 mod time;
+mod hands;
 mod tunes;
 mod vpn;
 mod who;
@@ -115,6 +116,9 @@ enum What {
     /// O conjunto de sons, e o som de uma coisa só.
     Scheme,
     Tune(usize),
+    /// O conjunto de ponteiros, e o desenho de um só.
+    Hands,
+    Hand(usize),
     /// Como a VPN nova chega ao servidor.
     Way,
     /// Uma opção avançada de energia, na tomada ou na bateria.
@@ -134,6 +138,8 @@ enum Sub {
     NewVpn,
     /// As opções avançadas do plano de energia.
     Power,
+    /// Os desenhos do ponteiro.
+    Hands,
 }
 impl Sub {
     fn page(self) -> Page {
@@ -143,6 +149,7 @@ impl Sub {
             Sub::Tunes => Page::Sound,
             Sub::Vpn(_) | Sub::NewVpn => Page::Network,
             Sub::Power => Page::Power,
+            Sub::Hands => Page::Input,
         }
     }
 }
@@ -279,6 +286,10 @@ enum Act {
     Sync,
     /// Ouvir o som desta linha.
     Hear(usize),
+    /// Trazer um pacote de ponteiros, e apagar o que está em uso.
+    Bring,
+    Shed,
+    ShedNow,
     Vpn(Tunnel),
 }
 
@@ -332,6 +343,7 @@ enum Got {
     Rows(Sub, Vec<time::Row>),
     Tunes(Vec<tunes::Tune>),
     Opts(Vec<power::Opt>),
+    Hands(Vec<String>, Vec<hands::Set>),
     /// Os da Loja que abrem com o Windows.
     Starts(Vec<sys::Startup>),
     Vpns(Vec<vpn::Vpn>),
@@ -400,6 +412,8 @@ struct Sets {
     helps: Vec<(Aid, (bool, bool))>,
     tunes: Option<Vec<tunes::Tune>>,
     opts: Option<Vec<power::Opt>>,
+    /// O arquivo de cada ponteiro, e os conjuntos que há.
+    hands: Option<(Vec<String>, Vec<hands::Set>)>,
     schemes: Vec<(String, String)>,
     scheme: Option<String>,
     vpns: Vec<vpn::Vpn>,
@@ -631,6 +645,7 @@ impl Sets {
         self.work(d, move || match s {
             Sub::Tunes | Sub::Vpn(_) | Sub::NewVpn => Got::Tunes(tunes::all()),
             Sub::Power => Got::Opts(power::all()),
+            Sub::Hands => Got::Hands(hands::now(), hands::sets()),
             Sub::Perm(i) => Got::Rule(i, if sys::REAL { who::rule(who::KINDS[i].id) } else { who::sample::rule(who::KINDS[i].id) }),
             Sub::Zone => Got::Rows(s, time::zones()),
             Sub::Country => Got::Rows(s, time::countries()),
@@ -1045,6 +1060,7 @@ impl Sets {
                 v.push(Piece::Head(tr!("Ponteiro").into()));
                 v.push(self.slide('\u{E740}', tr!("Tamanho"), "", Dial::Size, n));
                 v.push(line('\u{E790}', tr!("Cor"), "", Ctl::Pick(self.cursor().map_or(tr!("Outra"), |i| looks()[i]).into(), Act::Drop(What::Cursor))));
+                v.push(line('\u{E8B0}', tr!("Desenhos"), tr!("Conjuntos prontos, os que você baixar, ou um por um"), Ctl::Go(Act::Open(Sub::Hands))));
                 v.push(self.flip('\u{E707}', tr!("Mostrar onde está com Ctrl"), tr!("Círculos em volta do ponteiro"), Flag::Sonar));
                 v.push(self.flip('\u{ED1A}', tr!("Esconder enquanto se escreve"), "", Flag::Vanish));
                 v.push(Piece::Head(tr!("Teclado").into()));
@@ -1106,6 +1122,11 @@ impl Sets {
             Page::Access => {
                 v.push(Piece::Head(tr!("Ver melhor").into()));
                 v.push(self.slide('\u{E8D3}', tr!("Cursor de texto"), tr!("A grossura da barrinha que pisca"), Dial::Caret, |x| format!("{x:.0}")));
+                v.push(self.flip('\u{E8D2}', tr!("Suavizar as letras"), tr!("As bordas dos textos ficam menos serrilhadas"), Flag::Smooth));
+                if self.on(Flag::Smooth) {
+                    v.push(self.flip(' ', tr!("ClearType"), tr!("Usa as cores de cada ponto da tela para deixar mais nítido"), Flag::Clear));
+                    v.push(self.slide(' ', tr!("Força das letras"), tr!("De 1,0 a 2,2; o comum é 1,4"), Dial::Contrast, |x| format!("{:.1}", x / 1000.0).replace('.', smooth_base::lang::comma())));
+                }
                 v.push(self.flip('\u{E76F}', tr!("Barras de rolagem sempre à vista"), "", Flag::ScrollBars));
                 v.push(self.flip('\u{E8DC}', tr!("Sublinhar os atalhos nos menus"), tr!("A letra que abre cada item com Alt"), Flag::Cues));
                 v.push(Piece::Head(tr!("Digitar com mais calma").into()));
@@ -1184,6 +1205,29 @@ impl Sets {
             v.push(line('\0', t.name.clone(), "", Ctl::Tune(if f.is_empty() { tr!("Nenhum").into() } else { f }, i)));
         }
     }
+    fn make_hands(&self, v: &mut Vec<Piece>) {
+        let Some((now, sets)) = &self.hands else { return v.push(Piece::Note(tr!("Lendo a lista…").into())) };
+        let at = hands::which(now, sets).and_then(|i| sets.get(i));
+        v.push(line('\u{E8B0}', tr!("Conjunto"), tr!("Troca todos de uma vez"), Ctl::Pick(at.map_or(tr!("Do seu jeito"), |s| &s.name).into(), Act::Drop(What::Hands))));
+        v.push(line('\u{E710}', tr!("Trazer um conjunto"), tr!("Depois de extrair o pacote, escolha um arquivo dele"), Ctl::Button(tr!("Escolher"), Act::Bring)));
+        if at.is_some_and(|s| s.mine) {
+            v.push(line('\u{E74D}', tr!("Apagar este conjunto"), tr!("Os do Windows voltam no lugar"), Ctl::Button(tr!("Apagar"), Act::Shed)));
+        }
+        v.push(Piece::Head(tr!("Um por um").into()));
+        for (i, name) in hands::names().into_iter().enumerate() {
+            let f = now.get(i).map(PathBuf::from).unwrap_or_default();
+            let own = f.as_os_str().is_empty() || f.as_os_str().eq_ignore_ascii_case(hands::theirs(i, sets));
+            let s = f.file_stem().filter(|_| !own).map_or(tr!("O do Windows").to_string(), |s| s.to_string_lossy().into_owned());
+            v.push(Piece::Line(Line { icon: ' ', art: Some(f).filter(|f| f.is_file()), name: name.into(), sub: String::new(), ctl: Ctl::Pick(s, Act::Drop(What::Hand(i))) }));
+        }
+    }
+    /// Lê de novo os ponteiros, depois de uma mudança.
+    fn regrip(&mut self, d: &mut Desk<Self>, r: windows::core::Result<()>) {
+        if sys::REAL {
+            self.hands = Some((hands::now(), hands::sets()));
+        }
+        self.changed(d, r);
+    }
     fn make_power(&self, v: &mut Vec<Piece>) {
         let Some(all) = &self.opts else { return v.push(Piece::Note(tr!("Lendo a lista…").into())) };
         if let Some(p) = self.plans.0.get(self.plans.1) {
@@ -1235,6 +1279,7 @@ impl Sets {
         match s {
             Sub::Tunes => return self.make_tunes(v),
             Sub::Power => return self.make_power(v),
+            Sub::Hands => return self.make_hands(v),
             Sub::Vpn(_) | Sub::NewVpn => return self.make_vpn(s == Sub::NewVpn, v),
             _ => {}
         }
@@ -1379,6 +1424,13 @@ impl Sets {
         let all: Vec<PathBuf> = self.view().iter().filter_map(|p| if let Piece::Line(l) = p { l.art.clone() } else { None }).filter(|p| !self.asked.contains(p)).collect();
         if !all.is_empty() {
             self.asked.extend(all.iter().cloned());
+            let hand = |p: &PathBuf| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cur") || e.eq_ignore_ascii_case("ani"));
+            let (hands, all): (Vec<_>, Vec<_>) = all.into_iter().partition(hand);
+            for p in hands {
+                if let Some(px) = hands::picture(&p, 48) {
+                    self.art.insert(p, Bitmap::new(48, 48, px));
+                }
+            }
             self.studio.want(all.into_iter().map(|p| Job { key: Key::Own(p.clone(), 0), path: p, thumb: false, px: 48 }).collect());
         }
     }
@@ -1459,6 +1511,7 @@ impl Program for Sets {
             helps: vec![],
             tunes: None,
             opts: None,
+            hands: None,
             schemes: vec![],
             scheme: None,
             vpns: vec![],
@@ -1551,6 +1604,7 @@ impl Program for Sets {
             Some(Sub::Board) => (tr!("Teclados"), tr!("O desenho das teclas, em cada idioma")),
             Some(Sub::Tunes) => (tr!("Sons do Windows"), tr!("O que toca em cada coisa")),
             Some(Sub::Power) => (tr!("Opções avançadas de energia"), self.plans.0.get(self.plans.1).map_or("", |p| &p.1)),
+            Some(Sub::Hands) => (tr!("Desenhos do ponteiro"), tr!("Um para cada coisa que ele faz")),
             Some(Sub::NewVpn) => (tr!("VPN nova"), tr!("Um caminho cifrado até outra rede")),
             Some(Sub::Vpn(_)) => (self.tunnel().map_or("VPN", |v| &v.name), "VPN"),
             None if self.query.is_empty() => (name, sub),
@@ -1910,6 +1964,39 @@ impl Program for Sets {
                 }
                 Ok(())
             }
+            Act::Bring => {
+                d.modal(|h| pick::open(h, &[(tr!("Pacotes de ponteiros"), "*.inf;*.cur;*.ani")]), |me, d, v: Vec<PathBuf>| {
+                    let Some(p) = v.first() else { return Ok(()) };
+                    match hands::bring(p).and_then(|s| hands::wear(&s).map(|_| s)) {
+                        Ok(s) => {
+                            if let Some((now, all)) = me.hands.as_mut().filter(|_| !sys::REAL) {
+                                all.retain(|x| x.id != s.id);
+                                all.insert(0, s);
+                                now.fill(String::new());
+                            }
+                            me.regrip(d, Ok(()));
+                        }
+                        Err(e) if e.code() == windows::Win32::Foundation::ERROR_FILE_NOT_FOUND.to_hresult() => d.say(tr!("Não achei um conjunto de ponteiros aí")),
+                        Err(e) => me.regrip(d, Err(e)),
+                    }
+                    Ok(())
+                });
+                Ok(())
+            }
+            Act::Shed => {
+                let Some(n) = self.hands.as_ref().and_then(|(n, s)| Some(s[hands::which(n, s)?].name.clone())) else { return Ok(()) };
+                d.ask(tr!("Apagar o conjunto {}?", n), tr!("Para usar de novo, você vai precisar do pacote dele."), vec![Reply { text: tr!("Apagar"), tone: Tone::Red, act: Some(Act::ShedNow) }, Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None }])
+            }
+            Act::ShedNow => {
+                let Some((now, all)) = &mut self.hands else { return Ok(()) };
+                let Some(i) = hands::which(now, all).filter(|i| all[*i].mine) else { return Ok(()) };
+                let old = all.remove(i);
+                // Primeiro o ponteiro sai de cima dos arquivos, depois eles somem.
+                let r = all.iter().find(|s| s.id == hands::OWN).map_or(Ok(()), hands::wear).and_then(|_| hands::drop(&old));
+                *now = hands::now();
+                self.regrip(d, r);
+                Ok(())
+            }
             Act::Vpn(t) => {
                 let Some(n) = self.tunnel().cloned() else { return Ok(()) };
                 match t {
@@ -2063,6 +2150,7 @@ impl Program for Sets {
                             self.tunes = Some(t);
                         }
                         Got::Opts(o) => self.opts = Some(o),
+                        Got::Hands(n, s) => self.hands = Some((n, s)),
                         Got::Starts(v) => {
                             self.starts.retain(|s| s.key != sys::STORE);
                             self.starts.extend(v);
@@ -2344,12 +2432,22 @@ impl Sets {
                 (own(&[tr!("Nenhum"), tr!("O do Windows"), tr!("Outro arquivo…")]), Some(at))
             }
             What::Way => (own(&vpn::ways()), Some(self.way)),
+            What::Hands => self.hands.as_ref().map(|(n, s)| (s.iter().map(|s| s.name.clone()).collect(), hands::which(n, s))).unwrap_or_default(),
+            What::Hand(_) => (own(&[tr!("O do Windows"), tr!("Outro arquivo…")]), None),
             What::Opt(i, b) => self.opts.as_ref().and_then(|o| o.get(i)).map(|o| {
                 let (all, now) = (power::steps(&o.kind, o.now[b as usize]), o.now[b as usize]);
                 (all.iter().map(|n| power::say(&o.kind, *n)).collect(), all.iter().position(|n| *n == now))
             }).unwrap_or_default(),
             What::Idle(s, b) => (IDLES.iter().map(|n| minutes(*n)).collect(), self.idle(s, b).and_then(|n| IDLES.iter().position(|i| *i == n))),
         }
+    }
+    /// Troca o desenho de um ponteiro.
+    fn grip(&mut self, d: &mut Desk<Self>, n: usize, f: Option<&std::path::Path>) {
+        let r = hands::swap(n, f);
+        if let (Ok(s), Some((now, _))) = (&r, &mut self.hands) {
+            now[n] = s.clone();
+        }
+        self.regrip(d, r.map(|_| ()));
     }
     /// Troca um som e deixa ouvir o novo.
     fn tune(&mut self, d: &mut Desk<Self>, n: usize, path: String) {
@@ -2526,6 +2624,25 @@ impl Sets {
                 }
                 self.changed(d, r);
             }
+            What::Hands => {
+                let Some(s) = self.hands.as_ref().and_then(|h| h.1.get(i)) else { return Ok(()) };
+                let (r, files) = (hands::wear(s), s.paths());
+                if let Some(h) = &mut self.hands {
+                    h.0 = files;
+                }
+                self.regrip(d, r);
+            }
+            What::Hand(n) if i == 1 => d.modal(|h| pick::open(h, &[(tr!("Ponteiros"), "*.cur;*.ani")]), move |me, d, v: Vec<PathBuf>| {
+                if let Some(p) = v.first() {
+                    if !hands::good(p) {
+                        d.say(tr!("Este arquivo não é um ponteiro"));
+                        return Ok(());
+                    }
+                    me.grip(d, n, Some(p));
+                }
+                Ok(())
+            }),
+            What::Hand(n) => self.grip(d, n, None),
             What::Way => {
                 self.way = i;
                 self.changed(d, Ok(()));

@@ -143,6 +143,9 @@ pub enum Flag {
     Vanish,
     /// A roda rola a janela embaixo do ponteiro, e não a da frente.
     Under,
+    /// As bordas das letras: suaves, e com as cores de cada ponto da tela.
+    Smooth,
+    Clear,
     /// Um ícone do Windows na área de trabalho, pela posição em `ICONS`.
     Icon(usize),
 }
@@ -196,7 +199,7 @@ fn place(f: Flag) -> Option<Place> {
         Flag::Titles => p(r"Software\Microsoft\Windows\DWM", "ColorPrevalence", 1, 0, false, "ImmersiveColorSet"),
         // Aqui se guarda quem está escondido.
         Flag::Icon(i) => p(r"Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel", ICONS[i].1, 0, 1, ICONS[i].2, "ShellState"),
-        Flag::Animations | Flag::Swap | Flag::Precise | Flag::Snap | Flag::Cues | Flag::Sonar | Flag::Vanish | Flag::Under => None,
+        Flag::Animations | Flag::Swap | Flag::Precise | Flag::Snap | Flag::Cues | Flag::Sonar | Flag::Vanish | Flag::Under | Flag::Smooth | Flag::Clear => None,
     }
 }
 pub fn ask<T: Default>(a: SYSTEM_PARAMETERS_INFO_ACTION) -> T {
@@ -224,6 +227,8 @@ pub fn is(f: Flag) -> bool {
         Flag::Sonar => ask::<BOOL>(SPI_GETMOUSESONAR).as_bool(),
         Flag::Vanish => ask::<BOOL>(SPI_GETMOUSEVANISH).as_bool(),
         Flag::Under => ask::<u32>(SPI_GETMOUSEWHEELROUTING) != 0,
+        Flag::Smooth => ask::<BOOL>(SPI_GETFONTSMOOTHING).as_bool(),
+        Flag::Clear => ask::<u32>(SPI_GETFONTSMOOTHINGTYPE) == FE_FONTSMOOTHINGCLEARTYPE,
         _ => ask::<[i32; 3]>(SPI_GETMOUSE)[2] != 0,
     }
 }
@@ -247,6 +252,8 @@ pub fn turn(f: Flag, on: bool) -> Result<()> {
         Flag::Swap => tell(SPI_SETMOUSEBUTTONSWAP, on.into(), None),
         Flag::Snap => tell(SPI_SETWINARRANGING, on.into(), None),
         Flag::Cues => tell(SPI_SETKEYBOARDCUES, 0, Some(usize::from(on) as _)),
+        Flag::Smooth => tell(SPI_SETFONTSMOOTHING, on.into(), None),
+        Flag::Clear => tell(SPI_SETFONTSMOOTHINGTYPE, 0, Some(if on { FE_FONTSMOOTHINGCLEARTYPE } else { FE_FONTSMOOTHINGSTANDARD } as usize as _)),
         Flag::Sonar => tell(SPI_SETMOUSESONAR, 0, Some(usize::from(on) as _)),
         Flag::Vanish => tell(SPI_SETMOUSEVANISH, 0, Some(usize::from(on) as _)),
         // 0 é a janela da frente, 2 é a que está embaixo do ponteiro.
@@ -273,6 +280,8 @@ pub enum Dial {
     /// O tamanho do ponteiro e a grossura do cursor de texto.
     Size,
     Caret,
+    /// Quanto as letras pesam.
+    Contrast,
 }
 /// O menor e o maior valor de cada um.
 pub fn range(d: Dial) -> (f32, f32) {
@@ -283,6 +292,7 @@ pub fn range(d: Dial) -> (f32, f32) {
         Dial::Repeat => (0.0, 31.0),
         Dial::Size => (1.0, 15.0),
         Dial::Caret => (1.0, 20.0),
+        Dial::Contrast => (1000.0, 2200.0),
         _ => (0.0, 100.0),
     }
 }
@@ -295,6 +305,7 @@ pub fn dial(d: Dial) -> f32 {
         Dial::Repeat => ask::<u32>(SPI_GETKEYBOARDSPEED) as f32,
         Dial::Size => super::more::pointer(),
         Dial::Caret => ask::<u32>(SPI_GETCARETWIDTH).clamp(1, 20) as f32,
+        Dial::Contrast => ask::<u32>(SPI_GETFONTSMOOTHINGCONTRAST).clamp(1000, 2200) as f32,
         _ => 0.0,
     }
 }
@@ -308,6 +319,7 @@ pub fn slide(d: Dial, v: f32) -> Result<()> {
         Dial::Repeat => tell(SPI_SETKEYBOARDSPEED, n, None),
         Dial::Size => super::more::set_pointer(n),
         Dial::Caret => tell(SPI_SETCARETWIDTH, 0, Some(n as usize as _)),
+        Dial::Contrast => tell(SPI_SETFONTSMOOTHINGCONTRAST, 0, Some(n as usize as _)),
         _ => Ok(()),
     }
 }
@@ -999,12 +1011,12 @@ mod tests {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
-        for d in [Dial::Pointer, Dial::Wheel, Dial::Double, Dial::Delay, Dial::Repeat] {
+        for d in [Dial::Pointer, Dial::Wheel, Dial::Double, Dial::Delay, Dial::Repeat, Dial::Contrast] {
             let v = dial(d);
             slide(d, v).unwrap();
             assert_eq!(v, dial(d), "{d:?}");
         }
-        for f in [Flag::Animations, Flag::Swap, Flag::Snap, Flag::Cues, Flag::Sonar, Flag::Vanish, Flag::Under] {
+        for f in [Flag::Animations, Flag::Swap, Flag::Snap, Flag::Cues, Flag::Sonar, Flag::Vanish, Flag::Under, Flag::Smooth, Flag::Clear] {
             let v = is(f);
             turn(f, v).unwrap();
             assert_eq!(v, is(f), "{f:?}");

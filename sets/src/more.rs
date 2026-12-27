@@ -1,6 +1,6 @@
 //! O resto dos ajustes: cor de destaque, proxy, endereço e DNS, nome do computador, ponteiro,
 //! botões de energia e as ajudas do teclado.
-use crate::sys::{announce, num, scheme, string, values, wallpaper, write, REAL};
+use crate::sys::{announce, num, scheme, string, wallpaper, write, REAL};
 use smooth_base::boss;
 use std::os::windows::process::CommandExt;
 use windows::core::*;
@@ -290,7 +290,6 @@ pub fn set_pointer(n: u32) -> Result<()> {
 }
 /// O desenho do Windows em cada cor: o conjunto, e o começo do nome dos arquivos dele.
 const LOOKS: [(&str, &str); 3] = [("Windows Aero", "aero_arrow"), ("Windows Black", "arrow_r"), ("Windows Inverted", "arrow_i")];
-const PARTS: [&str; 17] = ["Arrow", "Help", "AppStarting", "Wait", "Crosshair", "IBeam", "NWPen", "No", "SizeNS", "SizeWE", "SizeNWSE", "SizeNESW", "SizeAll", "UpArrow", "Hand", "Pin", "Person"];
 /// 0 branco, 1 preto, 2 o que inverte o que está embaixo; nada se for outro.
 pub fn look() -> Option<usize> {
     let a = string(HKEY_CURRENT_USER, CURSORS, "Arrow").unwrap_or_default().to_lowercase();
@@ -304,17 +303,8 @@ pub fn set_look(i: usize) -> Result<()> {
     if !REAL {
         return Ok(());
     }
-    let (name, _) = LOOKS[i];
-    let set = values(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\Cursors\Schemes").into_iter().find(|v| v.0 == name).ok_or_else(|| Error::from(E_FAIL))?.1;
-    let set = String::from_utf16_lossy(&set.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>());
-    let files: Vec<&str> = set.trim_end_matches('\0').split(',').collect();
-    let wide = |s: &str| s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<u8>>();
-    for (i, p) in PARTS.iter().enumerate() {
-        write(HKEY_CURRENT_USER, CURSORS, p, REG_EXPAND_SZ, &wide(files.get(i).unwrap_or(&"")))?;
-    }
-    write(HKEY_CURRENT_USER, CURSORS, "", REG_SZ, &wide(name))?;
-    write(HKEY_CURRENT_USER, CURSORS, "Scheme Source", REG_DWORD, &2u32.to_le_bytes())?;
-    unsafe { SystemParametersInfoW(SPI_SETCURSORS, 0, None, SPIF_SENDCHANGE) }
+    let set = crate::hands::sets().into_iter().find(|s| s.id == LOOKS[i].0).ok_or_else(|| Error::from(E_FAIL))?;
+    crate::hands::wear(&set)
 }
 
 // Os botões do computador.

@@ -71,7 +71,7 @@ impl App {
 }
 impl Program for App {
     type Act = Act;
-    const ABOUT: About = About { class: "SmoothLens", name: "Lupa", folder: "Smooth Lens", icon: '\u{E71E}', size: (430.0, 424.0), min: (400.0, 424.0) };
+    const ABOUT: About = About { class: "SmoothLens", name: "Lupa", folder: "Smooth Lens", icon: '\u{E71E}', size: (430.0, 492.0), min: (400.0, 492.0) };
     fn new(d: &mut Desk<Self>) -> Result<Self> {
         let n = |k: &str| d.saved(k).and_then(|v| v.parse::<f32>().ok());
         let mut a = App {
@@ -79,7 +79,7 @@ impl Program for App {
             zoom: n("aumento").filter(|z| *z > 1.0).unwrap_or(2.0).min(MOST),
             lens: n("lente") == Some(1.0),
             size: n("tamanho").map_or(1, |x| x as usize).min(2),
-            tint: Tint::ALL[n("cores").map_or(0, |x| x as usize).min(3)],
+            tint: Tint::ALL[n("cores").map_or(0, |x| x as usize).min(Tint::ALL.len() - 1)],
             caret: n("escrita") != Some(0.0),
             taken: 0,
         };
@@ -125,7 +125,15 @@ impl Program for App {
         label(p, tr!("Cores"), y + 40.0);
         let names = [tr!("Normais"), tr!("Trocadas"), tr!("Cinza"), tr!("Cinza trocado")];
         let all: Vec<_> = names.into_iter().zip(Tint::ALL.map(Act::Tint)).collect();
-        ui.choice(p, rect(x, y + 74.0, wide, 34.0), &all, Tint::ALL.iter().position(|t| *t == self.tint).unwrap_or(0));
+        let at = Tint::ALL.iter().position(|t| *t == self.tint).unwrap_or(0);
+        ui.choice(p, rect(x, y + 74.0, wide, 34.0), &all, at);
+        let y = y + 68.0;
+        label(p, tr!("Daltonismo"), y + 50.0);
+        let names = [tr!("Vermelho"), tr!("Verde"), tr!("Azul")];
+        let all: Vec<_> = names.into_iter().zip(Tint::ALL[4..].iter().map(|t| Act::Tint(if *t == self.tint { Tint::Plain } else { *t }))).collect();
+        let long = 250.0;
+        ui.choice(p, rect(w - 16.0 - long, y + 50.0, long, 34.0), &all, at.wrapping_sub(4));
+        let y = y - 16.0;
         // Os atalhos.
         let y = y + 120.0;
         for (i, (keys, what)) in [("+  −", tr!("aumentar e diminuir")), ("0", tr!("voltar ao normal")), ("L", tr!("tela inteira ou lente")), ("I", tr!("trocar as cores"))].into_iter().enumerate() {
@@ -161,7 +169,7 @@ impl Program for App {
     }
     fn event(&mut self, d: &mut Desk<Self>, e: Ev) -> Result<()> {
         let turned = |t: Tint| match t {
-            Tint::Plain => Tint::Turned,
+            Tint::Plain | Tint::Red | Tint::Green | Tint::Blue => Tint::Turned,
             Tint::Turned => Tint::Plain,
             Tint::Gray => Tint::GrayTurned,
             Tint::GrayTurned => Tint::Gray,
