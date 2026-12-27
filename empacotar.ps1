@@ -19,7 +19,8 @@ try {
 }
 $dist = Join-Path $PSScriptRoot 'dist'
 $null = New-Item -ItemType Directory -Force $dist
-foreach ($k in $names.Keys) { Copy-Item (Join-Path $target "release\smooth-$k.exe") (Join-Path $dist "Smooth $($names[$k]).exe") -Force }
+# Um dos programas se chama "keys": $names.Keys seria ele, e não a lista.
+foreach ($p in $names.GetEnumerator()) { Copy-Item (Join-Path $target "release\smooth-$($p.Key).exe") (Join-Path $dist "Smooth $($p.Value).exe") -Force }
 Copy-Item (Join-Path $target 'release\smooth_dialog.dll') (Join-Path $dist 'Smooth Dialog.dll') -Force
 Copy-Item (Join-Path $PSScriptRoot 'instalar.ps1'), (Join-Path $PSScriptRoot 'LICENSE'), (Join-Path $PSScriptRoot 'docs\licencas-de-terceiros.txt') $dist -Force
 # Por último: a assinatura vale para o arquivo como ele está.
