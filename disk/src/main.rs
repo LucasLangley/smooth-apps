@@ -959,9 +959,12 @@ impl Program for Disk {
             },
             Act::Open | Act::Reveal => {
                 let (Some(s), Some(t)) = (self.scan.clone(), self.target) else { return Ok(()) };
-                let mut p = s.tree().path(t);
+                let p = s.tree().path(t);
                 if a == Act::Reveal {
-                    p.pop();
+                    if !cfg!(debug_assertions) {
+                        ops::reveal(&p);
+                    }
+                    return Ok(());
                 }
                 if !cfg!(debug_assertions) && !files::open(&p) {
                     d.say("O Windows não abriu isto");

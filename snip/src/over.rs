@@ -61,9 +61,12 @@ extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
 }
 pub enum Picked {
     Area(RECT),
+    /// Uma janela inteira, e o código dela.
+    Window(RECT, isize),
     /// A cor de um ponto, como "#1E90FF".
     Color(String),
 }
+#[derive(Clone, Copy)]
 pub struct Look {
     pub pal: Palette,
     pub motion: Motion,
@@ -141,10 +144,11 @@ fn hex(s: &Shot, x: i32, y: i32) -> String {
     format!("#{:02X}{:02X}{:02X}", c[2], c[1], c[0])
 }
 
-pub fn pick(gfx: &Rc<Gfx>, s: &Shot, look: Look) -> Option<Picked> {
-    run(gfx, s, look).ok().flatten()
+/// `film`: a escolha é para um vídeo.
+pub fn pick(gfx: &Rc<Gfx>, s: &Shot, look: Look, film: bool) -> Option<Picked> {
+    run(gfx, s, look, film).ok().flatten()
 }
-fn run(gfx: &Rc<Gfx>, s: &Shot, look: Look) -> Result<Option<Picked>> {
+fn run(gfx: &Rc<Gfx>, s: &Shot, look: Look, film: bool) -> Result<Option<Picked>> {
     unsafe {
         let hi: HINSTANCE = GetModuleHandleW(None)?.into();
         let class = w!("SmoothSnipVeil");
@@ -153,12 +157,12 @@ fn run(gfx: &Rc<Gfx>, s: &Shot, look: Look) -> Result<Option<Picked>> {
         let (w, h) = (s.img.w as i32, s.img.h as i32);
         let top = if cfg!(debug_assertions) { WINDOW_EX_STYLE(0) } else { WS_EX_TOPMOST };
         let hwnd = CreateWindowExW(top | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP, class, w!("Captura de tela"), WS_POPUP, s.x, s.y, w, h, None, None, Some(hi), None)?;
-        let r = veil(gfx, s, look, hwnd);
+        let r = veil(gfx, s, look, film, hwnd);
         let _ = DestroyWindow(hwnd);
         r
     }
 }
-unsafe fn veil(gfx: &Rc<Gfx>, s: &Shot, look: Look, hwnd: HWND) -> Result<Option<Picked>> {
+unsafe fn veil(gfx: &Rc<Gfx>, s: &Shot, look: Look, film: bool, hwnd: HWND) -> Result<Option<Picked>> {
     let c = &gfx.compositor;
     let target = c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(hwnd, false)?;
     let root = c.CreateContainerVisual()?;
@@ -186,7 +190,11 @@ unsafe fn veil(gfx: &Rc<Gfx>, s: &Shot, look: Look, hwnd: HWND) -> Result<Option
     }
     v.lens.visual.SetOpacity(0.0)?;
     v.size.visual.SetOpacity(0.0)?;
-    let text = "Arraste uma área ou clique numa janela   ·   Enter: tela inteira   ·   C: copiar a cor   ·   Esc: sair";
+    let text = if film {
+        "O que gravar? Arraste uma área ou clique numa janela   ·   Enter: tela inteira   ·   Esc: sair"
+    } else {
+        "Arraste uma área ou clique numa janela   ·   Enter: tela inteira   ·   C: copiar a cor   ·   Esc: sair"
+    };
     let wide = gfx.shared.measure(text, 12.5, 500, None).0 + 36.0;
     v.hint.paint(wide, 36.0, k, |p| {
         p.fill(p.area(), 13.0, pal.solid.alpha(0.95));
@@ -200,12 +208,11 @@ unsafe fn veil(gfx: &Rc<Gfx>, s: &Shot, look: Look, hwnd: HWND) -> Result<Option
     let all = RECT { left: 0, top: 0, right: w as i32, bottom: h as i32 };
     let screen = |p: (i32, i32)| s.screens.iter().find(|r| inside(r, p)).copied().unwrap_or(all);
     let under = |p: (i32, i32)| {
-        let r = s.windows.iter().find(|r| inside(r, p)).copied().unwrap_or(screen(p));
-        r
+        s.windows.iter().find(|w| inside(&w.0, p)).copied().unwrap_or((screen(p), 0))
     };
     let m = f(screen(at));
     v.hint.visual.SetOffset(Vector3 { X: (m.cx() - wide * k / 2.0).round(), Y: (m.y + 22.0 * k).round(), Z: 0.0 })?;
-    let mut hover = f(under(at));
+    let mut hover = f(under(at).0);
     v.frame(hover, None, m)?;
     if cfg!(debug_assertions) {
         let _ = ShowWindow(hwnd, SW_SHOWNA);
@@ -238,13 +245,15 @@ unsafe fn veil(gfx: &Rc<Gfx>, s: &Shot, look: Look, hwnd: HWND) -> Result<Option
                             fade(&v.hint.visual, None, 0.0, v.look.motion.content_out(), Duration::ZERO)?;
                         }
                     } else if from.is_none() {
-                        let r = f(under(at));
+                        let r = f(under(at).0);
                         if r != hover {
                             hover = r;
                             v.frame(r, v.look.motion.follow(), m)?;
                         }
                     }
-                    v.look(s, at.0, at.1, m)?;
+                    if !film {
+                        v.look(s, at.0, at.1, m)?;
+                    }
                 }
                 Ev::Down(x, y) => from = Some((x, y)),
                 Ev::Up(x, y) => {
@@ -254,13 +263,16 @@ unsafe fn veil(gfx: &Rc<Gfx>, s: &Shot, look: Look, hwnd: HWND) -> Result<Option
                     return Ok(match drawn {
                         Some(r) if r.right - r.left > 3 && r.bottom - r.top > 3 => Some(Picked::Area(r)),
                         Some(_) => None,
-                        None => Some(Picked::Area(under((x, y)))),
+                        None => match under((x, y)) {
+                            (r, 0) => Some(Picked::Area(r)),
+                            (r, h) => Some(Picked::Window(r, h)),
+                        },
                     });
                 }
                 Ev::Key(n) => match VIRTUAL_KEY(n) {
                     VK_ESCAPE => return Ok(None),
                     VK_RETURN | VK_SPACE => return Ok(Some(Picked::Area(screen(at)))),
-                    VK_C => return Ok(Some(Picked::Color(hex(s, at.0, at.1)))),
+                    VK_C if !film => return Ok(Some(Picked::Color(hex(s, at.0, at.1)))),
                     _ => {}
                 },
                 Ev::Cancel => return Ok(None),

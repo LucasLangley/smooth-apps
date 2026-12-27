@@ -12,7 +12,7 @@ pub struct Shot {
     pub y: i32,
     pub img: Image,
     /// Da que está na frente para a de trás, contadas do canto da imagem.
-    pub windows: Vec<RECT>,
+    pub windows: Vec<(RECT, isize)>,
     pub screens: Vec<RECT>,
 }
 pub fn pixels(x: i32, y: i32, w: i32, h: i32) -> Result<Image> {
@@ -38,7 +38,7 @@ pub fn pixels(x: i32, y: i32, w: i32, h: i32) -> Result<Image> {
     }
 }
 unsafe extern "system" fn window(h: HWND, l: LPARAM) -> BOOL {
-    let v = &mut *(l.0 as *mut Vec<RECT>);
+    let v = &mut *(l.0 as *mut Vec<(RECT, isize)>);
     let mut cloaked = 0u32;
     let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4);
     let ex = GetWindowLongW(h, GWL_EXSTYLE) as u32;
@@ -47,7 +47,7 @@ unsafe extern "system" fn window(h: HWND, l: LPARAM) -> BOOL {
     }
     let mut r = RECT::default();
     if DwmGetWindowAttribute(h, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut _ as _, size_of::<RECT>() as u32).is_ok() && r.right - r.left > 24 && r.bottom - r.top > 24 {
-        v.push(r);
+        v.push((r, h.0 as isize));
     }
     TRUE
 }
@@ -60,12 +60,14 @@ pub fn screen() -> Result<Shot> {
         let m = |i| GetSystemMetrics(i);
         let (x, y, w, h) = (m(SM_XVIRTUALSCREEN), m(SM_YVIRTUALSCREEN), m(SM_CXVIRTUALSCREEN), m(SM_CYVIRTUALSCREEN));
         let img = pixels(x, y, w, h)?;
-        let (mut windows, mut screens): (Vec<RECT>, Vec<RECT>) = (vec![], vec![]);
+        let (mut windows, mut screens): (Vec<(RECT, isize)>, Vec<RECT>) = (vec![], vec![]);
         let _ = EnumWindows(Some(window), LPARAM(&mut windows as *mut _ as _));
         let _ = EnumDisplayMonitors(None, None, Some(monitor), LPARAM(&mut screens as *mut _ as _));
         let here = |r: RECT| RECT { left: (r.left - x).max(0), top: (r.top - y).max(0), right: (r.right - x).min(w), bottom: (r.bottom - y).min(h) };
-        let keep = |v: Vec<RECT>| v.into_iter().map(here).filter(|r| r.right > r.left && r.bottom > r.top).collect();
-        Ok(Shot { x, y, img, windows: keep(windows), screens: keep(screens) })
+        let some = |r: &RECT| r.right > r.left && r.bottom > r.top;
+        let windows = windows.into_iter().map(|w| (here(w.0), w.1)).filter(|w| some(&w.0)).collect();
+        let screens = screens.into_iter().map(here).filter(some).collect();
+        Ok(Shot { x, y, img, windows, screens })
     }
 }
 #[cfg(test)]
@@ -76,6 +78,6 @@ mod tests {
         let s = super::screen().unwrap();
         assert!(s.img.w >= 640 && s.img.h >= 480 && !s.screens.is_empty());
         assert!(s.img.px.chunks_exact(4).any(|c| c[..3] != [0, 0, 0]));
-        assert!(s.windows.iter().chain(&s.screens).all(|r| r.left >= 0 && r.right <= s.img.w as i32 && r.bottom <= s.img.h as i32));
+        assert!(s.windows.iter().map(|w| &w.0).chain(&s.screens).all(|r| r.left >= 0 && r.right <= s.img.w as i32 && r.bottom <= s.img.h as i32));
     }
 }

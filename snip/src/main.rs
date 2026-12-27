@@ -1,14 +1,17 @@
 #![windows_subsystem = "windows"]
 //! Smooth Snip: captura a tela, risca por cima, esconde, recorta, lê o texto e copia.
+mod bar;
 mod grab;
 mod ocr;
 mod over;
+mod rec;
 
 use over::{Look, Picked};
+use rec::{Film, Target, Want};
 use smooth_base::ink::{Stroke, Tool};
 use smooth_base::menu::{Item, Row};
 use smooth_base::pic::Image;
-use smooth_base::shell::{self, About, Desk, Program, Tone, Ui, BAR, MINE, PAD};
+use smooth_base::shell::{self, About, Desk, Program, Reply, Tone, Ui, BAR, MINE, PAD};
 use smooth_base::win::{self, Ev};
 use smooth_base::{ops, pick, style};
 use smooth_compose::{Align, Bitmap, Layer, Painter};
@@ -18,6 +21,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver};
 use windows::core::*;
+use windows::Win32::Foundation::RECT;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -51,6 +55,18 @@ enum Act {
     Undo,
     Redo,
     Page,
+    /// Gravar um vídeo, e o que entra nele.
+    Film,
+    Options,
+    Computer,
+    Mic,
+    Fps,
+    Watch,
+    Reveal,
+    CopyFilm,
+    Throw,
+    Thrown,
+    Leave,
 }
 #[derive(Clone)]
 enum Edit {
@@ -78,6 +94,12 @@ struct Snip {
     /// Onde a imagem aparece e a escala dela, sem a do monitor.
     at: (Rect, f32),
     read: Option<Receiver<std::result::Result<String, String>>>,
+    /// A próxima escolha na tela é para um vídeo.
+    filming: bool,
+    computer: bool,
+    mic: bool,
+    fps: u32,
+    film: Option<(Film, Option<Rc<Bitmap>>)>,
 }
 fn draw_edits(p: &Painter, all: &[Edit], at: (f32, f32), z: f32) {
     for e in all {
@@ -180,9 +202,12 @@ impl Snip {
         };
         let gfx = d.gfx.clone();
         let look = Look { pal: d.theme.pal, motion: d.theme.motion, k: d.k };
+        if self.filming {
+            return self.record(d, shot, look);
+        }
         d.modal(
-            move |_| match over::pick(&gfx, &shot, look) {
-                Some(Picked::Area(r)) => (shot.img.crop(r.left, r.top, r.right - r.left, r.bottom - r.top), None),
+            move |_| match over::pick(&gfx, &shot, look, false) {
+                Some(Picked::Area(r) | Picked::Window(r, _)) => (shot.img.crop(r.left, r.top, r.right - r.left, r.bottom - r.top), None),
                 Some(Picked::Color(c)) => (None, Some(c)),
                 None => (None, None),
             },
@@ -198,6 +223,7 @@ impl Snip {
                     d.say(format!("Cor {c} copiada"));
                 }
                 if let Some(i) = img {
+                    app.film = None;
                     app.undo.clear();
                     app.redo.clear();
                     let ok = i.copy(d.hwnd).is_ok();
@@ -210,10 +236,83 @@ impl Snip {
         );
         Ok(())
     }
+    fn record(&mut self, d: &mut Desk<Self>, shot: grab::Shot, look: Look) -> Result<()> {
+        let gfx = d.gfx.clone();
+        let (computer, mic, fps) = (self.computer, self.mic, self.fps);
+        d.modal(
+            move |_| {
+                let (r, w) = match over::pick(&gfx, &shot, look, true) {
+                    Some(Picked::Area(r)) => (r, None),
+                    Some(Picked::Window(r, h)) => (r, Some(h)),
+                    _ => return Ok(None),
+                };
+                let r = RECT { left: r.left + shot.x, top: r.top + shot.y, right: r.right + shot.x, bottom: r.bottom + shot.y };
+                drop(shot);
+                let (target, area) = aim(r, w);
+                bar::run(&gfx, look, Want { target, fps, computer, mic, to: film_name() }, area, w.is_none())
+            },
+            |app, d, film| {
+                app.filming = false;
+                if std::mem::take(&mut d.late) && matches!(film, Ok(None)) {
+                    let _ = unsafe { PostMessageW(Some(d.hwnd), WM_CLOSE, Default::default(), Default::default()) };
+                    return Ok(());
+                }
+                win::show(d.hwnd);
+                match film {
+                    Err(e) => d.say(e),
+                    Ok(None) => {}
+                    Ok(Some(f)) => {
+                        app.now = None;
+                        app.undo.clear();
+                        app.redo.clear();
+                        d.say(f.note.clone().unwrap_or("Vídeo guardado".into()));
+                        let still = f.still.as_ref().map(|i| i.bitmap());
+                        app.film = Some((f, still));
+                        app.place(d, true)?;
+                    }
+                }
+                app.label(d);
+                Ok(())
+            },
+        );
+        Ok(())
+    }
     fn label(&self, d: &mut Desk<Self>) {
-        d.sub = self.now.as_ref().map(|s| format!("{} × {}", s.img.w, s.img.h)).unwrap_or_default();
-        d.free = if self.now.is_some() { 306.0 } else { 74.0 };
+        d.sub = match (&self.now, &self.film) {
+            (Some(s), _) => format!("{} × {}", s.img.w, s.img.h),
+            (_, Some((f, _))) => {
+                let size = std::fs::metadata(&f.path).map_or(0, |m| m.len());
+                let t = f.time.as_secs();
+                format!("{:02}:{:02}   ·   {}", t / 60, t % 60, smooth_base::files::size(size))
+            }
+            _ => String::new(),
+        };
+        d.free = if self.now.is_some() { 378.0 } else if self.film.is_some() { 306.0 } else { 110.0 };
         d.paint();
+    }
+    /// O vídeo que acabou de ser gravado, e o que fazer com ele.
+    fn draw_film(&self, p: &mut Painter, ui: &mut Ui<Act>, f: &Film, still: Option<&Rc<Bitmap>>) {
+        let pal = ui.pal;
+        let (w, h) = ui.size;
+        let v = stage(ui.size);
+        let v = rect(v.x, v.y, v.w, v.h - 26.0);
+        if let Some(b) = still {
+            let z = (v.w / b.w as f32).min(v.h / b.h as f32).min(1.0);
+            let r = v.center((b.w as f32 * z).round(), (b.h as f32 * z).round());
+            p.image(b, r, 12.0, 1.0);
+            p.stroke(r, 12.0, 1.0, pal.line);
+            ui.still(r, Act::Watch);
+        }
+        p.circle(v.cx(), v.cy(), 32.0, Color::BLACK.alpha(0.55));
+        p.icon('\u{E768}', rect(v.cx() - 28.0, v.cy() - 30.0, 60.0, 60.0), 24.0, Color::WHITE);
+        let name = f.path.file_name().unwrap_or_default().to_string_lossy();
+        p.text(&name, rect(PAD, v.bottom() + 6.0, w - PAD * 2.0, 20.0), style(12.5, 500, pal.dim, Align::Center));
+        let all = [("Assistir", 116.0, Tone::Accent, Act::Watch), ("Mostrar na pasta", 148.0, Tone::Plain, Act::Reveal), ("Copiar", 92.0, Tone::Plain, Act::CopyFilm), ("Apagar", 92.0, Tone::Plain, Act::Throw)];
+        let mut x = (w - all.iter().map(|b| b.1).sum::<f32>() - 24.0) / 2.0;
+        for (t, bw, tone, a) in all {
+            ui.button(p, rect(x, h - FOOT + 12.0, bw, 40.0), t, tone, a);
+            x += bw + 8.0;
+        }
     }
     fn load(&mut self, d: &mut Desk<Self>, all: Vec<PathBuf>) -> Result<()> {
         if let Some(p) = all.first() {
@@ -229,9 +328,41 @@ impl Snip {
         Ok(())
     }
 }
+/// O que gravar: a janela, ou a parte do monitor onde está quase toda a área. Um vídeo não junta
+/// dois monitores.
+fn aim(r: RECT, window: Option<isize>) -> (Target, RECT) {
+    #[cfg(debug_assertions)]
+    {
+        let _ = window;
+        (Target::Window(rec::dummy()), r)
+    }
+    #[cfg(not(debug_assertions))]
+    unsafe {
+        use windows::Win32::Graphics::Gdi::*;
+        if let Some(h) = window {
+            return (Target::Window(h), r);
+        }
+        let m = MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST);
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(m, &mut i);
+        let a = i.rcMonitor;
+        let c = RECT { left: r.left.max(a.left), top: r.top.max(a.top), right: r.right.min(a.right), bottom: r.bottom.min(a.bottom) };
+        (Target::Area(m.0 as isize, RECT { left: c.left - a.left, top: c.top - a.top, right: c.right - a.left, bottom: c.bottom - a.top }), c)
+    }
+}
+/// `Vídeos\Gravações de tela`, com a data e a hora.
+fn film_name() -> PathBuf {
+    use windows::Win32::UI::Shell::{FOLDERID_Videos, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
+    let dir = if cfg!(debug_assertions) {
+        shell::folder(Snip::ABOUT.folder).unwrap_or_default().join("videos")
+    } else {
+        unsafe { SHGetKnownFolderPath(&FOLDERID_Videos, KF_FLAG_DEFAULT, None).ok().and_then(|p| p.to_string().ok()) }.map(PathBuf::from).unwrap_or_default().join("Gravações de tela")
+    };
+    let t = unsafe { GetLocalTime() };
+    ops::free(&dir, &format!("Gravação {}-{:02}-{:02} {:02}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond), ".mp4")
+}
 /// Uma tela de mentira: os testes nunca olham a tela de quem está usando o computador.
 fn fake(d: &Desk<Snip>) -> Result<grab::Shot> {
-    use windows::Win32::Foundation::RECT;
     let (w, h) = (1600u32, 900u32);
     let px = d.gfx.offscreen(w, h, 1.0, |p| {
         p.fill_gradient(p.area(), 0.0, &[(0.0, rgb(0x274060)), (1.0, rgb(0xb56576))], false);
@@ -245,7 +376,7 @@ fn fake(d: &Desk<Snip>) -> Result<grab::Shot> {
         }
     })?;
     let r = |x: i32, y: i32, w: i32, h: i32| RECT { left: x, top: y, right: x + w, bottom: y + h };
-    Ok(grab::Shot { x: -6000, y: -5000, img: Image { w, h, px }, windows: vec![r(760, 260, 640, 480), r(120, 110, 760, 560)], screens: vec![r(0, 0, 1600, 900)] })
+    Ok(grab::Shot { x: -6000, y: -5000, img: Image { w, h, px }, windows: vec![(r(760, 260, 640, 480), 1), (r(120, 110, 760, 560), 2)], screens: vec![r(0, 0, 1600, 900)] })
 }
 
 impl Program for Snip {
@@ -268,11 +399,17 @@ impl Program for Snip {
             ink,
             at: (rect(0.0, 0.0, 0.0, 0.0), 1.0),
             read: None,
+            filming: false,
+            computer: d.saved("som") != Some("0"),
+            mic: d.saved("microfone") == Some("1"),
+            fps: if d.saved("quadros") == Some("30") { 30 } else { 60 },
+            film: None,
         };
         win::accept(d.hwnd);
         let arg = std::env::args_os().nth(1);
         match arg {
-            Some(a) if a == "--agora" => {
+            Some(a) if a == "--agora" || a == "--gravar" => {
+                s.filming = a == "--gravar";
                 d.late = true;
                 d.timer(SHOOT, 60);
             }
@@ -282,7 +419,7 @@ impl Program for Snip {
         Ok(s)
     }
     fn keep(&self) -> Vec<(&'static str, String)> {
-        vec![("cor", self.color.to_string()), ("espessura", self.size.to_string()), ("espera", self.wait.to_string())]
+        vec![("cor", self.color.to_string()), ("espessura", self.size.to_string()), ("espera", self.wait.to_string()), ("som", (self.computer as u8).to_string()), ("microfone", (self.mic as u8).to_string()), ("quadros", self.fps.to_string())]
     }
     fn placed(&mut self, d: &mut Desk<Self>, fresh: bool) -> Result<()> {
         if fresh {
@@ -305,15 +442,24 @@ impl Program for Snip {
         ui.icon(p, rect(x, 11.0, 34.0, 34.0), '\u{E8E5}', false, "Abrir uma imagem (Ctrl+O)", Act::Open);
         x -= 36.0;
         ui.icon(p, rect(x, 11.0, 34.0, 34.0), '\u{E916}', self.wait > 0, "Esperar antes de capturar", Act::Wait);
-        if some {
+        x -= 36.0;
+        ui.icon(p, rect(x, 11.0, 34.0, 34.0), '\u{E713}', false, "Opções do vídeo", Act::Options);
+        x -= 36.0;
+        if some || self.film.is_some() {
             let bw = 116.0;
-            ui.button(p, rect(x - bw - 6.0, 11.0, bw, 34.0), "Nova captura", Tone::Accent, Act::New);
+            x -= 36.0;
+            ui.icon(p, rect(x + 36.0, 11.0, 34.0, 34.0), '\u{E714}', false, "Gravar vídeo (Ctrl+G)", Act::Film);
+            ui.button(p, rect(x - bw + 30.0, 11.0, bw, 34.0), "Nova captura", Tone::Accent, Act::New);
         }
         let v = stage(ui.size);
+        if let Some((f, still)) = self.film.as_ref().filter(|_| !some) {
+            return self.draw_film(p, ui, f, still.as_ref());
+        }
         if !some {
             let y = v.cy() - 90.0;
             p.icon('\u{E7A8}', rect(0.0, y, w, 60.0), 42.0, pal.faint);
-            ui.button(p, rect(w / 2.0 - 90.0, y + 84.0, 180.0, 44.0), "Nova captura", Tone::Accent, Act::New);
+            ui.button(p, rect(w / 2.0 - 166.0, y + 84.0, 160.0, 44.0), "Nova captura", Tone::Accent, Act::New);
+            ui.button(p, rect(w / 2.0 + 6.0, y + 84.0, 160.0, 44.0), "Gravar vídeo", Tone::Plain, Act::Film);
             p.text("Arraste uma área, clique numa janela ou pegue a tela inteira", rect(PAD, y + 140.0, w - PAD * 2.0, 22.0), style(13.0, 450, pal.dim, Align::Center));
             p.text("Também dá para colar (Ctrl+V) ou soltar uma imagem aqui", rect(PAD, y + 162.0, w - PAD * 2.0, 22.0), style(13.0, 450, pal.dim, Align::Center));
             return;
@@ -405,10 +551,11 @@ impl Program for Snip {
 
     fn act(&mut self, d: &mut Desk<Self>, a: Act) -> Result<()> {
         match a {
-            Act::New => {
+            Act::New | Act::Film => {
                 if self.read.is_some() {
                     return Ok(());
                 }
+                self.filming = a == Act::Film;
                 // Sai da frente e dá tempo de a tela se refazer sem a janela.
                 win::unseen(d.hwnd, true);
                 let _ = unsafe { ShowWindow(d.hwnd, SW_HIDE) };
@@ -504,6 +651,43 @@ impl Program for Snip {
                 Ok(())
             }
             Act::Page => Ok(()),
+            Act::Options => {
+                let on = |b: bool| if b { '\u{E73E}' } else { ' ' };
+                let v = [("Som do computador", self.computer, Act::Computer), ("Microfone", self.mic, Act::Mic), ("60 quadros por segundo", self.fps == 60, Act::Fps)];
+                let v: Vec<_> = v.into_iter().map(|(text, b, act)| Row::Item(Item { icon: on(b), text, keys: "", on: true, red: false, act })).collect();
+                d.menu(d.mouse.map_or((d.size.0 - 200.0, BAR), |m| (m.0 - 40.0, BAR - 4.0)), &v)
+            }
+            Act::Computer | Act::Mic | Act::Fps => {
+                match a {
+                    Act::Computer => self.computer = !self.computer,
+                    Act::Mic => self.mic = !self.mic,
+                    _ => self.fps = 90 - self.fps,
+                }
+                d.store();
+                Ok(())
+            }
+            Act::Watch | Act::Reveal | Act::CopyFilm | Act::Throw | Act::Thrown | Act::Leave => {
+                let Some(path) = self.film.as_ref().map(|f| f.0.path.clone()) else { return Ok(()) };
+                match a {
+                    Act::Watch => ops::open_in("Play", &path),
+                    Act::Reveal => ops::reveal(&path),
+                    Act::CopyFilm => d.say(if ops::put(&[path], false).is_ok() { "Copiado; é só colar numa pasta ou numa conversa" } else { "Outro programa está usando a área de transferência" }),
+                    Act::Throw => {
+                        let r = vec![Reply { text: "Apagar", tone: Tone::Red, act: Some(Act::Thrown) }, Reply { text: "Cancelar", tone: Tone::Plain, act: None }];
+                        return d.ask("Apagar este vídeo?", "Ele vai para a Lixeira.", r);
+                    }
+                    Act::Thrown => match ops::run(&ops::Op::Recycle(vec![path]), d.hwnd.0 as isize, true) {
+                        Ok(true) => {
+                            self.film = None;
+                            d.say("Foi para a Lixeira");
+                        }
+                        _ => d.say("Não consegui apagar; ele pode estar aberto em outro programa"),
+                    },
+                    _ => self.film = None,
+                }
+                self.label(d);
+                Ok(())
+            }
         }
     }
     fn drag(&mut self, d: &mut Desk<Self>, _a: Act, at: (f32, f32), end: bool) -> Result<()> {
@@ -591,6 +775,11 @@ impl Program for Snip {
                 let some = self.now.is_some();
                 let a = match VIRTUAL_KEY(c) {
                     VK_N if ctrl => Act::New,
+                    VK_G if ctrl => Act::Film,
+                    VK_RETURN | VK_SPACE if self.film.is_some() && !some => Act::Watch,
+                    VK_C if ctrl && self.film.is_some() && !some => Act::CopyFilm,
+                    VK_DELETE if self.film.is_some() && !some => Act::Throw,
+                    VK_ESCAPE if self.film.is_some() && !some => Act::Leave,
                     VK_RETURN | VK_SPACE if !some => Act::New,
                     VK_O if ctrl => Act::Open,
                     VK_V if ctrl => Act::Paste,

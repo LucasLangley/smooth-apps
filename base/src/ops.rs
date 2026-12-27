@@ -336,6 +336,31 @@ pub fn dragging() -> bool {
     DRAGGING.get()
 }
 
+/// Outro programa nosso, na mesma pasta que este: "Files", "Play"…
+pub fn sibling(name: &str) -> Option<PathBuf> {
+    let me = std::env::current_exe().ok()?;
+    [format!("Smooth {name}.exe"), format!("smooth-{}.exe", name.to_lowercase())].iter().map(|n| me.with_file_name(n)).find(|p| p.is_file())
+}
+/// Abre no programa nosso, se ele estiver aqui; senão, no do Windows.
+pub fn open_in(name: &str, p: &Path) {
+    if sibling(name).is_some_and(|x| std::process::Command::new(x).arg(p).spawn().is_ok()) {
+        return;
+    }
+    let p = p.to_path_buf();
+    std::thread::spawn(move || unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        crate::files::open(&p);
+        CoUninitialize();
+    });
+}
+/// Mostra o arquivo escolhido na pasta dele.
+pub fn reveal(p: &Path) {
+    use std::os::windows::process::CommandExt;
+    if sibling("Files").is_some_and(|x| std::process::Command::new(x).arg(p).spawn().is_ok()) {
+        return;
+    }
+    let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", p.display())).spawn();
+}
 pub fn exists(p: &Path) -> bool {
     std::fs::symlink_metadata(p).is_ok()
 }
