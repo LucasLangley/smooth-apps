@@ -173,13 +173,51 @@ impl<W: FnMut(&[u8]) -> Result<()>> Out<'_, W> {
 
 /// Lê de `r` até o fim do fluxo e entrega os pedaços a `w`.
 pub fn inflate(r: &mut impl Read, w: &mut impl FnMut(&[u8]) -> Result<()>) -> Result<()> {
+    undo(r, w, false)
+}
+/// O mesmo, aos pedidos: quem trabalha é outra linha, que para quando ninguém mais quer.
+pub(crate) struct Piped {
+    from: std::sync::mpsc::Receiver<Result<Vec<u8>>>,
+    now: Vec<u8>,
+    at: usize,
+}
+impl Piped {
+    pub fn new(mut src: crate::lzma::Src, wide: bool) -> Piped {
+        let (tx, from) = std::sync::mpsc::sync_channel(2);
+        std::thread::spawn(move || {
+            let r = undo(&mut src, &mut |b| tx.send(Ok(b.to_vec())).map_err(|_| crate::stopped()), wide);
+            if let Err(e) = r {
+                let _ = tx.send(Err(e));
+            }
+        });
+        Piped { from, now: vec![], at: 0 }
+    }
+}
+impl Read for Piped {
+    fn read(&mut self, b: &mut [u8]) -> Result<usize> {
+        while self.at == self.now.len() {
+            match self.from.recv() {
+                Ok(v) => (self.now, self.at) = (v?, 0),
+                Err(_) => return Ok(0),
+            }
+        }
+        let n = b.len().min(self.now.len() - self.at);
+        b[..n].copy_from_slice(&self.now[self.at..self.at + n]);
+        self.at += n;
+        Ok(n)
+    }
+}
+/// `wide` é o Deflate64, o que o Explorador usa num zip de mais de 2 GB: vai mais longe, e uma
+/// repetição pode ter até 64 KB.
+pub(crate) fn undo(r: &mut impl Read, w: &mut impl FnMut(&[u8]) -> Result<()>, wide: bool) -> Result<()> {
+    let far = if wide { 32 } else { 30 };
     let mut b = Bits { r, buf: Box::new([0; 1 << 15]), at: 0, end: 0, hold: 0, n: 0 };
     let mut o = Out { w, win: vec![0; WIN], at: 0, sent: 0, full: false };
     let fixed = || -> Result<(Codes, Codes)> {
         let mut l = [8u8; 288];
         l[144..256].fill(9);
         l[256..280].fill(7);
-        Ok((Codes::new(&l)?, Codes::new(&[5; 30])?))
+        Ok((Codes::new(&l)?, Codes::new(&[5; 32][..far])?))
     };
     loop {
         let last = b.take(1)? == 1;
@@ -203,7 +241,7 @@ pub fn inflate(r: &mut impl Read, w: &mut impl FnMut(&[u8]) -> Result<()>) -> Re
             1 => fixed()?,
             2 => {
                 let (nl, nd, nc) = (b.take(5)? as usize + 257, b.take(5)? as usize + 1, b.take(4)? as usize + 4);
-                if nl > 286 || nd > 30 {
+                if nl > 286 || nd > far {
                     return Err(bad());
                 }
                 let mut l = [0u8; 19];
@@ -241,9 +279,13 @@ pub fn inflate(r: &mut impl Read, w: &mut impl FnMut(&[u8]) -> Result<()>) -> Re
                 0..=255 => o.put(s as u8)?,
                 256 => break,
                 _ => {
-                    let (base, more) = *LEN.get(s - 257).ok_or_else(bad)?;
+                    let (base, more) = if wide && s == 285 { (3, 16) } else { *LEN.get(s - 257).ok_or_else(bad)? };
                     let len = base as usize + b.take(more as u32)? as usize;
-                    let (base, more) = *DIST.get(dist.next(&mut b)? as usize).ok_or_else(bad)?;
+                    let (base, more) = match dist.next(&mut b)? {
+                        30 if wide => (32769, 14),
+                        31 if wide => (49153, 14),
+                        n => *DIST.get(n as usize).ok_or_else(bad)?,
+                    };
                     let d = base as usize + b.take(more as u32)? as usize;
                     o.copy(len, d)?;
                 }

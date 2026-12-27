@@ -153,6 +153,8 @@ pub(crate) struct Clear {
     r: Take<Chain>,
     how: How,
 }
+// As chaves do Windows são só dele, e ninguém o usa de dois lugares ao mesmo tempo.
+unsafe impl Send for Clear {}
 impl Clear {
     /// `r` começa nos dados do item e tem o tamanho deles.
     pub fn new(mut r: Take<Chain>, seal: Option<Seal>, key: &str) -> Result<Clear> {

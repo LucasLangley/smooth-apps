@@ -30,7 +30,7 @@ O instalador faz pastas, discos e `Win+E` abrirem nele; a Lixeira, o Painel de C
 | F2 com vários escolhidos | renomear todos, pelo Smooth Rename |
 | F5 | ler a pasta de novo |
 
-Zip, 7z, rar, tar e cab abrem por dentro, como uma pasta; os quatro últimos são só para ler, pelo leitor do próprio Windows. O menu do botão direito compacta em zip e extrai. Zip, 7z e rar com senha pedem a senha e abrem, mesmo os que escondem até os nomes. Os divididos em pedaços (`.part1.rar`, `.7z.001`, `.zip.001`) abrem por qualquer um deles, com todos na mesma pasta. Fica de fora o rar do formato antigo, de antes de 2013, quando tem senha ou está em pedaços.
+Zip, 7z, rar, tar e cab abrem por dentro, como uma pasta; os quatro últimos são só para ler, pelo leitor do próprio Windows. O menu do botão direito compacta em zip e extrai. Zip, 7z e rar com senha pedem a senha e abrem, mesmo os que escondem até os nomes. Os zip grandes que o próprio Explorador faz, em Deflate64, abrem também, assim como os em bzip2 e LZMA. Os divididos em pedaços (`.part1.rar`, `.7z.001`, `.zip.001`) abrem por qualquer um deles, com todos na mesma pasta. Fica de fora o rar do formato antigo, de antes de 2013, quando tem senha ou está em pedaços.
 
 Uma imagem de disco (`.iso`) abre como um disco, com uma letra só dela; **Ejetar**, no botão direito do disco, tira.
 

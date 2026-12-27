@@ -1,6 +1,8 @@
 //! 7z com senha, ou compactado em PPMd, que o leitor do Windows erra. Os outros continuam com ele.
+use crate::bzip::Bzip;
 use crate::chain::Chain;
 use crate::crc;
+use crate::inflate::Piped;
 use crate::lock::{wrong, Cbc};
 use crate::lzma::{fill, Bcj, Bcj2, Delta, Lzma, Lzma2, Src};
 use crate::other::Pour;
@@ -18,7 +20,7 @@ const BIG: u64 = 256 << 20;
 const AES: u64 = 0x06f1_0701;
 /// Os que sabemos desfazer, além da AES.
 const PPMD: u64 = 0x30401;
-const KNOWN: [u64; 9] = [0, 3, 4, 0x21, 0x30101, PPMD, 0x303_0103, 0x303_011b, AES];
+const KNOWN: [u64; 12] = [0, 3, 4, 0x21, 0x30101, PPMD, 0x40108, 0x40109, 0x40202, 0x303_0103, 0x303_011b, AES];
 
 struct Coder {
     id: u64,
@@ -432,6 +434,8 @@ impl Streams {
             4 | 0x303_0103 => Box::new(Bcj::new(one)),
             0x21 => Box::new(Lzma2::new(one, &c.props, all)?),
             0x30101 => Box::new(Lzma::new(one, &c.props, all)?),
+            0x40108 | 0x40109 => Box::new(Piped::new(one, c.id == 0x40109)),
+            0x40202 => Box::new(Bzip::new(one)),
             PPMD => Box::new(Ppmd::new(one, &c.props, all)?),
             AES => Box::new(Aes::new(one, &c.props, key)?),
             _ => return Err(Error::new(ErrorKind::Unsupported, "usa uma compactação que este programa não conhece")),
@@ -635,7 +639,7 @@ mod tests {
     #[ignore = "precisa de um 7-Zip, em SMOOTH_7Z"]
     fn abre_os_do_7_zip() {
         let d = place("a");
-        let ways: [&[&str]; 11] = [&[], &["-m0=lzma"], &["-m0=lzma2:d64k"], &["-m0=copy"], &["-ms=off"], &["-m0=lzma:lc=0:lp=2:pb=0"], &["-m0=bcj", "-m1=lzma"], &["-m0=bcj2", "-m1=lzma:d1m", "-m2=lzma:d64k", "-m3=lzma:d64k", "-mb0:1", "-mb0s1:2", "-mb0s2:3"], &["-m0=delta:4", "-m1=lzma2"], &["-mf=off", "-mx=1"], &["-mx=9", "-mmt=4"]];
+        let ways: [&[&str]; 15] = [&["-m0=bzip2"], &["-m0=bzip2:d100k", "-mx=1"], &["-m0=deflate"], &["-m0=deflate64"], &[], &["-m0=lzma"], &["-m0=lzma2:d64k"], &["-m0=copy"], &["-ms=off"], &["-m0=lzma:lc=0:lp=2:pb=0"], &["-m0=bcj", "-m1=lzma"], &["-m0=bcj2", "-m1=lzma:d1m", "-m2=lzma:d64k", "-m3=lzma:d64k", "-mb0:1", "-mb0s1:2", "-mb0s2:3"], &["-m0=delta:4", "-m1=lzma2"], &["-mf=off", "-mx=1"], &["-mx=9", "-mmt=4"]];
         for (n, w) in ways.iter().enumerate() {
             for hide in [false, true] {
                 let mut how = w.to_vec();
@@ -659,9 +663,50 @@ mod tests {
                 assert!(Archive::open(&z).is_ok());
             }
         }
-        // Uma compactação de que não sabemos nada: diz isso, e não que a senha está errada.
-        let z = seven(&d, &["-m0=bzip2", "-pa"], "bz.7z");
+        // Um filtro de que não sabemos nada: diz isso, e não que a senha está errada.
+        let z = seven(&d, &["-m0=ppc", "-m1=lzma", "-pa"], "ppc.7z");
         assert!(Archive::open(&z).unwrap().items.iter().any(|i| i.shut == Some(Why::Method)));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    /// Os zip que não usam o deflate comum.
+    #[test]
+    #[ignore = "precisa de um 7-Zip, em SMOOTH_7Z"]
+    fn abre_zip_de_outros_jeitos() {
+        let d = place("z");
+        // Longe e comprido, para o Deflate64 ir além do que o outro vai.
+        let mut wide = std::fs::read(d.join("Coisas/prog.exe")).unwrap()[..60_000].to_vec();
+        wide.extend(wide.clone());
+        wide.extend([7; 200_000]);
+        std::fs::write(d.join("Coisas/longe.bin"), wide).unwrap();
+        for m in ["Deflate64", "BZip2", "LZMA"] {
+            for lock in ["", "-mem=AES256", "-mem=ZipCrypto"] {
+                let how = format!("-mm={m}");
+                let mut how = vec!["-tzip", how.as_str()];
+                if !lock.is_empty() {
+                    how.extend(["-psol", lock]);
+                }
+                let z = seven(&d, &how, &format!("{m}{lock}.zip"));
+                let mut a = Archive::open(&z).unwrap();
+                assert_eq!(a.asks(), !lock.is_empty());
+                if !lock.is_empty() {
+                    a.key = Some("lua".into());
+                    assert!(!a.fits(), "{m} {lock}");
+                    a.key = Some("sol".into());
+                }
+                assert!(a.fits(), "{m} {lock}");
+                for i in a.items.iter().filter(|i| !i.dir) {
+                    let mut b = vec![];
+                    a.read(i, &mut b, &mut |_| true).unwrap_or_else(|e| panic!("{m} {lock} {}: {e}", i.name));
+                    assert!(b == std::fs::read(d.join(&i.name)).unwrap(), "{m} {lock} {}", i.name);
+                }
+                // Um estragado no meio não passa.
+                let mut b = std::fs::read(&z).unwrap();
+                let half = b.len() / 2;
+                b[half] ^= 1;
+                std::fs::write(&z, b).unwrap();
+                assert!(a.items.iter().any(|i| !i.dir && a.read(i, &mut std::io::sink(), &mut |_| true).is_err()), "{m} {lock}");
+            }
+        }
         std::fs::remove_dir_all(d).unwrap();
     }
     /// Com pouca memória o modelo recomeça muitas vezes, e com muita ele cresce até o fim.
@@ -735,7 +780,7 @@ mod tests {
         std::fs::remove_file(d.join("Coisas/prog32.exe")).unwrap();
         std::fs::write(d.join("Coisas/grande.bin"), "de novo e de novo, ".repeat(900)).unwrap();
         let mut x = 7u32;
-        for how in [&["-pa", "-mhc=off"][..], &["-pa"], &["-pa", "-mhe=on"], &["-pa", "-mhc=off", "-m0=lzma"], &["-mhc=off", "-m0=ppmd:mem=64k"]] {
+        for how in [&["-pa", "-mhc=off"][..], &["-pa"], &["-pa", "-mhe=on"], &["-pa", "-mhc=off", "-m0=lzma"], &["-mhc=off", "-m0=ppmd:mem=64k"], &["-pa", "-mhc=off", "-m0=bzip2"], &["-pa", "-mhc=off", "-m0=deflate64"]] {
             let z = seven(&d, how, "x.7z");
             let good = std::fs::read(&z).unwrap();
             std::fs::remove_file(&z).unwrap();

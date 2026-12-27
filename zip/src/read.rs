@@ -1,12 +1,14 @@
 use crate::chain::{lacks, missing, sliced, Chain};
-use crate::inflate::inflate;
+use crate::bzip::Bzip;
+use crate::inflate::undo;
+use crate::lzma::{Lzma, Src};
 use crate::lock::{Clear, Seal};
 use crate::{rar, seven};
 use crate::{crc, stopped};
 use std::fs::File;
 use std::io::{BufWriter, Error, ErrorKind, Read, Result, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use windows::Win32::Foundation::FILETIME;
 use windows::core::w;
 use windows::Win32::Globalization::{GetLocaleInfoEx, MultiByteToWideChar, LOCALE_IDEFAULTCODEPAGE, MULTI_BYTE_TO_WIDE_CHAR_FLAGS};
@@ -87,6 +89,12 @@ impl Own {
             Some(e) if e.eq_ignore_ascii_case("rar") => rar::Book::open(p, key)?.map(|(b, v)| (Own::Rar(b), v)),
             _ => None,
         })
+    }
+}
+struct Lent(Arc<Mutex<Clear>>);
+impl Read for Lent {
+    fn read(&mut self, b: &mut [u8]) -> Result<usize> {
+        self.0.lock().map_err(|_| bad("os dados estão estragados"))?.read(b)
     }
 }
 static SEEN: std::sync::Mutex<Vec<Seen>> = std::sync::Mutex::new(vec![]);
@@ -259,7 +267,7 @@ impl Archive {
             if let Some(name) = safe(&name) {
                 let locked = flags & 1 != 0;
                 // O bit 6 é uma cifra que quase ninguém usou.
-                let shut = if method != 0 && method != 8 || locked && flags & 0x40 != 0 { Some(Why::Method) } else if locked { Some(Why::Locked) } else { None };
+                let shut = if ![0, 8, 9, 12, 14].contains(&method) || locked && flags & 0x40 != 0 { Some(Why::Method) } else if locked { Some(Why::Locked) } else { None };
                 let seal = locked.then(|| aes.unwrap_or(Seal::Old([h[19], h[13]])));
                 items.push(Item { name, dir, size, packed, time, crc: u32at(h, 16), shut, seal, method, at });
             }
@@ -327,16 +335,35 @@ impl Archive {
             w.write_all(p)?;
             if tick(p.len() as u64) { Ok(()) } else { Err(stopped()) }
         };
-        if i.method == 8 {
-            inflate(&mut r, &mut out)?;
-        } else {
+        let mut pour = |r: &mut dyn Read| -> Result<()> {
             let mut b = vec![0; 1 << 16];
             loop {
                 let n = r.read(&mut b)?;
                 if n == 0 {
-                    break;
+                    return Ok(());
                 }
                 out(&b[..n])?;
+            }
+        };
+        match i.method {
+            0 => pour(&mut r)?,
+            8 | 9 => undo(&mut r, &mut out, i.method == 9)?,
+            m => {
+                // Os dois querem ser donos de onde leem, e depois ainda falta a conferência da senha.
+                let lent = Arc::new(Mutex::new(r));
+                let mut src: Src = Box::new(Lent(lent.clone()));
+                if m == 12 {
+                    pour(&mut Bzip::new(src))?;
+                } else {
+                    // A versão, o tamanho do que segue, e o que segue.
+                    let mut h = [0u8; 9];
+                    src.read_exact(&mut h)?;
+                    if u16at(&h, 2) != 5 {
+                        return Err(bad("os dados estão estragados"));
+                    }
+                    pour(&mut Lzma::new(src, &h[4..], i.size)?.take(i.size))?;
+                }
+                r = Arc::into_inner(lent).and_then(|m| m.into_inner().ok()).ok_or_else(|| bad("os dados estão estragados"))?;
             }
         }
         let summed = !matches!(i.seal, Some(Seal::Aes(_, false)));
