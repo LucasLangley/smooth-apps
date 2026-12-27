@@ -1,0 +1,228 @@
+0000 007F Latim básico
+0080 00FF Latim-1 suplementar
+0100 017F Latim estendido A
+0180 024F Latim estendido B
+0250 02AF Alfabeto fonético
+02B0 02FF Letras modificadoras
+0300 036F Acentos que combinam
+0370 03FF Grego e copta
+0400 04FF Cirílico
+0500 052F Cirílico suplementar
+0530 058F Armênio
+0590 05FF Hebraico
+0600 06FF Árabe
+0700 074F Siríaco
+0750 077F Árabe suplementar
+0780 07BF Thaana
+07C0 07FF N’Ko
+0800 083F Samaritano
+0840 085F Mandaico
+0860 086F Siríaco suplementar
+0870 089F Árabe estendido B
+08A0 08FF Árabe estendido A
+0900 097F Devanágari
+0980 09FF Bengali
+0A00 0A7F Gurmukhi
+0A80 0AFF Guzerate
+0B00 0B7F Oriá
+0B80 0BFF Tâmil
+0C00 0C7F Telugo
+0C80 0CFF Canarês
+0D00 0D7F Malaiala
+0D80 0DFF Cingalês
+0E00 0E7F Tailandês
+0E80 0EFF Laosiano
+0F00 0FFF Tibetano
+1000 109F Birmanês
+10A0 10FF Georgiano
+1100 11FF Hangul Jamo
+1200 137F Etíope
+1380 139F Etíope suplementar
+13A0 13FF Cherokee
+1400 167F Silabário canadense
+1680 169F Ogham
+16A0 16FF Runas
+1700 171F Tagalo
+1720 173F Hanunó’o
+1740 175F Buhid
+1760 177F Tagbanwa
+1780 17FF Khmer
+1800 18AF Mongol
+18B0 18FF Silabário canadense estendido
+1900 194F Limbu
+1950 197F Tai Le
+1980 19DF Tai Lue novo
+19E0 19FF Símbolos khmer
+1A00 1A1F Buguinês
+1A20 1AAF Tai Tham
+1AB0 1AFF Acentos que combinam, estendido
+1B00 1B7F Balinês
+1B80 1BBF Sundanês
+1BC0 1BFF Batak
+1C00 1C4F Lepcha
+1C50 1C7F Ol Chiki
+1C80 1C8F Cirílico estendido C
+1C90 1CBF Georgiano estendido
+1CC0 1CCF Sundanês suplementar
+1CD0 1CFF Extensões védicas
+1D00 1D7F Extensões fonéticas
+1D80 1DBF Extensões fonéticas suplementares
+1DC0 1DFF Acentos que combinam, suplemento
+1E00 1EFF Latim estendido adicional
+1F00 1FFF Grego estendido
+2000 206F Pontuação geral
+2070 209F Sobrescritos e subscritos
+20A0 20CF Moedas
+20D0 20FF Marcas para símbolos
+2100 214F Símbolos parecidos com letras
+2150 218F Frações e números romanos
+2190 21FF Setas
+2200 22FF Sinais de matemática
+2300 23FF Sinais técnicos
+2400 243F Figuras de controle
+2440 245F Leitura óptica
+2460 24FF Letras e números em círculo
+2500 257F Linhas de caixa
+2580 259F Blocos cheios
+25A0 25FF Formas geométricas
+2600 26FF Símbolos diversos
+2700 27BF Enfeites
+27C0 27EF Matemática diversa A
+27F0 27FF Setas suplementares A
+2800 28FF Braille
+2900 297F Setas suplementares B
+2980 29FF Matemática diversa B
+2A00 2AFF Matemática suplementar
+2B00 2BFF Símbolos e setas diversos
+2C00 2C5F Glagolítico
+2C60 2C7F Latim estendido C
+2C80 2CFF Copta
+2D00 2D2F Georgiano suplementar
+2D30 2D7F Tifinagh
+2D80 2DDF Etíope estendido
+2DE0 2DFF Cirílico estendido A
+2E00 2E7F Pontuação suplementar
+2E80 2EFF Radicais chineses suplementares
+2F00 2FDF Radicais Kangxi
+2FF0 2FFF Descrição de ideogramas
+3000 303F Pontuação chinesa e japonesa
+3040 309F Hiragana
+30A0 30FF Katakana
+3100 312F Bopomofo
+3130 318F Hangul Jamo compatível
+3190 319F Kanbun
+31A0 31BF Bopomofo estendido
+31C0 31EF Traços chineses
+31F0 31FF Katakana fonético
+3200 32FF Letras e meses em círculo
+3300 33FF Abreviações chinesas e japonesas
+3400 4DBF Ideogramas, extensão A
+4DC0 4DFF Hexagramas do I Ching
+4E00 9FFF Ideogramas chineses
+A000 A48F Sílabas yi
+A490 A4CF Radicais yi
+A4D0 A4FF Lisu
+A500 A63F Vai
+A640 A69F Cirílico estendido B
+A6A0 A6FF Bamum
+A700 A71F Letras de tom
+A720 A7FF Latim estendido D
+A800 A82F Syloti Nagri
+A830 A83F Números indianos
+A840 A87F Phags-pa
+A880 A8DF Saurashtra
+A8E0 A8FF Devanágari estendido
+A900 A92F Kayah Li
+A930 A95F Rejang
+A960 A97F Hangul Jamo estendido A
+A980 A9DF Javanês
+A9E0 A9FF Birmanês estendido B
+AA00 AA5F Cham
+AA60 AA7F Birmanês estendido A
+AA80 AADF Tai Viet
+AAE0 AAFF Meetei Mayek estendido
+AB00 AB2F Etíope estendido A
+AB30 AB6F Latim estendido E
+AB70 ABBF Cherokee suplementar
+ABC0 ABFF Meetei Mayek
+AC00 D7AF Sílabas coreanas
+D7B0 D7FF Hangul Jamo estendido B
+E000 F8FF Uso particular
+F900 FAFF Ideogramas compatíveis
+FB00 FB4F Letras ligadas
+FB50 FDFF Formas árabes A
+FE00 FE0F Seletores de variação
+FE10 FE1F Formas verticais
+FE20 FE2F Meias marcas que combinam
+FE30 FE4F Formas chinesas compatíveis
+FE50 FE6F Formas pequenas
+FE70 FEFF Formas árabes B
+FF00 FFEF Letras largas e estreitas
+FFF0 FFFF Especiais
+10000 1007F Linear B, sílabas
+10080 100FF Linear B, ideogramas
+10100 1013F Números egeus
+10140 1018F Números gregos antigos
+10190 101CF Símbolos antigos
+101D0 101FF Disco de Festo
+10280 1029F Lício
+102A0 102DF Cário
+10300 1032F Itálico antigo
+10330 1034F Gótico
+10380 1039F Ugarítico
+103A0 103DF Persa antigo
+10400 1044F Deseret
+10450 1047F Shaviano
+10480 104AF Osmanya
+104B0 104FF Osage
+10800 1083F Cipriota
+10840 1085F Aramaico imperial
+10900 1091F Fenício
+10920 1093F Lídio
+10980 1099F Hieróglifos meroíticos
+109A0 109FF Meroítico cursivo
+10A00 10A5F Kharoshthi
+10A60 10A7F Árabe do sul antigo
+10B00 10B3F Avéstico
+10B40 10B5F Parta
+10B60 10B7F Pálavi
+10C00 10C4F Turco antigo
+11000 1107F Brahmi
+12000 123FF Cuneiforme
+12400 1247F Números cuneiformes
+13000 1342F Hieróglifos egípcios
+1B000 1B0FF Kana suplementar
+1D000 1D0FF Música bizantina
+1D100 1D1FF Música
+1D200 1D24F Música grega antiga
+1D300 1D35F Tai Xuan Jing
+1D360 1D37F Varetas de contar
+1D400 1D7FF Letras de matemática
+1EE00 1EEFF Letras árabes de matemática
+1F000 1F02F Mahjong
+1F030 1F09F Dominó
+1F0A0 1F0FF Baralho
+1F100 1F1FF Letras em quadros
+1F200 1F2FF Ideogramas em quadros
+1F300 1F5FF Figuras e símbolos
+1F600 1F64F Rostos
+1F650 1F67F Enfeites tipográficos
+1F680 1F6FF Transportes e mapas
+1F700 1F77F Alquimia
+1F780 1F7FF Formas geométricas estendidas
+1F800 1F8FF Setas suplementares C
+1F900 1F9FF Figuras suplementares
+1FA00 1FA6F Xadrez
+1FA70 1FAFF Figuras estendidas A
+1FB00 1FBFF Computadores antigos
+20000 2A6DF Ideogramas, extensão B
+2A700 2B73F Ideogramas, extensão C
+2B740 2B81F Ideogramas, extensão D
+2B820 2CEAF Ideogramas, extensão E
+2CEB0 2EBEF Ideogramas, extensão F
+2F800 2FA1F Ideogramas compatíveis suplementares
+30000 3134F Ideogramas, extensão G
+E0000 E007F Etiquetas
+E0100 E01EF Seletores de variação suplementares
+F0000 FFFFF Uso particular A
+100000 10FFFF Uso particular B
