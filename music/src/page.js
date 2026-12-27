@@ -181,6 +181,13 @@
     const now = a.getPlaybackQuality ? a.getPlaybackQuality() : '';
     if (look ? now !== look : !/^(tiny|small)$/.test(now)) a.setPlaybackQualityRange(look || 'small', look || 'small');
   };
+  // Mudar a qualidade recarrega a música do começo: tem de ser antes do primeiro som, ou ele se ouve duas vezes.
+  let graded = '';
+  document.addEventListener('loadstart', x => {
+    const v = current(), now = v + ' ' + look;
+    if (x.target.tagName !== 'VIDEO' || !v || now === graded) return;
+    graded = now; quality();
+  }, true);
   const isFilm = () => { const a = api(), r = a && a.getPlayerResponse && a.getPlayerResponse(); return isClip(r && r.videoDetails && r.videoDetails.musicVideoType); };
   // Só o vídeo à vista, do tamanho da página: os botões são os do programa.
   const dress = on => {
@@ -223,7 +230,7 @@ html.sm-film #movie_player video { position: absolute !important; left: 0 !impor
     const v = x.target; if (v.tagName !== 'VIDEO' || !v.currentTime) return;
     const n = current(), a = api();
     if (n !== begun) {
-      begun = n; volume(); state(); queue(); quality(); aim();
+      begun = n; volume(); state(); queue(); aim();
       if (look) dress(true);
     }
     if (was.knew !== n) like();
