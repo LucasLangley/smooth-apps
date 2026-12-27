@@ -96,6 +96,7 @@ dependencies = [
  "smooth-compose",
  "smooth-motion",
  "smooth-shapes",
+ "smooth-zip",
  "windows",
  "windows-core",
  "windows-numerics",
@@ -172,6 +173,7 @@ dependencies = [
  "smooth-compose",
  "smooth-motion",
  "smooth-shapes",
+ "smooth-zip",
  "windows",
  "windows-core",
  "windows-numerics",
@@ -313,6 +315,13 @@ dependencies = [
  "windows-core",
  "windows-numerics",
  "winresource",
+]
+
+[[package]]
+name = "smooth-zip"
+version = "0.1.0"
+dependencies = [
+ "windows",
 ]
 
 [[package]]

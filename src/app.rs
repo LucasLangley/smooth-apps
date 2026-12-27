@@ -37,7 +37,9 @@ use windows_numerics::{Vector2, Vector3};
 mod choose;
 mod more;
 mod way;
+mod work;
 use choose::Pick;
+use work::{Fruit, Past, Then, Told, Work, DONE};
 
 const SIDE: f32 = 212.0;
 const BAR: f32 = win::CAPTION;
@@ -60,7 +62,10 @@ enum Msg {
     Found(u64, Vec<Entry>, bool),
     Drives(Vec<Drive>),
     Art(Picture),
-    Done(Wish, Option<u32>, Result<bool>),
+    Done(Wish, Option<u32>, &'static str, Result<Told>),
+    /// Um trabalho nosso acabou.
+    Fruit(Wish, std::io::Result<Fruit>),
+    Rewound(Wish, &'static str, bool, Result<Told>),
     /// Quem pediu um arquivo respondeu.
     Heard,
 }
@@ -89,6 +94,8 @@ enum Act {
     Accept,
     Cancel,
     Swap(bool),
+    /// Parar o trabalho em andamento.
+    Halt,
 }
 #[derive(Clone)]
 struct Hit {
@@ -103,7 +110,7 @@ fn aim(arg: &Path) -> Option<(PathBuf, Option<PathBuf>)> {
     // O Windows escreve "C:\", e a barra antes das aspas faz delas parte do nome.
     let t = t.trim_matches('"');
     let p = if t.ends_with(':') { PathBuf::from(format!("{t}\\")) } else { std::path::absolute(t).ok()? };
-    if p.is_dir() {
+    if p.is_dir() || files::zipped(&p).is_some() {
         return Some((p, None));
     }
     let up = p.parent().filter(|u| u.is_dir())?.to_path_buf();
@@ -179,6 +186,10 @@ pub enum Do {
     NewFolder,
     All,
     Refresh,
+    Pack,
+    Unpack,
+    Undo,
+    Redo,
 }
 
 /// Trabalhos do Windows com um laço só deles; rodam quando o programa não está ocupado.
@@ -192,6 +203,7 @@ pub enum Job {
 }
 pub fn perform(h: HWND, j: Job) {
     let r = match &j {
+        Job::Drag(v) if files::zipped(&v[0]).is_some_and(|z| !z.1.is_empty()) => crate::with(|a| a.carry(v)).flatten().map_or(Ok(()), |v| ops::drag(h, &v)),
         Job::Drag(v) => ops::drag(h, v),
         // Montar o menu chama os outros programas, que podem demorar ou mandar mensagens.
         Job::More(v) => Shell::open(h, v, win::held(VK_SHIFT)).and_then(|s| {
@@ -232,6 +244,7 @@ struct Chrome {
     bar: Layer,
     head: Layer,
     foot: Layer,
+    pill: Layer,
     stage: ContainerVisual,
     clip: RectangleClip,
     thumb: Halo,
@@ -270,6 +283,11 @@ pub struct App {
     path: PathBuf,
     all: Vec<Entry>,
     failed: Option<String>,
+    /// O zip em que estamos, quando a pasta à vista fica dentro de um.
+    zip: Option<PathBuf>,
+    work: Option<Work>,
+    undo: Vec<Past>,
+    redo: Vec<Past>,
     back: Vec<Spot>,
     forward: Vec<Spot>,
     tabs: Vec<Tab>,
@@ -342,6 +360,7 @@ impl Chrome {
             bar: gfx.layer()?,
             head: gfx.layer()?,
             foot: gfx.layer()?,
+            pill: gfx.layer()?,
             stage: c.CreateContainerVisual()?,
             thumb: halo(3.0, p.dim.alpha(0.45), none)?,
             caret: Caret::new(gfx, p.accent)?,
@@ -356,6 +375,7 @@ impl Chrome {
         kids.InsertAtTop(&ch.foot.visual)?;
         kids.InsertAtTop(&ch.thumb.visual)?;
         kids.InsertAtTop(&ch.caret.visual)?;
+        kids.InsertAtTop(&ch.pill.visual)?;
         ch.caret.visual.SetIsVisible(false)?;
         Ok(ch)
     }
@@ -425,6 +445,10 @@ impl App {
             drives: vec![],
             all: vec![],
             failed: None,
+            zip: None,
+            work: None,
+            undo: vec![],
+            redo: vec![],
             back: vec![],
             forward: vec![],
             tabs: vec![],
@@ -473,6 +497,7 @@ impl App {
         let spot = chosen.map(|c| Spot { path: start.clone(), scroll: 0.0, chosen: Some(c) });
         a.go(start, How::Aside, Trail::New, spot);
         a.look_drives();
+        work::sweep();
         a.layout(None)?;
         unsafe {
             // Do jeito que o atalho pede: normal, maximizada ou sem tomar o foco.
@@ -860,6 +885,7 @@ impl App {
         let one = |f: &Field| f.span().0 == f.span().1;
         let top = (if let Some(f) = &self.way { one(f) } else { self.focus && one(&self.query) }).then(|| rect(caret_at, 19.0, 1.4, 18.0));
         let caret = self.foot(&mut hits)?.or(top);
+        self.pill(&mut hits)?;
         self.ch.caret.visual.SetIsVisible(caret.is_some())?;
         if let Some(r) = caret {
             self.ch.caret.place(r.scale(k))?;
@@ -1007,6 +1033,7 @@ impl App {
         self.failed = r.as_ref().err().map(|e| match e.kind() {
             std::io::ErrorKind::PermissionDenied => "O Windows não deixa abrir esta pasta".into(),
             std::io::ErrorKind::NotFound => "Esta pasta não existe mais".into(),
+            std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof => "Este zip está estragado ou incompleto".into(),
             _ => "Não foi possível abrir esta pasta".to_string(),
         });
         self.all = r.unwrap_or_default();
@@ -1015,6 +1042,7 @@ impl App {
         self.all = all;
         files::sort(&mut self.all, self.sort.0, self.sort.1);
         self.path = t.to.path.clone();
+        self.zip = files::zipped(&self.path).map(|z| z.0);
         self.tabs[self.tab].spot = t.to.clone();
         ops::unwatch(std::mem::replace(&mut self.watch, ops::watch(self.hwnd, &self.path)));
         self.query = Field::default();
@@ -1035,6 +1063,7 @@ impl App {
             let t = match &self.pick {
                 Some(p) if p.req.kind == smooth_ask::Kind::Folder => "Não há outra pasta aqui dentro",
                 Some(p) if !p.req.masks(p.at).is_empty() => "Nenhum arquivo deste tipo aqui",
+                _ if self.packed() => "Não há nada neste zip",
                 _ => "Esta pasta está vazia",
             };
             return Some(('\u{E8B7}', t.into()));
@@ -1115,6 +1144,14 @@ impl App {
             self.fill()?;
             self.chrome(None)?;
             return self.accept();
+        }
+        if e.packed {
+            self.unpack(vec![e.path], Then::Launch);
+            return Ok(());
+        }
+        if e.ext() == "zip" {
+            self.go(e.path, How::Dive(Some(at)), Trail::New, None);
+            return Ok(());
         }
         launch(e.path);
         Ok(())
@@ -1197,6 +1234,7 @@ impl App {
                     self.lay_kinds(r)?;
                 }
             }
+            Act::Halt => self.halt(),
             Act::Accept => self.accept()?,
             Act::Swap(yes) => self.swap_file(yes)?,
             Act::Close | Act::Cancel => unsafe {
@@ -1321,7 +1359,9 @@ impl App {
                         self.chrome(None)?;
                     }
                 }
-                Msg::Done(w, turn, r) => self.finish(w, turn, r),
+                Msg::Done(w, turn, name, r) => self.finish(w, turn, name, r),
+                Msg::Fruit(w, r) => self.fruit(w, r)?,
+                Msg::Rewound(w, name, again, r) => self.rewound(w, name, again, r),
                 Msg::Art(p) => {
                     let image = p.image.map(|(w, h, px)| Bitmap::new(w, h, px));
                     if let Some(page) = &mut self.page {
@@ -1709,19 +1749,22 @@ impl App {
         std::thread::spawn(move || unsafe {
             use windows::Win32::System::Com::*;
             let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-            let r = ops::run(&op, h, false);
-            let _ = tx.send(Msg::Done(w, turn, r));
+            let r = ops::run_noted(&op, h, false);
+            let _ = tx.send(Msg::Done(w, turn, Self::called(&op), r));
             post(h);
             CoUninitialize();
         });
     }
-    pub fn finish(&mut self, w: Wish, turn: Option<u32>, r: Result<bool>) {
-        let done = matches!(r, Ok(true));
+    pub fn finish(&mut self, w: Wish, turn: Option<u32>, name: &'static str, r: Result<Told>) {
+        let done = matches!(r, Ok((true, _)));
         if done && turn == Some(ops::turn()) {
             ops::drop_held();
         }
         if turn.is_some() {
             self.cut.clear();
+        }
+        if let Ok((_, steps)) = &r {
+            self.past(name, steps.clone());
         }
         // Cancelar não é erro: 0x800704C7 e 0x80270000 são o "Cancelar" do Windows.
         if r.as_ref().is_err_and(|e| ![0x800704C7u32, 0x80270000].contains(&(e.code().0 as u32))) {
@@ -1800,7 +1843,30 @@ impl App {
     }
 
     fn act_on(&mut self, d: Do, v: Vec<PathBuf>) -> Result<()> {
+        // Dentro de um zip só se olha e se tira.
+        if v.iter().any(|p| files::zipped(p).is_some_and(|z| !z.1.is_empty())) || self.packed() && [Do::Paste, Do::NewFolder].contains(&d) {
+            match d {
+                Do::Cut | Do::Paste | Do::Rename | Do::Recycle | Do::NewFolder | Do::Pack => {
+                    self.say("Dentro de um zip não dá para mudar nada; extraia primeiro");
+                    return Ok(());
+                }
+                Do::Copy => {
+                    self.unpack(v, Then::Hold);
+                    return Ok(());
+                }
+                Do::Open if v.len() > 1 => {
+                    self.unpack(v, Then::Launch);
+                    return Ok(());
+                }
+                Do::Properties | Do::More => return Ok(()),
+                _ => {}
+            }
+        }
         match d {
+            Do::Pack => self.pack(v),
+            Do::Unpack => self.unpack(v, Then::Keep),
+            Do::Undo => self.rewind(false),
+            Do::Redo => self.rewind(true),
             Do::Open => {
                 if let [one] = &v[..] {
                     if let Some(i) = self.page.as_ref().and_then(|p| p.items.iter().position(|e| e.path == *one)) {
@@ -1811,7 +1877,7 @@ impl App {
                     return self.accept();
                 }
                 for p in v.into_iter().take(15) {
-                    if p.is_dir() {
+                    if p.is_dir() || files::zipped(&p).is_some() {
                         self.open_tab(p, false)?;
                     } else {
                         launch(p);
@@ -1858,6 +1924,7 @@ impl App {
                 let mut w = self.wish(&Op::Recycle(vec![]));
                 match ops::new_folder(&self.path) {
                     Ok(p) => {
+                        self.born(&p);
                         (w.after, w.rename) = (vec![p], true);
                         self.hope = Some(w);
                         self.again();
@@ -1905,9 +1972,20 @@ impl App {
         } else if self.picks().is_empty() {
             self.subject = vec![self.path.clone()];
             let here = self.query.is_empty() && self.failed.is_none();
+            if self.packed() {
+                let mut v = vec![may(item('\u{E8B7}', "Extrair tudo", "", Do::Unpack), self.failed.is_none()), Row::Line, item('\u{E8B3}', "Selecionar tudo", "Ctrl+A", Do::All)];
+                if let Some(z) = &self.zip {
+                    self.subject = vec![z.clone()];
+                }
+                if self.pick.is_some() {
+                    v.remove(0);
+                }
+                v
+            } else {
             vec![
                 may(item('\u{E8F4}', "Nova pasta", "Ctrl+Shift+N", Do::NewFolder), here),
                 may(item('\u{E77F}', "Colar", "Ctrl+V", Do::Paste), here && ops::any_held()),
+                may(item('\u{E7A7}', "Desfazer", "Ctrl+Z", Do::Undo), !self.undo.is_empty()),
                 Row::Line,
                 item('\u{E8B3}', "Selecionar tudo", "Ctrl+A", Do::All),
                 item('\u{E72C}', "Atualizar", "F5", Do::Refresh),
@@ -1915,6 +1993,17 @@ impl App {
                 Row::Line,
                 item('\u{E946}', "Propriedades", "", Do::Properties),
                 item('\u{E712}', "Mais opções do Windows", "", Do::More),
+            ]
+            }
+        } else if self.packed() {
+            self.subject = self.picks();
+            let n = self.subject.len();
+            vec![
+                may(item('\u{E8E5}', "Abrir", "Enter", Do::Open), n <= 15),
+                Row::Line,
+                item('\u{E8B7}', "Extrair ao lado do zip", "", Do::Unpack),
+                item('\u{E8C8}', "Copiar", "Ctrl+C", Do::Copy),
+                item('\u{E71B}', if n > 1 { "Copiar caminhos" } else { "Copiar caminho" }, "Ctrl+Shift+C", Do::CopyPath),
             ]
         } else {
             self.subject = self.picks();
@@ -1924,7 +2013,10 @@ impl App {
             if dirs {
                 v.push(may(item('\u{E8A7}', "Abrir em nova aba", "", Do::OpenTab), n <= 15));
             }
+            let zip = n == 1 && !dirs && self.subject[0].extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"));
             v.extend([
+                Row::Line,
+                if zip { item('\u{E8B7}', "Extrair aqui", "", Do::Unpack) } else { item('\u{F012}', "Compactar em zip", "", Do::Pack) },
                 Row::Line,
                 item('\u{E8C6}', "Recortar", "Ctrl+X", Do::Cut),
                 item('\u{E8C8}', "Copiar", "Ctrl+C", Do::Copy),
@@ -1979,6 +2071,7 @@ impl App {
     /// Em que pasta os arquivos cairiam, num ponto em pixels. Acende o lugar.
     pub fn dragged(&mut self, x: i32, y: i32, ok: impl Fn(&Path) -> bool) -> Option<PathBuf> {
         let (x, y) = (x as f32 / self.k, y as f32 / self.k);
+        let ok = |p: &Path| files::zipped(p).is_none() && ok(p);
         let (m, now, s) = (self.theme.motion, Instant::now(), self.stage());
         let (mut to, mut spot, mut item) = (None, None, None);
         if let Some(h) = self.find(x, y) {
@@ -2190,6 +2283,8 @@ impl App {
         let any = !picks.is_empty();
         match k {
             VK_A if ctrl => return self.act_on(Do::All, vec![]),
+            VK_Z if ctrl => return self.act_on(if shift { Do::Redo } else { Do::Undo }, vec![]),
+            VK_Y if ctrl => return self.act_on(Do::Redo, vec![]),
             VK_C if ctrl && shift => return self.act_on(Do::CopyPath, if any { picks } else { vec![self.path.clone()] }),
             VK_C if ctrl => return self.act_on(Do::Copy, picks),
             VK_X if ctrl => return self.act_on(Do::Cut, picks),
@@ -2439,6 +2534,7 @@ impl App {
                         self.note = None;
                         return self.chrome(None);
                     }
+                    DONE => return self.working(),
                     EDGE => return if matches!(self.hold, Some(Hold::Band { .. })) { self.stretch() } else { Ok(()) },
                     _ => {}
                 }

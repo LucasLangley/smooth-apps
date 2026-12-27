@@ -1,0 +1,10 @@
+[package]
+name = "smooth-zip"
+description = "Lê e escreve arquivos .zip, sem depender de ninguém"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+windows.workspace = true

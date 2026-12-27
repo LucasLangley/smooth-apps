@@ -27,6 +27,8 @@ pub struct Entry {
     /// Data de modificação como FILETIME.
     pub time: u64,
     pub cloud: bool,
+    /// Está dentro de um .zip.
+    pub packed: bool,
 }
 
 impl Entry {
@@ -65,16 +67,61 @@ fn make(path: PathBuf, m: std::fs::Metadata) -> Option<Entry> {
     }
     // Um atalho de pasta (junção, link) conta como pasta.
     let dir = a & 0x10 != 0;
-    Some(Entry { name: path.file_name()?.to_string_lossy().into_owned(), path, dir, size: m.file_size(), time: m.last_write_time(), cloud: a & AWAY != 0 })
+    Some(Entry { name: path.file_name()?.to_string_lossy().into_owned(), path, dir, size: m.file_size(), time: m.last_write_time(), cloud: a & AWAY != 0, packed: false })
+}
+
+/// Para um caminho que passa por dentro de um .zip: o arquivo e o resto do caminho, com "/".
+pub fn zipped(p: &Path) -> Option<(PathBuf, String)> {
+    let is = |a: &Path| a.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    // Uma pasta também pode se chamar "algo.zip".
+    let z = p.ancestors().filter(|a| is(a)).find(|a| a.is_file())?;
+    let rest: Vec<_> = p.strip_prefix(z).ok()?.components().map(|c| c.as_os_str().to_string_lossy()).collect();
+    Some((z.into(), rest.join("/")))
+}
+fn packed(z: &Path, i: &smooth_zip::Item) -> Entry {
+    let path = i.name.split('/').fold(z.to_path_buf(), |p, x| p.join(x));
+    Entry { name: i.name.rsplit('/').next().unwrap_or_default().into(), path, dir: i.dir, size: i.size, time: i.time, cloud: false, packed: true }
+}
+fn list_zip(z: &Path, dir: &str) -> std::io::Result<Vec<Entry>> {
+    let a = smooth_zip::Archive::open(z)?;
+    let (mut out, mut seen) = (vec![], std::collections::HashMap::<String, usize>::new());
+    for i in a.under(dir) {
+        let rest = i.name[dir.len()..].trim_start_matches('/');
+        let Some(name) = rest.split('/').next().filter(|n| !n.is_empty()) else { continue };
+        let deep = rest.len() > name.len();
+        let at = *seen.entry(name.to_lowercase()).or_insert(out.len());
+        if at < out.len() {
+            // Muitos não anotam as pastas; a data delas é a do que há de mais novo dentro.
+            if deep {
+                let e: &mut Entry = &mut out[at];
+                e.time = e.time.max(i.time);
+            }
+            continue;
+        }
+        let e = packed(z, i);
+        out.push(if deep { Entry { name: name.into(), path: e.path.ancestors().nth(rest.matches('/').count()).unwrap_or(z).into(), dir: true, size: 0, ..e } } else { e });
+    }
+    if out.is_empty() && !dir.is_empty() && a.under(dir).next().is_none() {
+        return Err(std::io::ErrorKind::NotFound.into());
+    }
+    Ok(out)
 }
 
 pub fn list(p: &Path) -> std::io::Result<Vec<Entry>> {
+    if let Some((z, dir)) = zipped(p) {
+        return list_zip(&z, &dir);
+    }
     Ok(std::fs::read_dir(p)?.flatten().filter_map(|d| entry(&d)).map(|e| e.0).collect())
 }
 
 /// Procura pelo nome em todas as subpastas. `found` recebe os achados aos poucos e diz se continua.
 pub fn search(root: &Path, query: &str, mut found: impl FnMut(Vec<Entry>) -> bool) {
     let q = plain(query);
+    if let Some((z, dir)) = zipped(root) {
+        let v = smooth_zip::Archive::open(&z).map(|a| a.under(&dir).filter(|i| i.name != dir).map(|i| packed(&z, i)).filter(|e| plain(&e.name).contains(&q)).collect());
+        found(v.unwrap_or_default());
+        return;
+    }
     let mut todo = std::collections::VecDeque::from([root.to_path_buf()]);
     let mut out = vec![];
     let mut last = std::time::Instant::now();
@@ -272,8 +319,34 @@ pub fn open(p: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn um_zip_e_como_uma_pasta() {
+        let d = std::env::temp_dir().join(format!("smooth-files-zip-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("Fotos/praia")).unwrap();
+        std::fs::write(d.join("Fotos/praia/mar.txt"), "azul").unwrap();
+        std::fs::write(d.join("Fotos/leia.txt"), "oi").unwrap();
+        let z = d.join("x.ZIP");
+        smooth_zip::pack(&[d.join("Fotos")], &z, &mut |_, _| true).unwrap();
+        let names = |p: &Path| {
+            let mut v: Vec<_> = list(p).unwrap().into_iter().map(|e| (e.name, e.dir, e.path)).collect();
+            v.sort();
+            v
+        };
+        let f = z.join("Fotos");
+        assert_eq!(names(&z), [("Fotos".into(), true, f.clone())]);
+        assert_eq!(names(&f), [("leia.txt".into(), false, f.join("leia.txt")), ("praia".into(), true, f.join("praia"))]);
+        assert_eq!(zipped(&f.join("praia")), Some((z.clone(), "Fotos/praia".into())));
+        assert!(list(&z.join("nada")).is_err() && zipped(&d).is_none());
+        let mut hit = vec![];
+        search(&z, "MAR", |v| {
+            hit.extend(v);
+            true
+        });
+        assert!(hit.len() == 1 && hit[0].path == f.join("praia").join("mar.txt") && hit[0].size == 4);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
     fn e(name: &str, dir: bool, size: u64) -> Entry {
-        Entry { name: name.into(), path: name.into(), dir, size, time: size, cloud: false }
+        Entry { name: name.into(), path: name.into(), dir, size, time: size, cloud: false, packed: false }
     }
     #[test]
     fn pastas_primeiro_e_numeros_em_ordem() {

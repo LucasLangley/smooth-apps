@@ -1,6 +1,7 @@
 //! O que mexe nos arquivos. Tudo passa pelo mecanismo do próprio Windows (`IFileOperation`):
 //! é ele que pergunta quando há conflito, mostra o progresso, pede permissão e manda para a
 //! Lixeira. Aqui não existe apagar de vez.
+use crate::undo::{Step, Trace};
 use std::path::{Path, PathBuf};
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -37,13 +38,17 @@ thread_local! {
     static DRAGGING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-fn item(p: &Path) -> Result<IShellItem> {
+pub(crate) fn item(p: &Path) -> Result<IShellItem> {
     unsafe { SHCreateItemFromParsingName(&HSTRING::from(p.as_os_str()), None) }
 }
 
 /// Faz e espera acabar. A thread precisa de COM. `quiet` é para os testes: nenhuma janela.
 /// Devolve se foi até o fim.
 pub fn run(op: &Op, owner: isize, quiet: bool) -> Result<bool> {
+    run_noted(op, owner, quiet).map(|r| r.0)
+}
+/// O mesmo, e conta como desfazer.
+pub fn run_noted(op: &Op, owner: isize, quiet: bool) -> Result<(bool, Vec<Step>)> {
     unsafe {
         let f: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
         let mut flags = FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | FOFX_ADDUNDORECORD | FOFX_SHOWELEVATIONPROMPT;
@@ -79,15 +84,23 @@ pub fn run(op: &Op, owner: isize, quiet: bool) -> Result<bool> {
             }
         }
         f.SetOperationFlags(flags)?;
+        let notes = Trace::on(&f)?;
         f.PerformOperations()?;
-        Ok(!f.GetAnyOperationsAborted()?.as_bool())
+        Ok((!f.GetAnyOperationsAborted()?.as_bool(), notes.take()))
     }
 }
 
+fn numbered(stem: &str, ext: &str, n: usize) -> String {
+    if n == 1 { format!("{stem}{ext}") } else { format!("{stem} ({n}){ext}") }
+}
+/// Um nome que ainda não existe em `dir`: "nome.ext", "nome (2).ext"…
+pub fn free(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    (1..).map(|n| dir.join(numbered(stem, ext, n))).find(|p| !exists(p)).unwrap()
+}
 /// "Nova pasta", ou "Nova pasta (2)" e assim por diante.
 pub fn new_folder(dir: &Path) -> std::io::Result<PathBuf> {
     for n in 1.. {
-        let p = dir.join(if n == 1 { "Nova pasta".into() } else { format!("Nova pasta ({n})") });
+        let p = dir.join(numbered("Nova pasta", "", n));
         match std::fs::create_dir(&p) {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             r => return r.map(|_| p),

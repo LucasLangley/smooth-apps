@@ -41,7 +41,9 @@ pub fn job(e: &Entry, px: i32) -> Option<Job> {
     }
     let x = e.ext();
     let thumb = PICTURES.contains(&x.as_str());
-    let own = thumb || OWN.contains(&x.as_str());
+    // Dentro de um zip não há arquivo para o Windows olhar; vale o ícone do tipo.
+    let thumb = thumb && !e.packed;
+    let own = thumb || !e.packed && OWN.contains(&x.as_str());
     let key = if own { Key::Own(e.path.clone(), e.time) } else { Key::Kind(x) };
     Some(Job { key, path: e.path.clone(), thumb, px })
 }
@@ -92,6 +94,18 @@ impl Studio {
 const PENDING: HRESULT = HRESULT(0x8004B205u32 as i32);
 
 fn make(j: Job) -> Picture {
+    // O ícone do tipo sai de um arquivo vazio com o mesmo fim no nome.
+    if matches!(j.key, Key::Kind(_)) && !crate::ops::exists(&j.path) {
+        static TURN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let p = std::env::temp_dir().join(format!("smooth-icone-{}-{n}", std::process::id())).with_extension(j.path.extension().unwrap_or_default());
+        if std::fs::File::create_new(&p).is_err() {
+            return Picture { key: j.key, thumb: false, pending: false, image: None };
+        }
+        let r = make(Job { path: p.clone(), ..j });
+        let _ = std::fs::remove_file(&p);
+        return r;
+    }
     let shot = |flags: SIIGBF, px: i32| unsafe {
         let f: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(j.path.as_os_str()), None)?;
         let b = f.GetImage(SIZE { cx: px, cy: px }, flags)?;

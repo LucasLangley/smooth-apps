@@ -13,6 +13,7 @@ pub mod pic;
 pub mod pick;
 pub mod shell;
 pub mod theme;
+pub mod undo;
 pub mod win;
 
 use smooth_compose::{Align, TextStyle};

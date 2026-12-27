@@ -31,6 +31,7 @@ pub fn pump() {
             if e == win::Ev::Closing {
                 app.save();
                 app.hush();
+                app.rest();
                 // Solta o que desenha antes da janela em que desenha.
                 return a.take().map(|a| a.hwnd);
             }

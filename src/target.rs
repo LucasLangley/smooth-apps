@@ -1,4 +1,5 @@
 //! Receber arquivos arrastados de qualquer lugar.
+use crate::app;
 use crate::ops::{self, Op};
 use std::path::PathBuf;
 use windows::core::*;
@@ -85,8 +86,8 @@ impl IDropTarget_Impl for Target_Impl {
                 crate::with(|a| a.start(op, None));
             } else {
                 let wish = crate::with(|a| a.wish(&op));
-                let r = ops::run(&op, self.hwnd.0 as isize, false);
-                crate::with(|a| wish.map(|w| a.finish(w, None, r)));
+                let r = ops::run_noted(&op, self.hwnd.0 as isize, false);
+                crate::with(|a| wish.map(|w| a.finish(w, None, app::App::called(&op), r)));
             }
             Ok(())
         }

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = [".", "base", "ask", "dialog", "photos", "tasks", "calc", "notes", "clock", "snip", "play", "voice", "paint", "term", "sets", "disk", "vendor/*"]
+members = [".", "base", "ask", "dialog", "photos", "tasks", "calc", "notes", "clock", "snip", "play", "voice", "paint", "term", "sets", "disk", "zip", "vendor/*"]
 
 [workspace.package]
 version = "0.6.0"
@@ -11,6 +11,7 @@ authors = ["Smooth contributors"]
 [workspace.dependencies]
 smooth-base = { path = "base" }
 smooth-ask = { path = "ask" }
+smooth-zip = { path = "zip" }
 smooth-shapes = { path = "vendor/shapes" }
 smooth-motion = { path = "vendor/motion" }
 smooth-compose = { path = "vendor/compose" }
@@ -24,6 +25,7 @@ features = [
   "Foundation", "Foundation_Collections", "Foundation_Numerics",
   "Graphics", "Graphics_DirectX", "Graphics_DirectX_Direct3D11", "Graphics_Effects",
   "System", "UI", "UI_Composition", "UI_Composition_Desktop",
+  "Data", "Data_Pdf", "Graphics_Capture", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture", "Win32_System_WinRT_Pdf", "Win32_System_Ioctl", "Win32_UI_Input_Ime",
   "Devices", "Devices_Bluetooth", "Devices_Enumeration", "Devices_Radios", "Globalization", "Graphics_Imaging", "Media", "Media_Core", "Media_Ocr", "Media_Playback", "Storage", "Storage_FileProperties", "Storage_Streams",
   "Win32_Devices", "Win32_Devices_Display", "Win32_Devices_FunctionDiscovery", "Win32_Media", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_Media_KernelStreaming", "Win32_Media_MediaFoundation", "Win32_Media_Multimedia",
   "Win32_NetworkManagement_WiFi", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Power", "Win32_UI_Accessibility",
@@ -47,6 +49,7 @@ publish = false
 
 [dependencies]
 smooth-ask.workspace = true
+smooth-zip.workspace = true
 smooth-base.workspace = true
 smooth-shapes.workspace = true
 smooth-motion.workspace = true
@@ -62,6 +65,12 @@ winresource = "0.1"
 opt-level = "s"
 lto = "thin"
 strip = true
+
+# Compactar é conta pura: aqui a velocidade vale mais que o tamanho.
+[profile.release.package.smooth-zip]
+opt-level = 3
+[profile.dev.package.smooth-zip]
+opt-level = 2
 
 [profile.fast]
 inherits = "release"
