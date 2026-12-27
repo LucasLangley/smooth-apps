@@ -342,6 +342,10 @@ pub struct Desk<P: Program> {
     modal: Option<Modal<P>>,
     dirty: bool,
     /// Que trecho da parte que rola está desenhado: onde começa e quanto mede.
+    leap: Option<f32>,
+    told: f32,
+    /// O conteúdo também anda para os lados: Shift com a roda vai para o programa.
+    pub wide: bool,
     slice: (f32, f32),
     quit: bool,
     /// A janela começa escondida; quem a mostra é o programa.
@@ -475,6 +479,9 @@ impl<P: Program> Desk<P> {
             modal: None,
             dirty: true,
             slice: (0.0, 0.0),
+            leap: None,
+            told: 0.0,
+            wide: false,
             quit: false,
             late: false,
             panel: false,
@@ -560,6 +567,10 @@ impl<P: Program> Desk<P> {
     fn most(&self) -> f32 {
         self.view.map_or(0.0, |(v, tall)| (tall - v.h).max(0.0))
     }
+    /// Rola para `y` já com o conteúdo que vai ser desenhado, que pode ter outra altura.
+    pub fn jump(&mut self, y: f32) {
+        (self.leap, self.dirty) = (Some(y), true);
+    }
     pub fn scroll_to(&mut self, y: f32, on: Option<Spring>) -> Result<()> {
         let Some((v, tall)) = self.view else { return Ok(()) };
         let y = y.clamp(0.0, self.most());
@@ -619,6 +630,10 @@ impl<P: Program> Desk<P> {
         self.view = app.body(self.size);
         self.hold.SetIsVisible(self.view.is_some())?;
         if let Some((v, tall)) = self.view {
+            let leap = self.leap.take();
+            if let Some(y) = leap {
+                self.scroll.go(Instant::now(), y.clamp(0.0, (tall - v.h).max(0.0)), None);
+            }
             let c = v.scale(k);
             self.clip.SetLeft(c.x)?;
             self.clip.SetTop(c.y)?;
@@ -634,7 +649,7 @@ impl<P: Program> Desk<P> {
             if let Some(c) = ui.caret {
                 caret = Some(c.offset(v.x, v.y - self.scroll.target()));
             }
-            if was != self.view {
+            if was != self.view || leap.is_some() {
                 self.scroll_to(self.scroll.target(), None)?;
             }
         } else {
@@ -985,7 +1000,8 @@ impl<P: Program> Host<P> {
                 }
                 self.d.unmenu()?;
                 let at = dip(x, y);
-                if self.d.view.is_some_and(|v| v.0.contains(at.0, at.1)) && self.d.most() > 0.0 && !win::held(VK_CONTROL) {
+                let mine = win::held(VK_CONTROL) || (self.d.wide && win::held(VK_SHIFT));
+                if self.d.view.is_some_and(|v| v.0.contains(at.0, at.1)) && self.d.most() > 0.0 && !mine {
                     let to = self.d.scroll.target() - n as f32 / 120.0 * 110.0;
                     let on = self.d.theme.motion.sink();
                     return self.d.scroll_to(to, on);
@@ -1102,6 +1118,10 @@ impl<P: Program> Drive for Host<P> {
             } else if self.handle(e).is_err() && self.d.gfx.recover() {
                 // Um erro ao desenhar quase sempre é a placa de vídeo que foi trocada: refaz tudo.
                 let _ = self.refresh(true);
+            }
+            let to = self.d.scroll.target();
+            if std::mem::replace(&mut self.d.told, to) != to {
+                let _ = self.app.event(&mut self.d, Ev::Scrolled);
             }
             if std::mem::take(&mut self.d.store) {
                 self.save();

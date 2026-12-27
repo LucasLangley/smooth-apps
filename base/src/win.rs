@@ -36,6 +36,8 @@ pub enum Ev {
     Lost,
     /// Botões laterais do mouse: voltar e avançar.
     Side(bool),
+    /// O conteúdo rolou; `Desk::unrolled` diz onde está.
+    Scrolled,
     /// Quanto girou, e onde está o ponteiro.
     Wheel(i32, i32, i32),
     Key(u16),
