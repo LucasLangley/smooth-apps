@@ -19,10 +19,30 @@ fn turn(b: &[u8], salt: &str, shut: bool) -> Option<Vec<u8>> {
         Some(v)
     }
 }
-/// Grava primeiro ao lado: uma queda de luz no meio não leva o que já havia.
+/// Grava primeiro ao lado: uma queda de luz no meio não leva o que já havia. O nome do lado é
+/// sempre um que não existe, para não passar por cima de outro arquivo da pessoa.
 pub fn swap(p: &Path, b: &[u8]) -> bool {
-    let new = p.with_extension("novo");
-    p.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(&new, b).is_ok() && std::fs::rename(&new, p).is_ok()
+    use std::io::Write;
+    let Some(name) = p.file_name() else { return false };
+    if !p.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) {
+        return false;
+    }
+    for n in 0..100 {
+        let new = p.with_file_name(format!("~{}-{n}.novo", name.to_string_lossy()));
+        let mut f = match std::fs::File::options().write(true).create_new(true).open(&new) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => return false,
+        };
+        let ok = f.write_all(b).and_then(|_| f.sync_all()).is_ok();
+        drop(f);
+        if ok && std::fs::rename(&new, p).is_ok() {
+            return true;
+        }
+        let _ = std::fs::remove_file(&new);
+        return false;
+    }
+    false
 }
 /// `salt` é o nome do programa: um não abre os arquivos do outro por engano.
 pub fn save(p: &Path, salt: &str, b: &[u8]) -> bool {
@@ -58,5 +78,24 @@ impl<'a> Open<'a> {
     }
     pub fn num(&mut self) -> Option<u32> {
         Some(u32::from_le_bytes(self.take()?.try_into().ok()?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn grava_sem_passar_por_cima_de_ninguem() {
+        let d = std::env::temp_dir().join(format!("smooth-troca-{}", std::process::id()));
+        let read = |n: &str| std::fs::read_to_string(d.join(n)).unwrap();
+        assert!(super::swap(&d.join("a.txt"), b"um"));
+        std::fs::write(d.join("a.novo"), "da pessoa").unwrap();
+        std::fs::write(d.join("~a.txt-0.novo"), "de uma queda").unwrap();
+        assert!(super::swap(&d.join("a.txt"), b"dois"));
+        assert_eq!([read("a.txt"), read("a.novo"), read("~a.txt-0.novo")], ["dois", "da pessoa", "de uma queda"]);
+        // Não deu: nada fica no caminho.
+        std::fs::create_dir(d.join("pasta")).unwrap();
+        assert!(!super::swap(&d.join("pasta"), b"x"));
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 4);
+        std::fs::remove_dir_all(d).unwrap();
     }
 }
