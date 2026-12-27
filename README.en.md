@@ -62,6 +62,7 @@ The programs are not digitally signed, so Windows may warn that it does not know
 
 - Forgetting the master password of Smooth Pass means losing the vault. Keep a copy elsewhere.
 - Smooth Mail needs an app password for Gmail, iCloud and Yahoo. Outlook.com and Hotmail do not work yet.
+- Smooth Music plays through the YouTube Music page, so a change Google makes there can break parts of it until the next version. It is not made by Google or YouTube.
 - Smooth Send does not encrypt what goes through your network. Use it on Wi-Fi you trust.
 
 ## Build
