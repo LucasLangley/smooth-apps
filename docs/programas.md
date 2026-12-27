@@ -698,16 +698,16 @@ Quem otimiza e verifica é a ferramenta do próprio Windows, com o andamento na 
 
 ## Smooth Manage
 
-O Gerenciamento do Computador num lugar só: informações do sistema, discos, eventos, atualizações, serviços, tarefas agendadas, drivers, aparelhos, impressoras, conexões, firewall, pastas da rede, hosts, contas, certificados e variáveis de ambiente.
+O Gerenciamento do Computador num lugar só: informações do sistema, discos, eventos, atualizações, recursos do Windows, serviços, tarefas agendadas, drivers, aparelhos, impressoras, conexões, firewall, pastas da rede, hosts, contas, senhas guardadas, certificados e variáveis de ambiente.
 
-Tudo tem busca, ordem por coluna e um botão para salvar a lista. Ele liga, desliga e reinicia serviços, desativa aparelhos, cancela impressões e edita o arquivo hosts e as variáveis. O que precisa de administrador é pedido na hora, uma ação por vez. Abra direto numa página com `Smooth Manage.exe --servicos`, `--eventos`, `--pc` e assim por diante.
+Tudo tem busca, ordem por coluna e um botão para salvar a lista. Ele liga, desliga e reinicia serviços, desativa aparelhos, cancela impressões e edita o arquivo hosts e as variáveis. Liga e desliga partes do Windows, como o Hyper-V e a Área Restrita. Mostra para onde o Windows guardou senhas, apaga e guarda novas para outros computadores da rede, mas nunca mostra uma senha. O que precisa de administrador é pedido na hora, uma ação por vez. Abra direto numa página com `Smooth Manage.exe --servicos`, `--eventos`, `--pc` e assim por diante.
 
 | Tecla | O que faz |
 |---|---|
 | Ctrl+Tab, Ctrl+Shift+Tab | próxima página, anterior |
 | Ctrl+F, Esc | procurar, limpar |
 | setas, Enter | andar na lista, abrir |
-| Ctrl+N, Del | criar, apagar (hosts e variáveis) |
+| Ctrl+N, Del | criar, apagar (hosts, variáveis e senhas guardadas) |
 | Ctrl+C, Ctrl+Shift+C | copiar a linha, copiar tudo |
 | Ctrl+S, F5 | salvar a lista, atualizar |
 

@@ -1,6 +1,6 @@
 //! O computador inventado da versão de teste.
 use crate::table::{Dot, Line};
-use crate::{net, services, vars};
+use crate::{keys, net, parts, services, vars};
 use smooth_base::tr;
 use windows::Win32::System::Services::{SERVICE_AUTO_START, SERVICE_DEMAND_START, SERVICE_DISABLED};
 
@@ -151,6 +151,8 @@ pub fn load(page: &str) -> Vec<Line> {
             Line::new("ana", s(&["ana", tr!("Administrador"), tr!("Você"), &when(at(0))])).dot(Dot::Good).with(tr!("Nome completo"), "Ana Exemplo").with(tr!("Senha"), tr!("Não vence")),
             Line::new("visita", s(&["visita", tr!("Convidado"), tr!("Desativada"), ""])).dot(Dot::Off),
         ],
+        "recursos" => [("Hyper-V", "Microsoft-Hyper-V-All", 2), ("Área Restrita do Windows", "Containers-DisposableClientVM", 2), (".NET Framework 3.5", "NetFx3", 3), ("Imprimir em PDF da Microsoft", "Printing-PrintToPDFServices-Features", 1), ("Cliente Telnet", "TelnetClient", 2), ("Recursos de mídia", "WindowsMediaPlayer", 1), ("Subsistema do Windows para Linux", "Microsoft-Windows-Subsystem-Linux", 1)].iter().map(|(n, id, on)| parts::line(id, n, *on)).collect(),
+        "senhas" => vec![keys::line(2, "servidor.casa", r"casa\ana", 2, "", at(DAY)), keys::line(1, "git:https://exemplo.com", "ana", 2, "", at(9 * DAY)), keys::line(1, "Exemplo Música", "ana@exemplo.com", 3, tr!("Entrada automática"), at(40 * DAY))],
         "certificados" => vec![
             Line::new("Root|00", s(&["Autoridade Exemplo", "Autoridade Exemplo", "01/01/2040", tr!("Vale")])).group(crate::people::store_name("Root")).dot(Dot::Good).with(tr!("Assinado com"), "SHA-256, RSA").with(tr!("Impressão digital"), "00".repeat(20)),
             Line::new("Root|01", s(&["Autoridade antiga", "Autoridade antiga", "01/01/2020", tr!("Vencido")])).group(crate::people::store_name("Root")).dot(Dot::Off),

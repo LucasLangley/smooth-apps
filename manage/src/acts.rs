@@ -1,7 +1,7 @@
 //! O que os botões fazem. O que mexe no computador inteiro passa por uma cópia deste programa
 //! aberta como administrador, que o Windows só abre se a pessoa deixar, e que faz uma coisa e sai.
 use crate::util::text;
-use crate::{devices, net, prints, services, tasks, vars};
+use crate::{devices, keys, net, parts, prints, services, tasks, vars};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Threading::*;
@@ -13,7 +13,7 @@ pub const DO: &str = "--faz";
 /// Se já dá para fazer sem pedir, ou se só o administrador pode.
 fn free(op: &[String]) -> bool {
     match op[0].as_str() {
-        "impressora" | "documento" => true,
+        "impressora" | "documento" | "senha" => true,
         "variavel" => op.get(1).is_some_and(|id| id.starts_with("u:")),
         _ => false,
     }
@@ -39,6 +39,9 @@ fn apply(op: &[String]) -> Result<()> {
             what => prints::control(a(2), what),
         },
         "documento" => prints::cancel(a(1)),
+        "senha" if op.len() == 5 && a(1) == "guardar" => keys::save(a(2), a(3), a(4)),
+        "senha" if op.len() == 3 && a(1) == "apagar" => keys::delete(a(2)),
+        "recurso" => parts::set(a(2), a(1) == "ligar"),
         "regra" => net::set_rule(a(2), a(1) == "ligar"),
         "host" if op.len() == 3 => net::set_host(a(1), a(2)),
         "variavel" => vars::set(a(1), op.get(2).map(String::as_str)),
@@ -95,7 +98,8 @@ pub fn run(op: &[String]) -> Result<()> {
     // Do Agendador, o que é da própria pessoa não precisa de administrador.
     if free(op) || op[0] == "tarefa" {
         match apply(op) {
-            Err(e) if e.code() == E_ACCESSDENIED => {}
+            // Uma senha nunca vai para a linha de comando de outro programa.
+            Err(e) if e.code() == E_ACCESSDENIED && op[0] != "senha" => {}
             r => return r,
         }
     }
@@ -141,7 +145,7 @@ mod tests {
     #[test]
     fn quem_precisa_de_permissao() {
         let f = |v: &[&str]| free(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        assert!(f(&["variavel", "u:A", "1"]) && !f(&["variavel", "s:A", "1"]) && !f(&["servico", "parar", "x"]) && f(&["documento", "3|x"]));
+        assert!(f(&["variavel", "u:A", "1"]) && !f(&["variavel", "s:A", "1"]) && !f(&["servico", "parar", "x"]) && f(&["documento", "3|x"]) && f(&["senha", "apagar", "1|x"]) && !f(&["recurso", "ligar", "x"]));
         assert_eq!(apply(&["host".into(), "a".into()]).unwrap_err().code(), E_INVALIDARG);
         assert_eq!(apply(&["nada".into()]).unwrap_err().code(), E_INVALIDARG);
     }

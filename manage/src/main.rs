@@ -1,11 +1,13 @@
 //! A administração do Windows num lugar só: o computador, serviços, eventos, dispositivos, tarefas
-//! agendadas, impressoras, discos, rede, contas, certificados e variáveis.
+//! agendadas, impressoras, discos, rede, contas, senhas guardadas, certificados e variáveis.
 #![windows_subsystem = "windows"]
 mod acts;
 mod devices;
 mod events;
 mod fake;
+mod keys;
 mod net;
+mod parts;
 mod pc;
 mod people;
 mod prints;
@@ -93,11 +95,12 @@ macro_rules! n {
         || tr!($s)
     };
 }
-const PAGES: [Page; 15] = [
+const PAGES: [Page; 17] = [
     Page { id: "pc", icon: '\u{E977}', name: n!("Este computador"), cols: &[(n!("O quê"), 190.0, 0.3), (n!("Valor"), 200.0, 1.0)], grouped: true, live: false, gap: false },
     Page { id: "discos", icon: '\u{EDA2}', name: n!("Discos"), cols: &[(n!("Nome"), 170.0, 1.0), (n!("Formato"), 80.0, 0.1), (n!("Tamanho"), 90.0, 0.1), (n!("Livre"), 90.0, 0.1)], grouped: true, live: false, gap: false },
     Page { id: "eventos", icon: '\u{E7BA}', name: n!("Eventos"), cols: &[(n!("Tipo"), 96.0, 0.0), (n!("Quando"), 130.0, 0.0), (n!("O que aconteceu"), 180.0, 1.0), (n!("Quem"), 120.0, 0.2), (n!("Código"), 62.0, 0.0)], grouped: false, live: false, gap: false },
     Page { id: "atualizacoes", icon: '\u{E777}', name: n!("Atualizações"), cols: &[(n!("Nome"), 220.0, 1.0), (n!("Resultado"), 90.0, 0.0), (n!("Quando"), 130.0, 0.0)], grouped: false, live: false, gap: false },
+    Page { id: "recursos", icon: '\u{E74C}', name: n!("Recursos do Windows"), cols: &[(n!("Nome"), 210.0, 1.0), (n!("Estado"), 110.0, 0.0), (n!("Nome interno"), 150.0, 0.5)], grouped: false, live: false, gap: false },
     Page { id: "servicos", icon: '\u{E9F5}', name: n!("Serviços"), cols: &[(n!("Nome"), 200.0, 1.0), (n!("Estado"), 100.0, 0.0), (n!("Começa"), 160.0, 0.1)], grouped: false, live: true, gap: true },
     Page { id: "tarefas", icon: '\u{E787}', name: n!("Tarefas agendadas"), cols: &[(n!("Nome"), 190.0, 1.0), (n!("Estado"), 90.0, 0.0), (n!("Última vez"), 130.0, 0.0), (n!("Próxima vez"), 130.0, 0.0)], grouped: true, live: false, gap: false },
     Page { id: "drivers", icon: '\u{E950}', name: n!("Drivers"), cols: &[(n!("Nome"), 200.0, 1.0), (n!("Estado"), 100.0, 0.0), (n!("Começa"), 160.0, 0.1)], grouped: false, live: false, gap: false },
@@ -108,6 +111,7 @@ const PAGES: [Page; 15] = [
     Page { id: "pastas", icon: '\u{E8DE}', name: n!("Compartilhadas"), cols: &[(n!("Nome"), 120.0, 0.4), (n!("Pasta"), 170.0, 1.0), (n!("Anotação"), 120.0, 0.4), (n!("Usando"), 70.0, 0.0)], grouped: true, live: false, gap: false },
     Page { id: "hosts", icon: '\u{E774}', name: n!("Nomes da rede"), cols: &[(n!("Nome"), 170.0, 1.0), (n!("Endereço"), 130.0, 0.2), (n!("Estado"), 90.0, 0.0), (n!("Anotação"), 100.0, 0.4)], grouped: false, live: false, gap: false },
     Page { id: "contas", icon: '\u{E77B}', name: n!("Contas"), cols: &[(n!("Nome"), 150.0, 1.0), (n!("Tipo"), 120.0, 0.0), (n!("Estado"), 100.0, 0.0), (n!("Entrou por último"), 140.0, 0.0)], grouped: false, live: false, gap: true },
+    Page { id: "senhas", icon: '\u{E8D7}', name: n!("Senhas guardadas"), cols: &[(n!("Para onde"), 200.0, 1.0), (n!("Usuário"), 130.0, 0.5), (n!("Mudou em"), 130.0, 0.0)], grouped: true, live: false, gap: false },
     Page { id: "certificados", icon: '\u{EB95}', name: n!("Certificados"), cols: &[(n!("Nome"), 190.0, 1.0), (n!("Quem emitiu"), 160.0, 0.6), (n!("Vale até"), 130.0, 0.0), (n!("Estado"), 80.0, 0.0)], grouped: true, live: false, gap: false },
 ];
 /// As variáveis ficam numa página à parte, a última.
@@ -206,6 +210,8 @@ impl Manage {
                     "hosts" => net::hosts(),
                     "contas" => people::users(),
                     "certificados" => people::certs(),
+                    "recursos" => parts::load(),
+                    "senhas" => keys::load(),
                     _ => vars::load(),
                 }
             };
@@ -224,7 +230,7 @@ impl Manage {
         let bad = self.only && p.id != "eventos";
         let keep = |l: &Line| match p.id {
             "servicos" | "drivers" => l.on,
-            "conexoes" | "firewall" | "tarefas" => l.on,
+            "conexoes" | "firewall" | "tarefas" | "recursos" => l.on,
             _ => matches!(l.dot, Dot::Warn | Dot::Bad),
         };
         self.seen = see(&self.lines, &self.fields[FIND].string(), self.sort, p.grouped, |l| !bad || keep(l));
@@ -237,6 +243,7 @@ impl Manage {
             "conexoes" => tr!("Só conectados"),
             "firewall" => tr!("Só ligadas"),
             "tarefas" => tr!("Só ativas"),
+            "recursos" => tr!("Só ligados"),
             "aparelhos" | "atualizacoes" => tr!("Só com problema"),
             _ => return None,
         })
@@ -245,6 +252,7 @@ impl Manage {
         (self.at, self.sort, self.pick, self.form, self.down) = (i, None, None, None, 0.0);
         self.only = page(i).id == "eventos";
         self.wrong.clear();
+        self.fields[NOTE].wipe();
         self.fields[FIND].wipe();
         self.focus = FIND;
         self.most = 400;
@@ -267,11 +275,12 @@ impl Manage {
             "aparelhos" => vec![if l.on { (Op::Off, tr!("Desativar"), '\u{E733}', !is("fixo")) } else { (Op::On, tr!("Ativar"), '\u{E73E}', true) }],
             "impressoras" if l.id.starts_with("doc:") => vec![(Op::CancelDoc, tr!("Cancelar"), '\u{E711}', true)],
             "impressoras" => vec![(Op::Prefer, tr!("Usar sempre"), '\u{E735}', !l.on), if l.cells[1] == tr!("Pausada") { (Op::Resume, tr!("Continuar"), '\u{E768}', true) } else { (Op::Pause, tr!("Pausar"), '\u{E769}', true) }, (Op::Clear, tr!("Limpar a fila"), '\u{E74D}', true)],
-            "firewall" => vec![if l.on { (Op::Off, tr!("Desligar"), '\u{E733}', true) } else { (Op::On, tr!("Ligar"), '\u{E73E}', true) }],
+            "firewall" | "recursos" => vec![if l.on { (Op::Off, tr!("Desligar"), '\u{E733}', true) } else { (Op::On, tr!("Ligar"), '\u{E73E}', true) }],
             "hosts" => vec![if l.on { (Op::Off, tr!("Desligar"), '\u{E733}', true) } else { (Op::On, tr!("Ligar"), '\u{E73E}', true) }, (Op::Edit, tr!("Editar"), '\u{E70F}', true), (Op::Delete, tr!("Apagar"), '\u{E74D}', true)],
             "variaveis" => vec![(Op::Edit, tr!("Editar"), '\u{E70F}', true), (Op::Delete, tr!("Apagar"), '\u{E74D}', true)],
             "discos" if l.on => vec![(Op::Show, tr!("Abrir"), '\u{E8E5}', true), (Op::Analyse, tr!("Ver o que ocupa"), '\u{EB05}', ops::sibling("Disk").is_some())],
             "conexoes" => vec![(Op::Show, tr!("Mostrar o programa"), '\u{E838}', self.file().is_some())],
+            "senhas" => vec![(Op::Delete, tr!("Apagar"), '\u{E74D}', true)],
             "certificados" => vec![(Op::Save, tr!("Salvar uma cópia"), '\u{E74E}', true)],
             "atualizacoes" => vec![(Op::Web, tr!("Mais sobre isto"), '\u{E774}', self.link().is_some())],
             "pastas" => vec![(Op::Show, tr!("Abrir"), '\u{E8E5}', self.file().is_some())],
@@ -312,6 +321,9 @@ impl Manage {
             ("aparelhos", Op::Off) => v(&["aparelho", "desligar"]),
             ("firewall", Op::On) => v(&["regra", "ligar"]),
             ("firewall", Op::Off) => v(&["regra", "desligar"]),
+            ("recursos", Op::On) => v(&["recurso", "ligar"]),
+            ("recursos", Op::Off) => v(&["recurso", "desligar"]),
+            ("senhas", Op::Delete) => v(&["senha", "apagar"]),
             ("impressoras", Op::Prefer) => printer("preferir"),
             ("impressoras", Op::Pause) => printer("pausar"),
             ("impressoras", Op::Resume) => printer("seguir"),
@@ -330,9 +342,15 @@ impl Manage {
         }
         self.busy = true;
         self.wrong.clear();
+        if v[0] == "recurso" {
+            self.wrong = tr!("O Windows está mudando isto. Pode levar alguns minutos.").into();
+        }
         let (tx, ring) = (self.tx.clone(), d.bell());
         std::thread::spawn(move || {
-            let _ = tx.send(Back::Done(op, acts::run(&v)));
+            let r = acts::run(&v);
+            // Uma senha não fica solta na memória.
+            v.into_iter().for_each(|s| s.into_bytes().iter_mut().for_each(|b| unsafe { std::ptr::write_volatile(b, 0) }));
+            let _ = tx.send(Back::Done(op, r));
             ring();
         });
     }
@@ -351,6 +369,9 @@ impl Manage {
             ("impressoras", Op::Clear) => (tr!("Limpar a fila de {}?", n), tr!("Os documentos que ainda não saíram não vão ser impressos.").into(), tr!("Limpar")),
             ("firewall", Op::On) if l.cells[1] == tr!("Permite") => (tr!("Ligar esta regra?").into(), tr!("{} vai poder passar pelo firewall.", n), tr!("Ligar")),
             ("variaveis", Op::Delete) => (tr!("Apagar {}?", n), tr!("Programas que usam esta variável podem parar de funcionar. O valor de agora: {}", l.cells[1].chars().take(200).collect::<String>()), tr!("Apagar")),
+            ("recursos", Op::On) => (tr!("Ligar {}?", n), tr!("O Windows instala esta parte, e às vezes baixa arquivos da Microsoft. Pode ser preciso reiniciar o computador.").into(), tr!("Ligar")),
+            ("recursos", Op::Off) => (tr!("Desligar {}?", n), tr!("Os programas que usam esta parte param de funcionar. Dá para ligar de novo aqui mesmo. Pode ser preciso reiniciar o computador.").into(), tr!("Desligar")),
+            ("senhas", Op::Delete) => (tr!("Apagar a senha de {}?", n), tr!("Quem usa esta senha vai pedir para você entrar de novo. Não dá para desfazer.").into(), tr!("Apagar")),
             ("hosts", Op::Delete) => (tr!("Apagar esta linha?").into(), l.id.clone(), tr!("Apagar")),
             _ => return None,
         })
@@ -372,7 +393,7 @@ impl Manage {
     fn order_fields(&self) -> Vec<usize> {
         match &self.form {
             Some(f) if f.fixed => vec![VALUE],
-            Some(_) if self.page().id == "hosts" => vec![NAME, VALUE, NOTE],
+            Some(_) if matches!(self.page().id, "hosts" | "senhas") => vec![NAME, VALUE, NOTE],
             Some(_) => vec![NAME, VALUE],
             None => vec![FIND],
         }
@@ -391,6 +412,13 @@ impl Manage {
             // Uma linha desligada continua desligada depois de editada.
             let line = if f.id.starts_with('#') { format!("# {line}") } else { line };
             vec!["host".to_string(), f.id.clone(), line]
+        } else if self.page().id == "senhas" {
+            let Some(to) = keys::address(&s(NAME)).filter(|_| !s(VALUE).trim().is_empty() && !s(NOTE).is_empty()) else {
+                self.wrong = tr!("Preencha os três. O endereço é o nome ou o IP do outro computador, sem espaços.").into();
+                d.paint();
+                return;
+            };
+            vec!["senha".into(), "guardar".into(), to, s(VALUE).trim().into(), s(NOTE)]
         } else {
             let name = if f.fixed { f.id.clone() } else { format!("{}{}", f.id, s(NAME).trim()) };
             if !f.fixed && !vars::valid(&s(NAME)) {
@@ -473,6 +501,8 @@ impl Manage {
                 "eventos" => tr!("Escolha um evento para ler tudo o que ele diz."),
                 "hosts" => tr!("Aqui um nome leva direto a um endereço, sem perguntar à internet. É o arquivo hosts do Windows."),
                 "variaveis" => tr!("Valores que os programas consultam ao abrir, como as pastas do Path."),
+                "recursos" => tr!("Partes do Windows que vêm desligadas, ou que dá para tirar. Mudar uma pede o administrador."),
+                "senhas" => tr!("O que os programas e a rede guardaram para não perguntar de novo. As senhas não aparecem em lugar nenhum daqui."),
                 "drivers" => tr!("Programas que fazem o Windows conversar com cada peça. Aqui é só para ver."),
                 _ => tr!("Escolha um item para ver os detalhes."),
             };
@@ -550,7 +580,7 @@ impl Manage {
         let pal = ui.pal;
         let (x, w) = (r.x + 16.0, r.w - 32.0);
         let Some(f) = &self.form else { return };
-        let (host, list) = (self.page().id == "hosts", f.list);
+        let (host, list, key) = (self.page().id == "hosts", f.list, self.page().id == "senhas");
         p.text(f.title, rect(x, r.y + 14.0, w, 24.0), style(16.0, 650, pal.text, Align::Left));
         let mut y = r.y + 50.0;
         let label = |p: &Painter, s: &str, y: f32| p.text(s, rect(x + 2.0, y, w, 16.0), style(11.5, 600, pal.faint, Align::Left));
@@ -558,11 +588,11 @@ impl Manage {
             p.text(f.id.get(2..).unwrap_or_default(), rect(x, y - 6.0, w, 22.0), style(13.5, 600, pal.accent, Align::Left));
             y += 24.0;
         } else {
-            label(p, tr!("Nome"), y);
-            self.left[NAME] = ui.field(p, rect(x, y + 20.0, w, 38.0), '\0', if host { "impressora.casa" } else { "" }, &self.fields[NAME], self.focus == NAME, Act::Field(NAME));
+            label(p, if key { tr!("Outro computador da rede") } else { tr!("Nome") }, y);
+            self.left[NAME] = ui.field(p, rect(x, y + 20.0, w, 38.0), '\0', if host { "impressora.casa" } else if key { "192.168.0.10" } else { "" }, &self.fields[NAME], self.focus == NAME, Act::Field(NAME));
             y += 70.0;
         }
-        label(p, if list { tr!("Uma pasta por linha") } else if host { tr!("Endereço") } else { tr!("Valor") }, y);
+        label(p, if list { tr!("Uma pasta por linha") } else if host { tr!("Endereço") } else if key { tr!("Usuário") } else { tr!("Valor") }, y);
         if list {
             let a = rect(x, y + 20.0, w, r.bottom() - y - 20.0 - 60.0 - if self.wrong.is_empty() { 0.0 } else { 40.0 });
             p.fill(a, 11.0, pal.well);
@@ -574,9 +604,10 @@ impl Manage {
         } else {
             self.left[VALUE] = ui.field(p, rect(x, y + 20.0, w, 38.0), '\0', if host { "192.168.0.10" } else { "" }, &self.fields[VALUE], self.focus == VALUE, Act::Field(VALUE));
             y += 70.0;
-            if host {
-                label(p, tr!("Anotação"), y);
-                self.left[NOTE] = ui.field(p, rect(x, y + 20.0, w, 38.0), '\0', tr!("Se quiser"), &self.fields[NOTE], self.focus == NOTE, Act::Field(NOTE));
+            if host || key {
+                label(p, if key { tr!("Senha") } else { tr!("Anotação") }, y);
+                let f = if key { self.fields[NOTE].dots() } else { self.fields[NOTE].clone() };
+                self.left[NOTE] = ui.field(p, rect(x, y + 20.0, w, 38.0), '\0', if key { "" } else { tr!("Se quiser") }, &f, self.focus == NOTE, Act::Field(NOTE));
                 y += 70.0;
             }
         }
@@ -628,12 +659,15 @@ impl Program for Manage {
     fn draw(&mut self, p: &mut Painter, ui: &mut Ui<Act>) {
         let pal = ui.pal;
         let mut y = BAR + 2.0;
+        let gaps = (0..COUNT).filter(|i| page(*i).gap).count() as f32 * GAP;
+        // Numa janela baixa as páginas ficam mais juntas, para caberem todas.
+        let item = ((ui.size.1 - y - gaps - PAD) / COUNT as f32).min(ITEM);
         for i in 0..COUNT {
             let g = page(i);
             if g.gap {
                 y += GAP;
             }
-            let r = rect(PAD, y, SIDE - PAD, ITEM - 2.0);
+            let r = rect(PAD, y, SIDE - PAD, item - 2.0);
             let on = i == self.at;
             if on {
                 p.fill(r, 10.0, pal.accent.alpha(0.2));
@@ -641,7 +675,7 @@ impl Program for Manage {
             p.icon(g.icon, rect(r.x + 8.0, r.y, 20.0, r.h), 14.0, if on { pal.accent } else { pal.dim });
             p.text((g.name)(), rect(r.x + 38.0, r.y, r.w - 44.0, r.h), style(13.0, if on { 600 } else { 500 }, if on { pal.text } else { pal.dim }, Align::Left));
             ui.round(r, 10.0, Act::Page(i));
-            y += ITEM;
+            y += item;
         }
         let g = self.page();
         let l = self.list(ui.size);
@@ -651,7 +685,7 @@ impl Program for Manage {
         ui.icon(p, rect(x, BAR + 3.0, 36.0, 36.0), '\u{E712}', false, tr!("Mais"), Act::Menu);
         x -= 40.0;
         ui.icon(p, rect(x, BAR + 3.0, 36.0, 36.0), '\u{E72C}', self.loading, tr!("Ler de novo (F5)"), Act::Fresh);
-        if matches!(g.id, "hosts" | "variaveis") {
+        if matches!(g.id, "hosts" | "variaveis" | "senhas") {
             x -= 40.0;
             ui.icon(p, rect(x, BAR + 3.0, 36.0, 36.0), '\u{E710}', false, tr!("Nova (Ctrl+N)"), Act::Do(Op::NewMine));
         }
@@ -762,8 +796,9 @@ impl Program for Manage {
         if self.focus != n {
             self.focus = n;
         }
+        let secret = n == NOTE && self.page().id == "senhas";
         let f = &mut self.fields[n];
-        let i = if self.form.as_ref().is_some_and(|f| f.list) && n == VALUE { self.area.at(at, f) } else { d.gfx.shared.char_at(&f.string(), 13.0, 400, at.0 - self.left[n]) };
+        let i = if self.form.as_ref().is_some_and(|f| f.list) && n == VALUE { self.area.at(at, f) } else { d.gfx.shared.char_at(&if secret { f.dots().string() } else { f.string() }, 13.0, 400, at.0 - self.left[n]) };
         if self.held {
             f.caret = i;
         } else {
@@ -861,6 +896,7 @@ impl Program for Manage {
             Act::Keep => {}
             Act::Leave => {
                 self.form = None;
+                self.fields[NOTE].wipe();
                 self.focus = FIND;
                 self.wrong.clear();
             }
@@ -933,11 +969,11 @@ impl Program for Manage {
                         self.focus = FIND;
                         self.fields[FIND].mark_all();
                     }
-                    VK_N if ctrl && matches!(self.page().id, "hosts" | "variaveis") => return self.want(d, Op::NewMine),
+                    VK_N if ctrl && matches!(self.page().id, "hosts" | "variaveis" | "senhas") => return self.want(d, Op::NewMine),
                     VK_S if ctrl && self.form.is_some() => return self.act(d, Act::Keep),
                     VK_S if ctrl => return self.act(d, Act::Export),
                     VK_C if ctrl && shift => return self.act(d, Act::CopyAll),
-                    VK_C if ctrl && self.fields[self.focus].marked().is_empty() => return self.act(d, Act::Copy),
+                    VK_C if ctrl && self.form.is_none() && self.fields[self.focus].marked().is_empty() => return self.act(d, Act::Copy),
                     VK_ESCAPE if self.form.is_some() => return self.act(d, Act::Leave),
                     VK_ESCAPE if !self.fields[FIND].is_empty() => {
                         self.fields[FIND].wipe();
@@ -971,6 +1007,8 @@ impl Program for Manage {
                         self.area.follow = list;
                         self.typed(d);
                     }
+                    // A senha não sai daqui pela área de transferência.
+                    VK_C | VK_X if ctrl && self.focus == NOTE && self.page().id == "senhas" => return Ok(()),
                     VK_C | VK_X if ctrl => {
                         let t = self.fields[self.focus].marked();
                         if !t.is_empty() && ops::put_text(d.hwnd, &t).is_ok() && k == VK_X {
@@ -1017,6 +1055,7 @@ impl Manage {
                 let (n, ip, note) = (cell(0), cell(1), cell(3));
                 self.open(id, tr!("Editar o nome"), [&n, &ip, &note], false);
             }
+            ("senhas", Op::NewMine) => self.open(String::new(), tr!("Nova senha guardada"), ["", "", ""], false),
             ("variaveis", Op::NewMine) => self.open("u:".into(), tr!("Nova variável sua"), ["", "", ""], false),
             ("variaveis", Op::NewAll) => self.open("s:".into(), tr!("Nova variável do computador"), ["", "", ""], false),
             ("variaveis", Op::Edit) => {
@@ -1050,7 +1089,7 @@ impl Manage {
             // Já é assim.
             ("servicos", Op::Auto | Op::Late | Op::Manual | Op::Never) if cell(2) == [tr!("Automático"), tr!("Automático, mais tarde"), tr!("Manual"), tr!("Desativado")][op as usize - Op::Auto as usize] => {}
             _ => match self.warn(op) {
-                Some((t, s, yes)) => return d.ask(t, s, vec![Reply { text: yes, tone: Tone::Red, act: Some(Act::Sure(op)) }, Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None }]),
+                Some((t, s, yes)) => return d.ask(t, s, vec![Reply { text: yes, tone: if op == Op::On { Tone::Accent } else { Tone::Red }, act: Some(Act::Sure(op)) }, Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None }]),
                 None => {
                     if let Some(v) = self.order(op) {
                         self.send(d, op, v);
@@ -1087,9 +1126,12 @@ impl Manage {
             Back::Shields(s) => self.shields = Some(s),
             Back::Done(op, r) => {
                 self.busy = false;
-                match r {
+                self.wrong.clear();
+                let later = r.as_ref().is_err_and(|e| e.code() == parts::LATER);
+                match if later { Ok(()) } else { r } {
                     Ok(()) => {
                         d.say(match op {
+                            _ if later => tr!("Feito. Falta reiniciar"),
                             Op::Scan => tr!("Procura feita"),
                             Op::Delete => tr!("Apagado"),
                             Op::Edit => tr!("Guardado"),
@@ -1097,6 +1139,7 @@ impl Manage {
                         });
                         if op == Op::Edit {
                             self.form = None;
+                            self.fields[NOTE].wipe();
                             self.focus = FIND;
                         }
                         self.load(d, true);
