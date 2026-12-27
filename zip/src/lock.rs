@@ -1,7 +1,7 @@
 //! Zips com senha: a cifra antiga, a do PKZIP, e a AES do WinZip e do 7-Zip.
 use crate::crc;
 use crate::read::bad;
-use std::fs::File;
+use crate::chain::Chain;
 use std::io::{Error, ErrorKind, Read, Result, Take};
 use windows::Win32::Globalization::{WideCharToMultiByte, CP_ACP, CP_OEMCP};
 use windows::Win32::Security::Cryptography::*;
@@ -150,12 +150,12 @@ enum How {
 }
 /// Os dados de um item como eram antes da senha.
 pub(crate) struct Clear {
-    r: Take<File>,
+    r: Take<Chain>,
     how: How,
 }
 impl Clear {
     /// `r` começa nos dados do item e tem o tamanho deles.
-    pub fn new(mut r: Take<File>, seal: Option<Seal>, key: &str) -> Result<Clear> {
+    pub fn new(mut r: Take<Chain>, seal: Option<Seal>, key: &str) -> Result<Clear> {
         let how = match seal {
             None => How::Plain,
             Some(Seal::Old(ends)) => {

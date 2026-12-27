@@ -1,4 +1,5 @@
 //! Arquivos .zip: ver o que há dentro, tirar para fora e fazer novos. E 7z, rar e tar, só para ler.
+mod chain;
 pub mod deflate;
 pub mod inflate;
 mod lock;
@@ -8,6 +9,7 @@ mod rar;
 mod read;
 mod seven;
 mod write;
+pub use chain::{stem, MISSING};
 pub use read::{known, safe, Archive, Item, Why};
 pub use write::pack;
 

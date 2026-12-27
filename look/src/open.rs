@@ -109,6 +109,7 @@ fn look(e: &Entry, room: (u32, u32), pdf: &mut Option<Sheets>) -> Thing {
                 return Thing::List(a.items.iter().filter(|i| !i.dir).take(MOST_ITEMS).map(|i| (i.name.replace('/', " › "), false, i.size)).collect(), n);
             }
             Err(x) if x.kind() == std::io::ErrorKind::PermissionDenied && x.to_string() == smooth_zip::NO_KEY => return plain(tr!("Este arquivo pede a senha até para mostrar o que tem dentro")),
+            Err(x) if x.to_string() == smooth_zip::MISSING => return plain(tr!("Falta um pedaço deste arquivo nesta pasta")),
             Err(_) => {}
         }
     }

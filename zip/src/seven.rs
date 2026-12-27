@@ -1,10 +1,10 @@
 //! 7z com senha. Os que não têm senha continuam com o leitor do Windows, que não sabe abrir estes.
+use crate::chain::Chain;
 use crate::crc;
 use crate::lock::{wrong, Cbc};
 use crate::lzma::{fill, Bcj, Bcj2, Delta, Lzma, Lzma2, Src};
 use crate::other::Pour;
 use crate::read::{bad, safe, Item, Why};
-use std::fs::File;
 use std::io::{BufReader, Error, ErrorKind, Read, Result, Seek, SeekFrom};
 use std::path::Path;
 use windows::Win32::Security::Cryptography::*;
@@ -410,7 +410,7 @@ impl Streams {
                 None => {
                     let k = f.packs.iter().position(|x| *x == i).ok_or_else(broken)?;
                     let (at, size) = self.packs[f.first + k];
-                    let mut r = File::open(p)?;
+                    let mut r = Chain::open(p)?;
                     r.seek(SeekFrom::Start(at))?;
                     Box::new(BufReader::with_capacity(1 << 16, r).take(size))
                 }
@@ -441,7 +441,7 @@ impl Book {
     /// Nada se não há senha nenhuma nele: aí o Windows lê. Sem `key`, um que esconde até os nomes
     /// dá `PermissionDenied`.
     pub fn open(p: &Path, key: Option<&str>) -> Result<Option<(Book, Vec<Item>)>> {
-        let mut f = File::open(p)?;
+        let mut f = Chain::open(p)?;
         let mut h = [0u8; 32];
         if fill(&mut f, &mut h)? < 32 || !h.starts_with(b"7z\xbc\xaf\x27\x1c") {
             return Ok(None);
@@ -657,6 +657,36 @@ mod tests {
         // Uma compactação de que não sabemos nada: diz isso, e não que a senha está errada.
         let z = seven(&d, &["-m0=ppmd", "-pa"], "ppmd.7z");
         assert!(Archive::open(&z).unwrap().items.iter().any(|i| i.shut == Some(Why::Method)));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    /// Cortados às cegas: `.7z.001` e `.zip.001`, com e sem senha.
+    #[test]
+    #[ignore = "precisa de um 7-Zip, em SMOOTH_7Z"]
+    fn junta_os_pedacos() {
+        let d = place("p");
+        let ways: [(&[&str], &str); 5] = [(&[], "a.7z"), (&["-pção 1é"], "b.7z"), (&["-pção 1é", "-mhe=on"], "c.7z"), (&["-tzip"], "d.zip"), (&["-tzip", "-psol", "-mem=AES256"], "e.zip")];
+        for (w, name) in ways {
+            let mut how = w.to_vec();
+            how.push("-v100k");
+            seven(&d, &how, name);
+            let z = d.join(format!("{name}.002"));
+            assert!(crate::known(&z) && !crate::known(&d.join("solto.zip.002")));
+            if w.contains(&"-pção 1é") {
+                check(&z, &d, name);
+            } else {
+                let a = Archive::open_with(&z, Some("sol")).unwrap_or_else(|e| panic!("{name}: {e}"));
+                assert!(a.fits());
+                let to = d.join("fora");
+                a.extract(a.items.iter(), "", &to, &mut |_| true).unwrap_or_else(|e| panic!("{name}: {e}"));
+                for n in ["ação.txt", "vazio.txt", "grande.bin", "prog.exe", "prog32.exe"] {
+                    assert!(std::fs::read(to.join("Coisas").join(n)).unwrap() == std::fs::read(d.join("Coisas").join(n)).unwrap(), "{name}: {n}");
+                }
+                std::fs::remove_dir_all(to).unwrap();
+            }
+            // Falta um do meio: os de depois não contam.
+            std::fs::remove_file(d.join(format!("{name}.003"))).unwrap();
+            assert_eq!(Archive::open_with(&z, Some("sol")).err().unwrap().to_string(), crate::MISSING, "{name}");
+        }
         std::fs::remove_dir_all(d).unwrap();
     }
     /// Um arquivo mexido em qualquer lugar dá erro, e nunca derruba nem trava o programa.

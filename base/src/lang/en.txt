@@ -4072,3 +4072,4 @@
 "O tocador antigo do Windows, que outros programas ainda usam." = "The old Windows player, which other programs still use."
 "Jogos bem antigos pedem isto." = "Very old games ask for this."
 "Um servidor de sites neste computador." = "A web server on this computer."
+"Falta um pedaço deste arquivo nesta pasta" = "A part of this file is missing from this folder"

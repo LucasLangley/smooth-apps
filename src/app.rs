@@ -1147,6 +1147,7 @@ impl App {
         let closed = r.as_ref().is_err_and(|e| work::want(e).is_some());
         self.failed = r.as_ref().err().map(|e| match e.kind() {
             _ if closed => tr!("Este arquivo pede a senha até para mostrar o que tem dentro").into(),
+            _ if e.to_string() == smooth_zip::MISSING => tr!("Falta um pedaço deste arquivo nesta pasta").into(),
             std::io::ErrorKind::PermissionDenied if e.to_string().contains("senha") => tr!("Este arquivo tem uma senha de um tipo que ainda não sei abrir").into(),
             std::io::ErrorKind::PermissionDenied => tr!("O Windows não deixa abrir esta pasta").into(),
             std::io::ErrorKind::NotFound => tr!("Esta pasta não existe mais").into(),
@@ -1179,7 +1180,9 @@ impl App {
     }
     fn message(&self) -> Option<(char, String)> {
         if let Some(f) = self.failed.clone().filter(|_| self.query.is_empty()) {
-            return Some(('\u{E72E}', f));
+            // O cadeado é só do que está fechado; o resto é um problema.
+            let hurt = [tr!("Falta um pedaço deste arquivo nesta pasta"), tr!("Este arquivo está estragado ou incompleto"), tr!("Esta pasta não existe mais"), tr!("Não foi possível abrir esta pasta")];
+            return Some((if hurt.contains(&f.as_str()) { '\u{E7BA}' } else { '\u{E72E}' }, f));
         }
         if self.query.is_empty() {
             let t = match &self.pick {

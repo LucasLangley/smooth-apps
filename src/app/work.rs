@@ -123,7 +123,7 @@ fn unpack(zip: &Path, key: Option<String>, v: &[PathBuf], to: &Path, whole: bool
     let place = || -> std::io::Result<Vec<PathBuf>> {
         let kids: Vec<PathBuf> = std::fs::read_dir(&nest)?.flatten().map(|d| d.path()).collect();
         let to = if whole && kids.len() > 1 {
-            let name = zip.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            let name = smooth_zip::stem(zip);
             let d = ops::free(to, name.strip_suffix(".tar").unwrap_or(&name), "");
             std::fs::create_dir(&d)?;
             Some(d)
@@ -150,6 +150,7 @@ fn unpack(zip: &Path, key: Option<String>, v: &[PathBuf], to: &Path, whole: bool
 }
 fn why(e: &IoError) -> &'static str {
     match e.kind() {
+        _ if e.to_string() == smooth_zip::MISSING => tr!("Falta um pedaço deste arquivo nesta pasta"),
         ErrorKind::PermissionDenied if e.to_string().contains("senha") => tr!("Este arquivo tem uma senha de um tipo que ainda não sei abrir"),
         ErrorKind::PermissionDenied => tr!("O Windows não deixa gravar aqui"),
         ErrorKind::Unsupported => tr!("Este arquivo usa uma compactação que o Windows não conhece"),
@@ -307,6 +308,11 @@ impl App {
             Err(e) => {
                 match (want(&e), again) {
                     (Some(wrong), Some(again)) => return self.ask(again, wrong),
+                    // A senha serviu, e o problema é outro: ele toma o lugar do pedido.
+                    (None, Some((_, _, Some(Then::Look)))) if self.failed.is_some() => {
+                        self.failed = Some(why(&e).into());
+                        self.renew(vec![])?;
+                    }
                     _ if e.kind() != ErrorKind::Interrupted => self.say(why(&e)),
                     _ => {}
                 }

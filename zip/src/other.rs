@@ -17,6 +17,8 @@ struct Lib {
     filters: unsafe extern "C" fn(P) -> c_int,
     options: unsafe extern "C" fn(P, *const c_char) -> c_int,
     open: unsafe extern "C" fn(P, *const u16, usize) -> c_int,
+    /// Vários lidos como um só. Os primeiros Windows 11 podem não ter.
+    open_all: Option<unsafe extern "C" fn(P, *const *const u16, usize) -> c_int>,
     open_own: unsafe extern "C" fn(P, P, *const c_void, unsafe extern "C" fn(P, P, *mut *const c_void) -> isize, unsafe extern "C" fn(P, P, i64) -> i64, *const c_void) -> c_int,
     next: unsafe extern "C" fn(P, *mut P) -> c_int,
     data: unsafe extern "C" fn(P, *mut c_void, usize) -> isize,
@@ -45,6 +47,7 @@ fn lib() -> Option<&'static Lib> {
             filters: get!("archive_read_support_filter_all"),
             options: get!("archive_read_set_options"),
             open: get!("archive_read_open_filename_w"),
+            open_all: f(s!("archive_read_open_filenames_w")).map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, _>(f)),
             open_own: get!("archive_read_open2"),
             next: get!("archive_read_next_header"),
             data: get!("archive_read_data"),
@@ -81,8 +84,16 @@ impl Reel {
         // Assim o erro de quem não pode ler, ou não achou, é o do Windows.
         std::fs::File::open(p)?;
         let r = Reel::new(std::ptr::null_mut())?;
-        let wide: Vec<u16> = p.as_os_str().encode_wide().chain([0]).collect();
-        if unsafe { (r.0.open)(r.1, wide.as_ptr(), 1 << 16) } != 0 {
+        let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain([0]).collect() };
+        let bad = if crate::chain::sliced(p).is_some() {
+            let v: Vec<_> = crate::chain::pieces(p).iter().map(|p| wide(p)).collect();
+            let list: Vec<_> = v.iter().map(|w| w.as_ptr()).chain([std::ptr::null()]).collect();
+            let open = r.0.open_all.ok_or_else(|| Error::new(ErrorKind::Unsupported, "este Windows não junta os pedaços"))?;
+            unsafe { open(r.1, list.as_ptr(), 1 << 16) }
+        } else {
+            unsafe { (r.0.open)(r.1, wide(p).as_ptr(), 1 << 16) }
+        };
+        if bad != 0 {
             return Err(r.oops());
         }
         Ok(r)

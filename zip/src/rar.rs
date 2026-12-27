@@ -1,11 +1,11 @@
 //! Rar com senha, no formato de 2013 para cá (rar5). Aqui só se tira a cifra: a cópia aberta do
 //! arquivo é montada na hora, aos pedaços, e quem a lê é o leitor do Windows.
+use crate::chain::{missing, Chain};
 use crate::crc;
 use crate::lock::{wrong, Cbc};
 use crate::other::{Pour, Reel};
 use crate::read::{bad, Item, Why};
 use std::ffi::c_void;
-use std::fs::File;
 use std::io::{Error, ErrorKind, Read, Result, Seek, SeekFrom};
 use std::path::Path;
 use windows::Win32::Security::Cryptography::*;
@@ -62,10 +62,14 @@ enum Part {
     /// O cabeçalho de um arquivo compactado e trancado: o tamanho certo dos dados que vêm a
     /// seguir, sem o enchimento da cifra, só se descobre com a senha.
     Late { flags: u64, extra: Vec<u8>, body: Vec<u8> },
-    /// Onde está, quanto ocupa e quanto disso interessa.
-    Data { at: u64, size: u64, give: u64, lock: Option<(Lock, [u8; 16])> },
+    /// Onde está, aos pedaços, quanto ocupa e quanto disso interessa.
+    Data { segs: Vec<Seg>, size: u64, give: u64, lock: Option<(Lock, [u8; 16])> },
 }
+/// Onde começa e quanto ocupa.
+type Seg = (u64, u64);
 pub(crate) struct Book {
+    /// O nome parece de pedaço, mas é um arquivo inteiro.
+    alone: bool,
     parts: Vec<Part>,
     pieces: Vec<Piece>,
     /// Só os cabeçalhos, sem dado nenhum: num rar sólido, o leitor descompactaria tudo só para
@@ -142,13 +146,35 @@ fn head(kind: u64, flags: u64, extra: &[u8], data: u64, body: &[u8]) -> Vec<u8> 
     all.extend(o);
     all
 }
+/// Separa a cifra do resto do que acompanha um cabeçalho: a chave, o começo, e se a soma é temperada.
+type Shut = (Lock, [u8; 16], bool);
+fn sort(extra: &[u8]) -> Result<(Vec<(u64, &[u8])>, Option<Shut>)> {
+    let (mut left, mut lock, mut e) = (vec![], None, Text(extra));
+    while !e.0.is_empty() {
+        let n = e.num()?;
+        let r = e.cut(n)?;
+        let mut t = Text(r);
+        match t.num()? {
+            1 => {
+                let (version, how) = (t.num()?, t.num()?);
+                if version != 0 {
+                    return Err(Error::new(ErrorKind::Unsupported, "usa uma cifra que este programa não conhece"));
+                }
+                let (l, iv) = t.lock(how, true)?;
+                lock = Some((l, iv, how & 2 != 0));
+            }
+            kind => left.push((kind, r)),
+        }
+    }
+    Ok((left, lock))
+}
 /// O cabeçalho que começa em `at`, e onde ele acaba. Nada no fim do arquivo.
-fn take(f: &mut File, at: u64, keys: Option<&Keys>) -> Result<Option<(Vec<u8>, u64)>> {
+fn take(f: &mut Chain, at: u64, keys: Option<&Keys>) -> Result<Option<(Vec<u8>, u64)>> {
     f.seek(SeekFrom::Start(at))?;
     let mut raw = vec![];
     let mut more = |raw: &mut Vec<u8>, n: usize| -> Result<usize> {
         let had = raw.len();
-        f.take(n as u64).read_to_end(raw)?;
+        Read::by_ref(f).take(n as u64).read_to_end(raw)?;
         Ok(raw.len() - had)
     };
     // Quatro da soma e até três do tamanho.
@@ -195,83 +221,133 @@ fn take(f: &mut File, at: u64, keys: Option<&Keys>) -> Result<Option<(Vec<u8>, u
 }
 
 impl Book {
-    /// Nada se não há senha nele, ou se é de um tipo que não conhecemos: aí o Windows tenta.
+    /// Nada se é de um tipo que não conhecemos: aí o Windows tenta. Os sem senha também passam por
+    /// aqui, porque o leitor dele não confere a soma do que não foi compactado.
     pub fn open(p: &Path, key: Option<&str>) -> Result<Option<(Book, Vec<Item>)>> {
-        let mut f = File::open(p)?;
-        let all = f.metadata()?.len();
-        let mut s = [0; 8];
-        if f.read_exact(&mut s).is_err() || s != SIGN {
-            return Ok(None);
-        }
-        let mut b = Book { parts: vec![Part::Head(SIGN.to_vec())], pieces: vec![], names: SIGN.to_vec() };
-        let (mut at, mut keys) = (8u64, None);
-        loop {
-            let (h, end) = match take(&mut f, at, keys.as_ref()) {
-                Ok(Some(h)) => h,
-                Ok(None) => break,
-                // Cortado no meio: o que veio antes ainda serve.
-                Err(_) if !b.pieces.is_empty() => break,
-                Err(e) => return Err(e),
-            };
-            let mut t = Text(&h);
-            let (kind, flags) = (t.num()?, t.num()?);
-            let extra = if flags & 1 != 0 { t.num()? } else { 0 };
-            let data = if flags & 2 != 0 { t.num()? } else { 0 };
-            let body = t.cut((t.0.len() as u64).checked_sub(extra).ok_or_else(broken)?)?;
-            let extra = t.0;
-            at = end.checked_add(data).ok_or_else(broken)?;
-            match kind {
-                // Daqui em diante até os nomes estão trancados.
-                4 => {
-                    let mut t = Text(body);
-                    let (version, how) = (t.num()?, t.num()?);
-                    if version != 0 {
-                        return Ok(None);
+        // Cortado às cegas, `x.rar.001` já chega aqui como um arquivo só.
+        let sliced = crate::chain::sliced(p).is_some();
+        let f = Chain::open(p)?;
+        let vols = if sliced { vec![(0, f.len())] } else { f.spans() };
+        Book::scan(p, f, vols, key, false)
+    }
+    fn scan(p: &Path, mut f: Chain, vols: Vec<(u64, u64)>, key: Option<&str>, alone: bool) -> Result<Option<(Book, Vec<Item>)>> {
+        let mut b = Book { alone, parts: vec![Part::Head(SIGN.to_vec())], pieces: vec![], names: SIGN.to_vec() };
+        let mut known: Vec<(Lock, Keys)> = vec![];
+        // O arquivo que começou num pedaço e segue no próximo: onde está, e o primeiro cabeçalho.
+        let mut hold: Option<(Vec<Seg>, Vec<u8>)> = None;
+        let (mut more, mut done, mut hidden) = (false, false, false);
+        for (n, (start, all)) in vols.iter().copied().enumerate() {
+            let mut s = [0; 8];
+            f.seek(SeekFrom::Start(start))?;
+            if all - start < 8 || f.read_exact(&mut s).is_err() || s != SIGN {
+                return if n == 0 { Ok(None) } else { Err(broken()) };
+            }
+            let (mut at, mut keys) = (start + 8, None);
+            more = false;
+            while at < all {
+                let (h, end) = match take(&mut f, at, keys.map(|i: usize| &known[i].1)) {
+                    Ok(Some(h)) => h,
+                    Ok(None) => break,
+                    // Cortado no meio: o que veio antes ainda serve.
+                    Err(_) if !b.pieces.is_empty() => break,
+                    Err(e) => return Err(e),
+                };
+                let mut t = Text(&h);
+                let (kind, flags) = (t.num()?, t.num()?);
+                let extra = if flags & 1 != 0 { t.num()? } else { 0 };
+                let data = if flags & 2 != 0 { t.num()? } else { 0 };
+                let body = t.cut((t.0.len() as u64).checked_sub(extra).ok_or_else(broken)?)?;
+                let extra = t.0;
+                at = end.checked_add(data).ok_or_else(broken)?;
+                match kind {
+                    // Daqui em diante até os nomes estão trancados.
+                    4 => {
+                        let mut t = Text(body);
+                        let (version, how) = (t.num()?, t.num()?);
+                        if version != 0 {
+                            return Ok(None);
+                        }
+                        let key = key.ok_or_else(|| Error::new(ErrorKind::PermissionDenied, crate::NO_KEY))?;
+                        let l = t.lock(how, false)?.0;
+                        let i = match known.iter().position(|k| k.0 == l) {
+                            Some(i) => i,
+                            None => {
+                                let k = l.keys(key)?;
+                                // Sem a prova, só o primeiro cabeçalho diz se a senha é esta.
+                                if l.check.is_none() && !matches!(take(&mut f, at, Some(&k)), Ok(Some(_))) {
+                                    return Err(wrong());
+                                }
+                                known.push((l, k));
+                                known.len() - 1
+                            }
+                        };
+                        (keys, hidden) = (Some(i), true);
                     }
-                    let key = key.ok_or_else(|| Error::new(ErrorKind::PermissionDenied, crate::NO_KEY))?;
-                    let l = t.lock(how, false)?.0;
-                    let k = l.keys(key)?;
-                    // Sem a prova, só o primeiro cabeçalho diz se a senha é esta.
-                    if l.check.is_none() && !matches!(take(&mut f, at, Some(&k)), Ok(Some(_))) {
-                        return Err(wrong());
+                    1 => {
+                        let mut t = Text(body);
+                        let how = t.num()?;
+                        if how & 1 == 0 && vols.len() > 1 {
+                            // O nome enganou: são arquivos inteiros, cada um por si.
+                            let f = Chain::one(p)?;
+                            let v = f.spans();
+                            return Book::scan(p, f, v, key, true);
+                        }
+                        let number = if how & 2 != 0 { t.num()? } else { 0 };
+                        if how & 1 != 0 && number != n as u64 {
+                            return Err(missing());
+                        }
+                        if n == 0 {
+                            // Daqui sai um arquivo só. No índice, sem dados, não há como ser sólido.
+                            for (names, how) in [(false, how & !3), (true, how & !7)] {
+                                let mut o = vec![];
+                                put(&mut o, how);
+                                o.extend_from_slice(t.0);
+                                let h = head(1, flags, &[], 0, &o);
+                                if names { b.names.extend(h) } else { b.parts.push(Part::Head(h)) }
+                            }
+                        }
                     }
-                    keys = Some(k);
-                }
-                1 => {
-                    // Um dos vários pedaços de um rar dividido.
-                    let mut t = Text(body);
-                    let how = t.num()?;
-                    if how & 1 != 0 {
-                        return if keys.is_some() { Err(Error::new(ErrorKind::PermissionDenied, "tem senha")) } else { Ok(None) };
+                    2 => {
+                        let (before, after) = (flags & 8 != 0, flags & 16 != 0);
+                        if before != hold.is_some() {
+                            return Err(if vols.len() > 1 { broken() } else { missing() });
+                        }
+                        let (mut segs, first) = hold.take().unwrap_or_else(|| (vec![], extra.to_vec()));
+                        segs.push((end, data.min(all.saturating_sub(end))));
+                        if after {
+                            hold = Some((segs, first));
+                        } else {
+                            b.file(flags & !24, extra, &first, segs, data, body)?;
+                        }
                     }
-                    b.parts.push(Part::Head(head(1, flags, &[], 0, body)));
-                    let mut o = vec![];
-                    // Sem dados, não há como ser sólido.
-                    put(&mut o, how & !4);
-                    o.extend_from_slice(t.0);
-                    b.names.extend(head(1, flags, &[], 0, &o));
+                    5 => {
+                        more = Text(body).num()? & 1 != 0;
+                        done = true;
+                        break;
+                    }
+                    // Recuperação, comentários e o índice de abrir depressa: nada disso faz falta.
+                    _ => {}
                 }
-                2 => b.file(flags, extra, (end, data.min(all.saturating_sub(end)), data), body)?,
-                5 => {
-                    b.parts.push(Part::Head(head(5, flags, &[], 0, body)));
-                    b.names.extend(head(5, flags, &[], 0, body));
-                    break;
-                }
-                // Recuperação, comentários e o índice de abrir depressa: nada disso faz falta.
-                _ => {}
             }
         }
-        if keys.is_none() && b.pieces.iter().all(|p| p.lock.is_none()) {
-            return Ok(None);
+        if more || hold.is_some() {
+            return Err(missing());
         }
-        let mut items = crate::other::list_of(&Reel::over(View::new(File::open(p)?, vec![Part::Head(b.names.clone())], None))?)?;
+        if done {
+            let h = head(5, 0, &[], 0, &[0]);
+            b.names.extend(&h);
+            b.parts.push(Part::Head(h));
+        }
+        let mut items = crate::other::list_of(&Reel::over(View::new(f, vec![Part::Head(b.names.clone())], None))?)?;
         for i in &mut items {
-            let locked = b.pieces.get(i.at as usize).is_some_and(|p| p.lock.is_some()) || keys.is_some();
+            let locked = b.pieces.get(i.at as usize).is_some_and(|p| p.lock.is_some()) || hidden;
             i.shut = (locked && !i.dir).then_some(Why::Locked);
         }
         Ok(Some((b, items)))
     }
-    fn file(&mut self, flags: u64, extra: &[u8], (at, there, data): (u64, u64, u64), body: &[u8]) -> Result<()> {
+    /// `extra` e `body` são os do último pedaço, onde está a soma do arquivo todo; `first` é o
+    /// `extra` do primeiro, de onde a cifra começa. `last` é quanto o último diz que ocupa.
+    fn file(&mut self, flags: u64, extra: &[u8], first: &[u8], segs: Vec<Seg>, last: u64, body: &[u8]) -> Result<()> {
         let mut t = Text(body);
         let (how, size, look) = (t.num()?, t.num()?, t.num()?);
         let time = if how & 2 != 0 { Some(t.four()?) } else { None };
@@ -280,24 +356,9 @@ impl Book {
         let mut t = Text(rest);
         let pack = t.num()?;
         let method = pack >> 7 & 7;
-        let (mut left, mut lock, mut salted) = (vec![], None, false);
-        let mut e = Text(extra);
-        while !e.0.is_empty() {
-            let n = e.num()?;
-            let r = e.cut(n)?;
-            let mut t = Text(r);
-            match t.num()? {
-                1 => {
-                    let (version, how) = (t.num()?, t.num()?);
-                    if version != 0 {
-                        return Err(Error::new(ErrorKind::Unsupported, "usa uma cifra que este programa não conhece"));
-                    }
-                    salted = how & 2 != 0;
-                    lock = Some(t.lock(how, true)?);
-                }
-                kind => left.push((kind, r)),
-            }
-        }
+        let (left, salted) = sort(extra)?;
+        let salted = salted.is_some_and(|l| l.2);
+        let lock = sort(first)?.1.map(|l| (l.0, l.1));
         let (mut o, mut x) = (vec![], vec![]);
         for (kind, r) in left {
             // A outra soma também foi temperada com a senha: quem lê a acharia errada.
@@ -319,17 +380,19 @@ impl Book {
         self.names.extend(head(2, flags, &x, one as u64, &n));
         self.names.extend(&[0u8][..one]);
         o.extend_from_slice(rest);
+        let there: u64 = segs.iter().map(|s| s.1).sum();
+        let data = there - segs.last().map_or(0, |s| s.1) + last;
         // Sem compactação, o que completa o último bloco da cifra sairia junto.
         let give = if lock.is_some() && method == 0 { size.min(data) } else { data };
         self.parts.push(if lock.is_some() && method > 0 && give > 0 { Part::Late { flags, extra: x, body: o } } else { Part::Head(head(2, flags, &x, give, &o)) });
         if give > 0 {
-            self.parts.push(Part::Data { at, size: there, give, lock: lock.clone() });
+            self.parts.push(Part::Data { segs, size: there, give, lock: lock.clone() });
         }
         self.pieces.push(Piece { lock: lock.map(|l| l.0), crc: sum, salted });
         Ok(())
     }
     fn view(&self, p: &Path, key: Option<&str>) -> Result<Box<View>> {
-        Ok(View::new(File::open(p)?, self.parts.clone(), key))
+        Ok(View::new(if self.alone { Chain::one(p)? } else { Chain::open(p)? }, self.parts.clone(), key))
     }
     /// Se a senha errada se denuncia sozinha, sem ser pelos dados saírem estragados.
     pub fn proves(&self) -> bool {
@@ -339,11 +402,13 @@ impl Book {
     pub fn walk(&self, p: &Path, key: Option<&str>, items: &[&Item], each: &mut dyn FnMut(&Item, Pour) -> Result<()>) -> Result<()> {
         let mut known: Vec<(Lock, Keys)> = vec![];
         crate::other::walk_of(&Reel::over(self.view(p, key)?)?, items, &mut |i, pour| {
-            let Some((piece, l)) = self.pieces.get(i.at as usize).and_then(|p| Some((p, p.lock.as_ref()?))) else { return each(i, pour) };
+            let Some(piece) = self.pieces.get(i.at as usize) else { return each(i, pour) };
             each(i, &mut |out| {
-                let key = key.ok_or_else(|| Error::new(ErrorKind::PermissionDenied, crate::NO_KEY))?;
-                if !known.iter().any(|k| k.0 == *l) {
-                    known.push((l.clone(), l.keys(key)?));
+                if let Some(l) = &piece.lock {
+                    let key = key.ok_or_else(|| Error::new(ErrorKind::PermissionDenied, crate::NO_KEY))?;
+                    if !known.iter().any(|k| k.0 == *l) {
+                        known.push((l.clone(), l.keys(key)?));
+                    }
                 }
                 let mut sum = 0;
                 pour(&mut |b| {
@@ -351,8 +416,8 @@ impl Book {
                     out(b)
                 })?;
                 let mut c = sum;
-                if piece.salted {
-                    let (mut h, k) = ([0; 32], &known.iter().find(|k| k.0 == *l).unwrap().1);
+                if let Some((_, k)) = known.iter().find(|k| piece.salted && Some(&k.0) == piece.lock.as_ref()) {
+                    let mut h = [0; 32];
                     unsafe { BCryptHash(BCRYPT_HMAC_SHA256_ALG_HANDLE, Some(&k.sum), &sum.to_le_bytes(), &mut h) }.ok().map_err(|_| Error::other("o Windows não conferiu os dados"))?;
                     c = h.chunks_exact(4).fold(0, |c, b| c ^ u32::from_le_bytes(b.try_into().unwrap()));
                 }
@@ -362,9 +427,26 @@ impl Book {
     }
 }
 
-/// O rar como seria sem a senha, do começo ao fim.
+/// Enche `b` a partir de `pos`, contado como se os pedaços fossem um só.
+fn pull(f: &mut Chain, segs: &[Seg], mut pos: u64, mut b: &mut [u8]) -> Result<()> {
+    for (at, size) in segs {
+        if pos >= *size {
+            pos -= size;
+            continue;
+        }
+        let (now, rest) = b.split_at_mut((size - pos).min(b.len() as u64) as usize);
+        f.seek(SeekFrom::Start(at + pos))?;
+        f.read_exact(now)?;
+        (b, pos) = (rest, 0);
+        if b.is_empty() {
+            break;
+        }
+    }
+    if b.is_empty() { Ok(()) } else { Err(broken()) }
+}
+/// O rar como seria sem a senha, e num pedaço só, do começo ao fim.
 pub(crate) struct View {
-    f: File,
+    f: Chain,
     parts: Vec<Part>,
     /// Em que parte está, e quanto dela já foi.
     at: usize,
@@ -377,7 +459,7 @@ pub(crate) struct View {
     pub oops: Option<Error>,
 }
 impl View {
-    fn new(f: File, parts: Vec<Part>, key: Option<&str>) -> Box<View> {
+    fn new(f: Chain, parts: Vec<Part>, key: Option<&str>) -> Box<View> {
         Box::new(View { f, parts, at: 0, gone: 0, key: key.map(Into::into), known: vec![], now: None, blank: false, buf: vec![], oops: None })
     }
     /// A cifra aberta do começo dos dados, ou nada sem a senha certa.
@@ -393,7 +475,7 @@ impl View {
         self.known.iter().find(|k| k.0 == *l).map(|k| Cbc::new(&k.1.aes, iv)).transpose()
     }
     /// Onde os dados compactados acabam: segue de bloco em bloco até o que se diz o último.
-    fn exact(&mut self, at: u64, size: u64, mut c: Cbc, iv: [u8; 16]) -> Option<u64> {
+    fn exact(&mut self, segs: &[Seg], size: u64, mut c: Cbc, iv: [u8; 16]) -> Option<u64> {
         let mut pos = 0u64;
         loop {
             let from = pos / 16 * 16;
@@ -401,8 +483,7 @@ impl View {
             // Um bloco antes, que é de onde a cifra continua.
             let back = if from == 0 { 0 } else { 16 };
             let n = (size - from).min(32) as usize;
-            self.f.seek(SeekFrom::Start(at + from - back)).ok()?;
-            self.f.read_exact(&mut raw[16 - back as usize..16 + n]).ok()?;
+            pull(&mut self.f, segs, from - back, &mut raw[16 - back as usize..16 + n]).ok()?;
             c.jump(if from == 0 { iv } else { raw[..16].try_into().unwrap() });
             let b = c.open(&raw[16..16 + n]).ok()?;
             let b = &b[(pos - from) as usize..];
@@ -426,7 +507,7 @@ impl View {
             self.buf.clear();
             return Ok(());
         };
-        let (at, size, give, lock) = match part {
+        let (segs, size, give, lock) = match part {
             Part::Head(h) => {
                 self.buf.clone_from(h);
                 self.at += 1;
@@ -434,9 +515,9 @@ impl View {
             }
             Part::Late { flags, extra, body } => {
                 let (flags, extra, body) = (*flags, extra.clone(), body.clone());
-                let Some(Part::Data { at, size, give, lock: Some((l, iv)) }) = self.parts.get(self.at + 1).cloned() else { return Err(broken()) };
+                let Some(Part::Data { segs, size, give, lock: Some((l, iv)) }) = self.parts.get(self.at + 1).cloned() else { return Err(broken()) };
                 let real = match self.unlock(&l, iv)? {
-                    Some(c) => self.exact(at, size, c, iv).unwrap_or(give),
+                    Some(c) => self.exact(&segs, size, c, iv).unwrap_or(give),
                     None => give,
                 };
                 if let Some(Part::Data { give, .. }) = self.parts.get_mut(self.at + 1) {
@@ -446,11 +527,10 @@ impl View {
                 self.at += 1;
                 return Ok(());
             }
-            Part::Data { at, size, give, lock } => (*at, *size, *give, lock.clone()),
+            Part::Data { segs, size, give, lock } => (segs.clone(), *size, *give, lock.clone()),
         };
         if self.gone == 0 {
             (self.now, self.blank) = (None, false);
-            self.f.seek(SeekFrom::Start(at))?;
             if let Some((l, iv)) = lock {
                 // O leitor espia os dados já ao abrir. Sem a senha certa recebe zeros: quem pede o
                 // conteúdo já passou pela conferência em `walk`.
@@ -463,7 +543,7 @@ impl View {
         if self.blank {
             self.buf.fill(0);
         } else {
-            self.f.read_exact(&mut self.buf)?;
+            pull(&mut self.f, &segs, self.gone, &mut self.buf)?;
         }
         if n == 0 || self.now.is_some() && n % 16 != 0 {
             return Err(broken());
@@ -569,10 +649,6 @@ mod tests {
                 std::fs::remove_dir_all(to).unwrap();
             }
         }
-        // Sem senha, quem lê é o Windows; e um pedaço de vários ainda não.
-        assert!(super::Book::open(&make(&d, &[], "livre.rar"), None).unwrap().is_none());
-        make(&d, &["-pa", "-v300k", "-m0"], "varios.rar");
-        assert!(super::Book::open(&d.join("varios.part1.rar"), Some("a")).unwrap().is_none());
         std::fs::remove_dir_all(d).unwrap();
     }
     #[test]
@@ -590,6 +666,54 @@ mod tests {
         }
         std::fs::remove_dir_all(d).unwrap();
     }
+    #[test]
+    #[ignore = "precisa do WinRAR"]
+    fn junta_os_pedacos() {
+        let d = place("d");
+        let ways = [&["-v150k"][..], &["-v20k"], &["-v150k", "-s"], &["-v77777b", "-m0"], &["-v150k", "-htb"]];
+        for (n, w) in ways.iter().enumerate() {
+            for lock in ["", "-psol", "-hpsol"] {
+                let mut how = w.to_vec();
+                how.extend(Some(lock).filter(|l| !l.is_empty()));
+                let sub = d.join(format!("{n}{lock}"));
+                std::fs::create_dir(&sub).unwrap();
+                make(&d, &how, &format!("{n}{lock}/x.rar"));
+                let mut all: Vec<_> = std::fs::read_dir(&sub).unwrap().map(|e| e.unwrap().path()).collect();
+                all.sort();
+                assert!(all.len() > 2, "{how:?}");
+                // Por um do meio.
+                let z = &all[1];
+                let a = Archive::open_with(z, (!lock.is_empty()).then_some("sol")).unwrap_or_else(|e| panic!("{how:?}: {e}"));
+                assert_eq!(a.asks(), !lock.is_empty());
+                if !lock.is_empty() {
+                    assert!(a.fits());
+                    if lock == "-psol" {
+                        assert!(!Archive::open_with(z, Some("lua")).unwrap().fits());
+                    }
+                }
+                let to = sub.join("fora");
+                a.extract(a.items.iter(), "", &to, &mut |_| true).unwrap_or_else(|e| panic!("{how:?}: {e}"));
+                for f in ["ação.txt", "vazio.txt", "grande.bin", "prog.exe"] {
+                    assert!(std::fs::read(to.join("Coisas").join(f)).unwrap() == std::fs::read(d.join("Coisas").join(f)).unwrap(), "{how:?}: {f}");
+                }
+                // Sem o último, sem um do meio ou sem o primeiro.
+                for g in [all.last().unwrap(), &all[1], &all[0]] {
+                    let away = sub.join("longe");
+                    std::fs::rename(g, &away).unwrap();
+                    let from = if *g == all[0] { &all[1] } else { &all[0] };
+                    let e = Archive::open_with(from, (!lock.is_empty()).then_some("sol")).err().unwrap();
+                    assert_eq!(e.to_string(), crate::MISSING, "{how:?} {g:?}");
+                    std::fs::rename(&away, g).unwrap();
+                }
+            }
+        }
+        // Com nome de pedaço, mas cada um inteiro.
+        make(&d, &["-pa"], "y.part1.rar");
+        let y = make(&d, &["-pa"], "y.part2.rar");
+        let a = Archive::open_with(&y, Some("a")).unwrap();
+        assert!(a.fits() && a.items.len() == 6);
+        std::fs::remove_dir_all(d).unwrap();
+    }
     /// Um arquivo mexido em qualquer lugar dá erro, e nunca derruba nem trava o programa.
     #[test]
     #[ignore = "precisa do WinRAR"]
@@ -598,7 +722,7 @@ mod tests {
         std::fs::write(d.join("Coisas/grande.bin"), "de novo e de novo, ".repeat(900)).unwrap();
         std::fs::remove_file(d.join("Coisas/prog.exe")).unwrap();
         let (mut x, mut silent) = (7u32, 0);
-        for (k, how) in ["-pa", "-hpa"].iter().enumerate() {
+        for (k, how) in ["-pa", "-hpa", "-m0", "-m3"].iter().enumerate() {
             let good = std::fs::read(make(&d, &[how], &format!("{k}.rar"))).unwrap();
             let z = d.join("x.rar");
             for turn in 0..250 {
@@ -620,6 +744,36 @@ mod tests {
                         Ok(())
                     });
                 }
+            }
+        }
+        // O mesmo com um dos pedaços de um dividido.
+        for lock in ["-m0", "-pa"] {
+            let sub = d.join(&lock[1..]);
+            std::fs::create_dir(&sub).unwrap();
+            std::fs::copy("C:\\Windows\\System32\\where.exe", d.join("Coisas/prog.exe")).unwrap();
+            make(&d, &[lock, "-v5k"], &format!("{}/x.rar", &lock[1..]));
+            let all: Vec<_> = std::fs::read_dir(&sub).unwrap().map(|e| e.unwrap().path()).collect();
+            assert!(all.len() > 2);
+            for turn in 0..150 {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let one = &all[(x >> 20) as usize % all.len()];
+                let good = std::fs::read(one).unwrap();
+                let mut b = good.clone();
+                let i = (x >> 8) as usize % b.len();
+                if turn % 9 == 0 { b.truncate(i) } else { b[i] ^= (x >> 3) as u8 | 1 }
+                std::fs::write(one, &b).unwrap();
+                if let Ok(Some((book, items))) = super::Book::open(&all[0], Some("a")) {
+                    let _ = book.walk(&all[0], Some("a"), &items.iter().collect::<Vec<_>>(), &mut |i, pour| {
+                        let mut v = vec![];
+                        let ok = pour(&mut |b| {
+                            v.extend_from_slice(b);
+                            if v.len() > 50 << 20 { Err(crate::stopped()) } else { Ok(()) }
+                        });
+                        silent += (ok.is_ok() && !i.dir && v != std::fs::read(d.join(&i.name)).unwrap_or_default()) as usize;
+                        Ok(())
+                    });
+                }
+                std::fs::write(one, good).unwrap();
             }
         }
         assert_eq!(silent, 0);

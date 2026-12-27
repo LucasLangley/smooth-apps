@@ -1,3 +1,4 @@
+use crate::chain::{lacks, missing, sliced, Chain};
 use crate::inflate::inflate;
 use crate::lock::{Clear, Seal};
 use crate::{rar, seven};
@@ -65,6 +66,10 @@ fn u64at(b: &[u8], i: usize) -> u64 {
 /// Pelo nome, um arquivo com outros dentro que sabemos abrir.
 pub fn known(p: &Path) -> bool {
     let n = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    // O pedaço do meio só vale se o primeiro está ao lado.
+    if let Some(whole) = sliced(p) {
+        return sliced(&whole).is_none() && known(&whole) && (n.ends_with(".001") || p.with_extension("001").is_file());
+    }
     let Some((stem, ext)) = n.rsplit_once('.') else { return false };
     ["zip", "7z", "rar", "tar", "tgz", "tbz2", "txz", "tzst", "cab"].contains(&ext) || ["gz", "bz2", "xz", "zst"].contains(&ext) && stem.ends_with(".tar")
 }
@@ -76,7 +81,8 @@ enum Own {
 }
 impl Own {
     fn open(p: &Path, key: Option<&str>) -> Result<Option<(Own, Vec<Item>)>> {
-        Ok(match p.extension() {
+        let whole = sliced(p);
+        Ok(match whole.as_deref().unwrap_or(p).extension() {
             Some(e) if e.eq_ignore_ascii_case("7z") => seven::Book::open(p, key)?.map(|(b, v)| (Own::Seven(b), v)),
             Some(e) if e.eq_ignore_ascii_case("rar") => rar::Book::open(p, key)?.map(|(b, v)| (Own::Rar(b), v)),
             _ => None,
@@ -153,10 +159,16 @@ impl Archive {
     }
     /// Alguns 7z escondem até os nomes, e sem a senha nem a lista sai. Depois da primeira vez, `open` basta.
     pub fn open_with(path: &Path, key: Option<&str>) -> Result<Archive> {
-        let mut f = File::open(path)?;
-        let meta = f.metadata()?;
-        let all = meta.len();
-        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) && known(path) {
+        let whole = sliced(path);
+        let r = Archive::load(path, whole.as_deref().unwrap_or(path), key);
+        // Sem o fim, um arquivo cortado parece só estragado.
+        r.map_err(|e| if whole.is_some() && [ErrorKind::InvalidData, ErrorKind::UnexpectedEof].contains(&e.kind()) { missing() } else { e })
+    }
+    fn load(path: &Path, whole: &Path, key: Option<&str>) -> Result<Archive> {
+        let meta = std::fs::metadata(path)?;
+        let mut f = Chain::open(path)?;
+        let all = f.len();
+        if !whole.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) && known(path) {
             let same = |s: &Seen| s.0 == path && s.1 == all && s.2 == meta.modified().ok();
             let seen = SEEN.lock().unwrap().iter().find(|s| same(s)).map(|s| (s.3.clone(), s.4.clone()));
             let (items, own) = match seen {
@@ -164,7 +176,7 @@ impl Archive {
                 None => {
                     let (v, b) = match Own::open(path, key) {
                         Ok(Some((b, v))) => (v, Some(Arc::new(b))),
-                        Err(e) if e.kind() == ErrorKind::PermissionDenied => return Err(e),
+                        Err(e) if e.kind() == ErrorKind::PermissionDenied || lacks(&e) => return Err(e),
                         // Sem senha, ou escrito de um jeito que não conhecemos: o Windows tenta.
                         _ => (crate::other::list(path)?, None),
                     };
@@ -294,7 +306,7 @@ impl Archive {
                 if tick(b.len() as u64) { Ok(()) } else { Err(stopped()) }
             }));
         }
-        let mut f = File::open(&self.path)?;
+        let mut f = Chain::open(&self.path)?;
         let at = i.at.checked_add_signed(self.delta).ok_or_else(|| bad("o zip está estragado"))?;
         f.seek(SeekFrom::Start(at))?;
         let mut h = [0u8; 30];
