@@ -245,6 +245,7 @@ fn apply(op: &[String]) -> Result<()> {
         ["hora", "acertar"] => sync(),
         ["hora", "por", t] => crate::time::set_clock(t),
         ["horario", from, to] => set_hours(index(from)?, index(to)?),
+        ["pausa", weeks] => pause(index(weeks)?),
         ["ponto", "criar"] => point(),
         // O que abre com o Windows para todo mundo: só um que já está na lista.
         ["inicio", how @ ("ligar" | "desligar"), key, value] => {
@@ -272,6 +273,34 @@ pub fn serve(op: &[String]) -> i32 {
     boss::code(apply(op))
 }
 
+// A limpeza que o Windows faz sozinho.
+
+const POLICY: &str = r"Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy";
+/// De quantos em quantos dias; 0 é só quando falta espaço.
+pub const SWEEPS: [u32; 4] = [0, 1, 7, 30];
+/// Há quantos dias parado na Lixeira, ou em Downloads, para sair; 0 é nunca.
+pub const AGES: [u32; 5] = [0, 1, 14, 30, 60];
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Sweep {
+    pub every: u32,
+    pub bin: u32,
+    pub down: u32,
+}
+pub fn sweep() -> Sweep {
+    let n = |name, usual| num(HKEY_CURRENT_USER, POLICY, name).unwrap_or(usual);
+    let age = |on, days, usual| if n(on, usual) == 0 { 0 } else { n(days, 30) };
+    Sweep { every: n("2048", 0), bin: age("08", "256", 1), down: age("32", "512", 0) }
+}
+pub fn set_sweep(s: Sweep) -> Result<()> {
+    let set = |name, v: u32| write(HKEY_CURRENT_USER, POLICY, name, REG_DWORD, &v.to_le_bytes());
+    set("2048", s.every)?;
+    for (on, days, n) in [("08", "256", s.bin), ("32", "512", s.down)] {
+        set(on, u32::from(n > 0))?;
+        set(days, n)?;
+    }
+    Ok(())
+}
+
 // O horário em que o Windows não reinicia sozinho.
 
 const UPDATE: &str = r"SOFTWARE\Microsoft\WindowsUpdate\UX\Settings";
@@ -293,6 +322,45 @@ fn set_hours(from: u32, to: u32) -> Result<()> {
     // Senão o Windows volta a escolher sozinho, pelo uso.
     for (name, v) in [("SmartActiveHoursState", 0), ("ActiveHoursStart", from), ("ActiveHoursEnd", to)] {
         write(HKEY_LOCAL_MACHINE, UPDATE, name, REG_DWORD, &v.to_le_bytes())?;
+    }
+    Ok(())
+}
+
+/// Quantas semanas dá para pausar as atualizações: o mesmo limite da tela do Windows.
+pub const WEEKS: u32 = 5;
+const DAY: u64 = 864_000_000_000;
+fn iso(t: u64) -> Option<String> {
+    let mut s = SYSTEMTIME::default();
+    unsafe { windows::Win32::System::Time::FileTimeToSystemTime(&FILETIME { dwLowDateTime: t as u32, dwHighDateTime: (t >> 32) as u32 }, &mut s) }.ok()?;
+    Some(format!("{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z", s.wYear, s.wMonth, s.wDay, s.wHour, s.wMinute, s.wSecond))
+}
+fn ticks(s: &str) -> Option<u64> {
+    let v: Vec<u16> = s.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).map(|s| s.parse().ok()).collect::<Option<_>>()?;
+    let &[y, m, d, h, n, s, ..] = &v[..] else { return None };
+    let mut f = FILETIME::default();
+    unsafe { windows::Win32::System::Time::SystemTimeToFileTime(&SYSTEMTIME { wYear: y, wMonth: m, wDay: d, wHour: h, wMinute: n, wSecond: s, ..Default::default() }, &mut f) }.ok()?;
+    Some((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64)
+}
+/// Até quando as atualizações estão pausadas.
+pub fn paused() -> Option<u64> {
+    string(HKEY_LOCAL_MACHINE, UPDATE, "PauseUpdatesExpiryTime").and_then(|s| ticks(&s)).filter(|t| *t > crate::who::now())
+}
+/// Zero volta a receber.
+fn pause(weeks: u32) -> Result<()> {
+    if weeks > WEEKS {
+        return Err(E_INVALIDARG.into());
+    }
+    let now = crate::who::now();
+    let (from, to) = iso(now).zip(iso(now + u64::from(weeks) * 7 * DAY)).ok_or_else(|| Error::from(E_FAIL))?;
+    for (name, v) in [("PauseFeatureUpdatesStartTime", &from), ("PauseFeatureUpdatesEndTime", &to), ("PauseQualityUpdatesStartTime", &from), ("PauseQualityUpdatesEndTime", &to), ("PauseUpdatesStartTime", &from), ("PauseUpdatesExpiryTime", &to)] {
+        if weeks > 0 {
+            write(HKEY_LOCAL_MACHINE, UPDATE, name, REG_SZ, &v.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect::<Vec<u8>>())?;
+        } else {
+            let r = unsafe { RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, &HSTRING::from(UPDATE), &HSTRING::from(name)) };
+            if r != ERROR_FILE_NOT_FOUND {
+                r.ok()?;
+            }
+        }
     }
     Ok(())
 }
@@ -483,6 +551,13 @@ pub fn set_help(a: Aid, hotkey: bool, on: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn datas_da_pausa() {
+        let t = ticks("2027-01-31T23:30:05Z").unwrap();
+        assert_eq!((iso(t).as_deref(), iso(t + 7 * DAY).as_deref()), (Some("2027-01-31T23:30:05Z"), Some("2027-02-07T23:30:05Z")));
+        assert!(ticks("").is_none() && ticks("2027-13-01T00:00:00Z").is_none() && ticks("ontem").is_none());
+        assert_eq!(pause(WEEKS + 1).unwrap_err().code(), E_INVALIDARG);
+    }
     #[test]
     fn cores() {
         assert_eq!((flip(0x112233), flip(flip(0xabcdef))), (0x332211, 0xabcdef));

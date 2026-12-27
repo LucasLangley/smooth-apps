@@ -29,7 +29,7 @@ impl Tune {
     }
 }
 /// `@mmres.dll,-5824` no idioma do Windows.
-fn named(s: &str) -> Option<String> {
+pub fn named(s: &str) -> Option<String> {
     let mut b = [0u16; 260];
     unsafe { SHLoadIndirectString(&HSTRING::from(s), &mut b, None) }.ok()?;
     Some(crate::sys::from_wide(&b)).filter(|s| !s.is_empty())

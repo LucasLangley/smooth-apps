@@ -39,6 +39,10 @@ const PARTS: [(&str, &str); 17] = [
     ("Person", "Person Select"),
 ];
 pub const COUNT: usize = PARTS.len();
+/// O nome de cada um no registro e nos temas.
+pub fn keys() -> [&'static str; COUNT] {
+    PARTS.map(|p| p.0)
+}
 pub fn names() -> [&'static str; COUNT] {
     [
         tr!("Normal"),
@@ -70,7 +74,7 @@ pub struct Set {
     /// Como estão no registro, com `%SystemRoot%` e tudo.
     files: Vec<String>,
 }
-fn full(s: &str) -> String {
+pub fn full(s: &str) -> String {
     let mut b = [0u16; 1024];
     let n = unsafe { ExpandEnvironmentStringsW(&HSTRING::from(s), Some(&mut b)) };
     if n == 0 || n > 1024 { s.into() } else { from_wide(&b) }
@@ -136,7 +140,7 @@ pub fn wear(s: &Set) -> Result<()> {
         store(i, f)?;
     }
     write(HKEY_CURRENT_USER, CURSORS, "", REG_SZ, &wide(&s.id))?;
-    write(HKEY_CURRENT_USER, CURSORS, "Scheme Source", REG_DWORD, &(if s.mine { 1u32 } else { 2 }).to_le_bytes())?;
+    write(HKEY_CURRENT_USER, CURSORS, "Scheme Source", REG_DWORD, &(if s.id.is_empty() { 0u32 } else if s.mine { 1 } else { 2 }).to_le_bytes())?;
     wake()
 }
 /// Troca um só. Sem arquivo, volta o do Windows.
@@ -164,6 +168,12 @@ impl Set {
     pub fn paths(&self) -> Vec<String> {
         self.files.iter().map(|f| full(f)).collect()
     }
+}
+/// O conjunto que tem estes arquivos, ou um sem nome só com eles.
+pub fn from(files: &[String]) -> Set {
+    let all = sets();
+    let same = |s: &&Set| s.paths().iter().zip(files).enumerate().all(|(i, (a, b))| a.eq_ignore_ascii_case(b) || b.is_empty() && i >= COUNT - 2);
+    all.iter().find(same).cloned().unwrap_or_else(|| Set { files: files.to_vec(), mine: true, ..Default::default() })
 }
 /// O arquivo que o Windows usaria para este.
 pub fn theirs(i: usize, all: &[Set]) -> String {
@@ -222,7 +232,7 @@ fn center(px: &[u8], n: usize) -> Vec<u8> {
 }
 
 /// O texto de um `.inf`, que pode vir em UTF-16.
-fn decode(b: &[u8]) -> String {
+pub fn decode(b: &[u8]) -> String {
     match b {
         [0xff, 0xfe, r @ ..] => String::from_utf16_lossy(&r.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()),
         [0xef, 0xbb, 0xbf, r @ ..] => String::from_utf8_lossy(r).into_owned(),
@@ -505,6 +515,7 @@ mod tests {
         assert!(good(Path::new(&n[0])), "{}", n[0]);
         assert_eq!(which(&n, &v).map(|i| v[i].id.as_str()), Some(OWN));
         let px = picture(Path::new(&n[0]), 32).unwrap();
+        assert_eq!((from(&n).id.as_str(), from(&vec!["x".to_string(); COUNT]).id.as_str()), (OWN, ""));
         // A seta fica no meio, com os cantos vazios.
         assert!(px.chunks_exact(4).any(|p| p[3] == 255 && p[0] > 200) && [0, 31, 31 * 32, 32 * 32 - 1].iter().all(|i| px[i * 4 + 3] == 0));
         let mut old = n.clone();

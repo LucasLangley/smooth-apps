@@ -7,6 +7,7 @@ mod show;
 mod sys;
 mod time;
 mod hands;
+mod looks;
 mod tunes;
 mod vpn;
 mod who;
@@ -116,6 +117,12 @@ enum What {
     /// O conjunto de sons, e o som de uma coisa só.
     Scheme,
     Tune(usize),
+    /// A limpeza sozinha: quando, a Lixeira e Downloads.
+    Every,
+    Bin,
+    Down,
+    /// Pausar as atualizações.
+    Pause,
     /// O começo e o fim do horário em que o Windows não reinicia sozinho.
     From,
     Till,
@@ -143,6 +150,9 @@ enum Sub {
     Power,
     /// Os desenhos do ponteiro.
     Hands,
+    Looks,
+    /// Como este da lista avisa.
+    Teller(usize),
 }
 impl Sub {
     fn page(self) -> Page {
@@ -153,6 +163,8 @@ impl Sub {
             Sub::Vpn(_) | Sub::NewVpn => Page::Network,
             Sub::Power => Page::Power,
             Sub::Hands => Page::Input,
+            Sub::Looks => Page::Look,
+            Sub::Teller(_) => Page::Toasts,
         }
     }
 }
@@ -178,8 +190,9 @@ enum Slot {
     Gate(usize),
     Name,
     Hex,
-    /// A cor do ponteiro.
+    /// A cor do ponteiro, e o nome de um tema novo.
     Ink,
+    Title,
     When,
     VpnName,
     VpnServer,
@@ -196,6 +209,7 @@ enum Group {
     Name,
     Hex,
     Ink,
+    Title,
     When,
     /// Criar uma VPN, e entrar nela.
     Vpn,
@@ -214,6 +228,7 @@ impl Slot {
             Slot::Name => Group::Name,
             Slot::Hex => Group::Hex,
             Slot::Ink => Group::Ink,
+            Slot::Title => Group::Title,
             Slot::When => Group::When,
             Slot::VpnName | Slot::VpnServer | Slot::VpnKey => Group::Vpn,
             Slot::VpnUser | Slot::VpnPass => Group::Login,
@@ -229,6 +244,7 @@ impl Group {
             Group::Name => vec![Slot::Name],
             Group::Hex => vec![Slot::Hex],
             Group::Ink => vec![Slot::Ink],
+            Group::Title => vec![Slot::Title],
             Group::When => vec![Slot::When],
             Group::Vpn => vec![Slot::VpnName, Slot::VpnServer, Slot::VpnKey],
             Group::Login => vec![Slot::VpnUser, Slot::VpnPass],
@@ -298,6 +314,12 @@ enum Act {
     Bring,
     Shed,
     ShedNow,
+    /// Usar este tema, e apagar um dos nossos.
+    Dress(usize),
+    Burn(usize),
+    BurnNow(usize),
+    /// O quadro (0), a lista (1) ou o som (2) dos avisos deste programa.
+    Notice(usize),
     /// O ponteiro nesta cor.
     Ink(u32),
     /// Criar um ponto de restauração, e voltar a um.
@@ -309,6 +331,8 @@ enum Act {
 enum Ctl {
     None,
     Switch(bool, Act),
+    /// Liga e desliga à direita; o resto da linha abre os detalhes.
+    Both(bool, Act, Act),
     Pick(String, Act),
     /// Um som: ouvir, e trocar.
     Tune(String, usize),
@@ -339,6 +363,7 @@ enum Piece {
     Colors,
     /// As cores do ponteiro.
     Inks,
+    Looks,
     Clock,
 }
 fn line(icon: char, name: impl Into<String>, sub: impl Into<String>, ctl: Ctl) -> Piece {
@@ -359,6 +384,7 @@ enum Got {
     Tunes(Vec<tunes::Tune>),
     Opts(Vec<power::Opt>),
     Hands(Vec<String>, Vec<hands::Set>),
+    Looks(looks::Look, Vec<looks::Look>),
     /// Os da Loja que abrem com o Windows.
     Starts(Vec<sys::Startup>),
     Vpns(Vec<vpn::Vpn>),
@@ -427,6 +453,12 @@ struct Sets {
     helps: Vec<(Aid, (bool, bool))>,
     tunes: Option<Vec<tunes::Tune>>,
     opts: Option<Vec<power::Opt>>,
+    /// O visual de agora, e os temas que há.
+    looks: Option<(looks::Look, Vec<looks::Look>)>,
+    way_now: Option<who::Way>,
+    sweep: more::Sweep,
+    /// Até quando as atualizações estão pausadas.
+    paused: Option<u64>,
     /// De que hora a que hora o Windows não reinicia sozinho.
     hours: (u32, u32),
     /// O arquivo de cada ponteiro, e os conjuntos que há.
@@ -502,6 +534,22 @@ fn seconds(n: u32) -> String {
     if n >= 60 { minutes(n / 60) } else { tr!("{} segundos", n) }
 }
 const IDLES: [u32; 11] = [1, 3, 5, 10, 15, 20, 30, 60, 120, 300, 0];
+fn every(n: u32) -> String {
+    match n {
+        0 => tr!("Quando falta espaço").into(),
+        1 => tr!("Todo dia").into(),
+        7 => tr!("Toda semana").into(),
+        30 => tr!("Todo mês").into(),
+        n => tr!("A cada {} dias", n),
+    }
+}
+fn age(n: u32) -> String {
+    match n {
+        0 => tr!("Nunca").into(),
+        1 => tr!("Depois de 1 dia").into(),
+        n => tr!("Depois de {} dias", n),
+    }
+}
 fn oclock(h: u32) -> String {
     if smooth_base::lang::english() { format!("{} {}", (h + 11) % 12 + 1, if h < 12 { "AM" } else { "PM" }) } else { format!("{h}:00") }
 }
@@ -639,6 +687,8 @@ impl Sets {
                 self.machine = sys::machine();
                 if sys::REAL {
                     self.hours = more::hours();
+                    self.sweep = more::sweep();
+                    self.paused = more::paused();
                 } else {
                     self.machine.name = "COMPUTADOR".into();
                 }
@@ -661,10 +711,11 @@ impl Sets {
     }
     /// Lê o que a lista aberta mostra.
     fn fetch(&self, d: &Desk<Self>, s: Sub) {
-        if matches!(s, Sub::Vpn(_) | Sub::NewVpn) {
+        if matches!(s, Sub::Vpn(_) | Sub::NewVpn | Sub::Teller(_)) {
             return;
         }
         self.work(d, move || match s {
+            Sub::Looks | Sub::Teller(_) => Got::Looks(looks::now(), looks::all()),
             Sub::Tunes | Sub::Vpn(_) | Sub::NewVpn => Got::Tunes(tunes::all()),
             Sub::Power => Got::Opts(power::all()),
             Sub::Hands => Got::Hands(hands::now(), hands::sets()),
@@ -702,7 +753,7 @@ impl Sets {
             Slot::Hex => self.accent.map(|c| format!("#{c:06X}")).unwrap_or_default(),
             Slot::Ink => self.ink().map(|c| format!("#{c:06X}")).unwrap_or_default(),
             Slot::VpnUser => self.tunnel().map(|v| v.user.clone()).unwrap_or_default(),
-            Slot::VpnName | Slot::VpnServer | Slot::VpnKey | Slot::VpnPass | Slot::When => String::new(),
+            Slot::VpnName | Slot::VpnServer | Slot::VpnKey | Slot::VpnPass | Slot::When | Slot::Title => String::new(),
         }
     }
     fn written(&self, s: Slot) -> String {
@@ -788,6 +839,23 @@ impl Sets {
                 Some(c) => return self.act(d, Act::Accent(c)),
                 None => d.say(tr!("Escreva assim: #0078D4")),
             },
+            Group::Title => {
+                let n = w(Slot::Title);
+                match looks::keep(&n) {
+                    Ok(l) => {
+                        self.forget(Group::Title);
+                        if let Some((_, all)) = &mut self.looks {
+                            all.insert(0, l);
+                        }
+                        d.say(tr!("Tema guardado"));
+                        self.changed(d, Ok(()));
+                        self.fetch(d, Sub::Looks);
+                    }
+                    Err(_) if looks::good(&n).is_none() => d.say(tr!("Até 40 letras, sem sinais como / : ou ?")),
+                    Err(e) if e.code() == windows::Win32::Foundation::ERROR_ALREADY_EXISTS.to_hresult() => d.say(tr!("Já existe um tema com esse nome")),
+                    Err(e) => self.changed(d, Err(e)),
+                }
+            }
             Group::Ink => match more::hex(&w(Slot::Ink)) {
                 Some(c) => return self.act(d, Act::Ink(c)),
                 None => d.say(tr!("Escreva assim: #0078D4")),
@@ -1001,6 +1069,7 @@ impl Sets {
             }
             Page::Look => {
                 v.push(Piece::Modes);
+                v.push(line('\u{E771}', tr!("Temas"), tr!("Papel de parede, cores, ponteiros e sons de uma vez"), Ctl::Go(Act::Open(Sub::Looks))));
                 v.push(self.flip('\u{E737}', tr!("Barra e Iniciar escuros"), tr!("Separado do tema dos programas"), Flag::SystemDark));
                 v.push(self.flip('\u{E81E}', tr!("Transparência"), tr!("O efeito de vidro das janelas"), Flag::Glass));
                 v.push(self.flip('\u{E805}', tr!("Animações"), tr!("Desligar faz tudo aparecer de uma vez"), Flag::Animations));
@@ -1108,7 +1177,7 @@ impl Sets {
                     None => v.push(Piece::Note(tr!("Lendo a lista…").into())),
                     Some(t) => {
                         v.push(Piece::Head(tr!("Quem pode avisar").into()));
-                        v.extend(t.iter().enumerate().map(|(i, w)| self.who(w, String::new(), Ctl::Switch(w.on, Act::Hush(i)))));
+                        v.extend(t.iter().enumerate().map(|(i, w)| self.who(w, String::new(), Ctl::Both(w.on, Act::Hush(i), Act::Open(Sub::Teller(i))))));
                     }
                 }
             }
@@ -1197,8 +1266,15 @@ impl Sets {
                         v.push(line(d.icon, d.name.clone(), tr!("{} livres de {}", files::size(free), files::size(total)), Ctl::Meter(1.0 - free as f32 / total as f32, String::new())));
                     }
                 }
-                v.push(self.flip('\u{E74D}', tr!("Limpar sozinho"), tr!("Apaga temporários quando falta espaço"), Flag::StorageSense));
+                v.push(self.flip('\u{E74D}', tr!("Limpar sozinho"), tr!("Os arquivos temporários do Windows e dos programas"), Flag::StorageSense));
+                if self.on(Flag::StorageSense) {
+                    v.push(line(' ', tr!("Quando"), "", Ctl::Pick(every(self.sweep.every), Act::Drop(What::Every))));
+                    v.push(line(' ', tr!("Esvaziar a Lixeira"), tr!("Só o que está lá há mais tempo que isso"), Ctl::Pick(age(self.sweep.bin), Act::Drop(What::Bin))));
+                    v.push(line(' ', tr!("Apagar de Downloads"), tr!("Só o que você não abre há mais tempo que isso"), Ctl::Pick(age(self.sweep.down), Act::Drop(What::Down))));
+                }
                 v.push(Piece::Head(tr!("Reiniciar e voltar atrás").into()));
+                let to = self.paused.map(|t| files::when(t).split(' ').next().unwrap_or_default().to_string());
+                v.push(line('\u{E769}', tr!("Pausar atualizações"), tr!("As correções de segurança também param"), Ctl::Pick(to.map_or_else(|| tr!("Não").into(), |t| tr!("Até {}", t)), Act::Drop(What::Pause))));
                 v.push(line('\u{E777}', tr!("Não reiniciar sozinho a partir das"), tr!("O horário em que você costuma usar"), Ctl::Pick(oclock(self.hours.0), Act::Drop(What::From))));
                 v.push(line(' ', tr!("Até as"), tr!("No máximo 18 horas depois"), Ctl::Pick(oclock(self.hours.1), Act::Drop(What::Till))));
                 v.push(line('\u{E81C}', tr!("Ponto de restauração"), tr!("Guarda como o Windows está agora; seus arquivos não entram"), Ctl::Button(tr!("Criar"), Act::Point)));
@@ -1236,6 +1312,27 @@ impl Sets {
             }
             let f = t.file();
             v.push(line('\0', t.name.clone(), "", Ctl::Tune(if f.is_empty() { tr!("Nenhum").into() } else { f }, i)));
+        }
+    }
+    fn make_looks(&self, v: &mut Vec<Piece>) {
+        v.push(line('\u{E74E}', tr!("Guardar o visual de agora"), tr!("Dê um nome para voltar a ele depois"), Ctl::Write(Slot::Title, tr!("Nome do tema"))));
+        if self.dirty(Group::Title) {
+            v.push(line('\0', "", "", Ctl::Button(tr!("Guardar"), Act::Save(Group::Title))));
+        }
+        v.push(match self.looks {
+            Some(_) => Piece::Looks,
+            None => Piece::Note(tr!("Lendo a lista…").into()),
+        });
+    }
+    fn make_teller(&self, i: usize, v: &mut Vec<Piece>) {
+        let (Some(w), Some(n)) = (self.tellers.as_ref().and_then(|t| t.get(i)), self.way_now) else { return v.push(Piece::Note(tr!("Lendo a lista…").into())) };
+        v.push(self.who(w, String::new(), Ctl::Switch(w.on, Act::Hush(i))));
+        if !w.on {
+            return v.push(Piece::Note(tr!("Desligado, este programa não avisa de jeito nenhum.").into()));
+        }
+        v.push(Piece::Head(tr!("Quando ele avisa").into()));
+        for (k, (icon, name, sub, on)) in [('\u{E7F4}', tr!("Quadro na tela"), tr!("O aviso aparece por cima do que você está fazendo"), n.banner), ('\u{E8FD}', tr!("Guardar na lista"), tr!("Fica com os outros avisos até você ver"), n.list), ('\u{E767}', tr!("Tocar um som"), "", n.sound)].into_iter().enumerate() {
+            v.push(line(icon, name, sub, Ctl::Switch(on, Act::Notice(k))));
         }
     }
     fn make_hands(&self, v: &mut Vec<Piece>) {
@@ -1323,6 +1420,8 @@ impl Sets {
             Sub::Tunes => return self.make_tunes(v),
             Sub::Power => return self.make_power(v),
             Sub::Hands => return self.make_hands(v),
+            Sub::Looks => return self.make_looks(v),
+            Sub::Teller(i) => return self.make_teller(i, v),
             Sub::Vpn(_) | Sub::NewVpn => return self.make_vpn(s == Sub::NewVpn, v),
             _ => {}
         }
@@ -1433,10 +1532,20 @@ impl Sets {
             Piece::Screens => 208.0,
             Piece::Modes => 158.0,
             Piece::Wall => 158.0,
+            Piece::Looks => {
+                let (n, _, h) = Self::cards(w);
+                self.looks.as_ref().map_or(0, |l| l.1.len()).div_ceil(n) as f32 * (h + 14.0) + 14.0
+            }
             Piece::Inks => (hands::INKS.len() as f32 / Self::across(w).min(12.0)).ceil() * 44.0 + 14.0,
             Piece::Colors => (more::COLORS.len() as f32 / Self::across(w)).ceil() * 44.0 + 14.0,
             Piece::Clock => 92.0,
         }
+    }
+    /// Os cartões dos temas: quantos por fileira, a largura e a altura de cada um.
+    fn cards(w: f32) -> (usize, f32, f32) {
+        let n = ((w + 14.0) / 214.0).floor().clamp(2.0, 4.0);
+        let c = (w - 14.0 * (n - 1.0)) / n;
+        (n as usize, c, c * 0.6 + 34.0)
     }
     /// Quantas cores cabem numa fileira, sempre em fileiras cheias.
     fn across(w: f32) -> f32 {
@@ -1465,6 +1574,13 @@ impl Sets {
     }
     /// Pede os ícones do que está na lista.
     fn icons(&mut self) {
+        if let Some((_, all)) = self.looks.as_ref().filter(|_| self.view().iter().any(|p| matches!(p, Piece::Looks))) {
+            let walls: Vec<PathBuf> = all.iter().filter_map(|l| l.wall.clone()).filter(|p| !self.asked.contains(p)).collect();
+            self.asked.extend(walls.iter().cloned());
+            if !walls.is_empty() {
+                self.studio.want(walls.into_iter().map(|p| Job { key: Key::Own(p.clone(), 0), path: p, thumb: true, px: 480 }).collect());
+            }
+        }
         let all: Vec<PathBuf> = self.view().iter().filter_map(|p| if let Piece::Line(l) = p { l.art.clone() } else { None }).filter(|p| !self.asked.contains(p)).collect();
         if !all.is_empty() {
             self.asked.extend(all.iter().cloned());
@@ -1555,6 +1671,10 @@ impl Program for Sets {
             helps: vec![],
             tunes: None,
             opts: None,
+            looks: None,
+            way_now: None,
+            sweep: more::Sweep { every: 0, bin: 30, down: 0 },
+            paused: None,
             hours: (8, 17),
             hands: None,
             schemes: vec![],
@@ -1649,6 +1769,8 @@ impl Program for Sets {
             Some(Sub::Board) => (tr!("Teclados"), tr!("O desenho das teclas, em cada idioma")),
             Some(Sub::Tunes) => (tr!("Sons do Windows"), tr!("O que toca em cada coisa")),
             Some(Sub::Power) => (tr!("Opções avançadas de energia"), self.plans.0.get(self.plans.1).map_or("", |p| &p.1)),
+            Some(Sub::Looks) => (tr!("Temas"), tr!("Um clique troca tudo")),
+            Some(Sub::Teller(i)) => (self.tellers.as_ref().and_then(|t| t.get(i)).map_or("", |w| &w.name), tr!("Como este programa avisa")),
             Some(Sub::Hands) => (tr!("Desenhos do ponteiro"), tr!("Um para cada coisa que ele faz")),
             Some(Sub::NewVpn) => (tr!("VPN nova"), tr!("Um caminho cifrado até outra rede")),
             Some(Sub::Vpn(_)) => (self.tunnel().map_or("VPN", |v| &v.name), "VPN"),
@@ -1708,6 +1830,35 @@ impl Program for Sets {
                             p.oval(rect(a.cx() - 18.5, a.cy() - 18.5, 37.0, 37.0), 2.0, pal.text);
                         }
                         ui.round(a, 17.0, Act::Accent(*c));
+                    }
+                }
+                Piece::Looks => {
+                    let Some((now, all)) = &self.looks else { continue };
+                    let (n, cw, ch) = Self::cards(w);
+                    for (i, l) in all.iter().enumerate() {
+                        let a = rect((i % n) as f32 * (cw + 14.0), r.y + 14.0 + (i / n) as f32 * (ch + 14.0), cw, cw * 0.6);
+                        match l.wall.as_ref().and_then(|w| self.art.get(w)) {
+                            Some(b) => cover(p, b, a, 14.0),
+                            None => p.fill(a, 14.0, pal.well),
+                        }
+                        // Uma janela em miniatura mostra o claro ou escuro e a cor.
+                        let (back, ink) = (|d: bool| rgb(if d { 0x202020 } else { 0xf3f3f3 }), |d: bool| rgb(if d { 0x5a5a5a } else { 0xc4c4c4 }));
+                        let m = rect(a.x + 14.0, a.bottom() - 58.0, 72.0, 44.0);
+                        p.fill(m, 7.0, back(l.dark[0]));
+                        p.fill(rect(m.x + 8.0, m.y + 9.0, 40.0, 4.0), 2.0, ink(l.dark[0]));
+                        p.fill(rect(m.x + 8.0, m.y + 18.0, 30.0, 4.0), 2.0, ink(l.dark[0]));
+                        p.fill(rect(m.x + 8.0, m.bottom() - 15.0, 26.0, 8.0), 4.0, rgb(l.ink.unwrap_or(0x8e8e93)));
+                        p.fill(rect(m.right() + 8.0, m.bottom() - 14.0, 40.0, 14.0), 5.0, back(l.dark[1]));
+                        p.fill(rect(m.right() + 15.0, m.bottom() - 9.0, 26.0, 4.0), 2.0, ink(l.dark[1]));
+                        let on = looks::same(l, now);
+                        p.stroke(a, 14.0, if on { 2.5 } else { 1.0 }, if on { pal.accent } else { pal.line });
+                        p.text(&l.name, rect(a.x + 4.0, a.bottom() + 6.0, cw - 8.0, 22.0), style(13.0, if on { 650 } else { 500 }, pal.text, Align::Left));
+                        ui.round(a, 14.0, Act::Dress(i));
+                        if l.mine {
+                            let x = rect(a.right() - 38.0, a.y + 8.0, 30.0, 30.0);
+                            p.fill(x, 10.0, pal.track);
+                            ui.icon(p, x, '\u{E74D}', false, tr!("Apagar"), Act::Burn(i));
+                        }
                     }
                 }
                 Piece::Inks => {
@@ -1878,6 +2029,9 @@ impl Program for Sets {
                 self.query = Field::default();
                 self.leave();
                 self.sub = Some(s);
+                if let Sub::Teller(i) = s {
+                    self.way_now = self.tellers.as_ref().and_then(|t| t.get(i)).map(|w| if sys::REAL { who::way(&w.key) } else { who::Way { banner: true, list: true, sound: i % 2 == 0 } });
+                }
                 self.hold = true;
                 self.load(d);
                 self.point(d)?;
@@ -2018,6 +2172,49 @@ impl Program for Sets {
                 } else if !tunes::hear(&t.now) {
                     d.say(tr!("Este arquivo não toca"));
                 }
+                Ok(())
+            }
+            Act::Dress(i) => {
+                let Some(l) = self.looks.as_ref().and_then(|l| l.1.get(i)).cloned() else { return Ok(()) };
+                let r = looks::wear(&l);
+                self.pretend(Flag::AppsDark, l.dark[0]);
+                self.pretend(Flag::SystemDark, l.dark[1]);
+                self.pretend(Flag::AutoAccent, l.ink.is_none());
+                if let Some(x) = &mut self.looks {
+                    x.0 = l;
+                }
+                self.load(d);
+                self.changed(d, r);
+                Ok(())
+            }
+            Act::Burn(i) => {
+                let Some(l) = self.looks.as_ref().and_then(|l| l.1.get(i)) else { return Ok(()) };
+                if looks::worn(l) {
+                    d.say(tr!("Está em uso. Troque de tema antes"));
+                    return Ok(());
+                }
+                d.ask(tr!("Apagar o tema {}?", l.name), tr!("A cópia do papel de parede que veio com ele também sai."), vec![Reply { text: tr!("Apagar"), tone: Tone::Red, act: Some(Act::BurnNow(i)) }, Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None }])
+            }
+            Act::BurnNow(i) => {
+                let Some((_, all)) = self.looks.as_mut().filter(|l| i < l.1.len()) else { return Ok(()) };
+                let r = looks::drop(&all[i]);
+                if r.is_ok() {
+                    all.remove(i);
+                }
+                self.changed(d, r);
+                Ok(())
+            }
+            Act::Notice(k) => {
+                let (Some(Sub::Teller(i)), Some(was)) = (self.sub, self.way_now) else { return Ok(()) };
+                let Some(w) = self.tellers.as_ref().and_then(|t| t.get(i)) else { return Ok(()) };
+                let mut to = was;
+                let x = [&mut to.banner, &mut to.list, &mut to.sound].into_iter().nth(k).unwrap();
+                *x = !*x;
+                let r = who::set_way(&w.key, was, to);
+                if r.is_ok() {
+                    self.way_now = Some(to);
+                }
+                self.changed(d, r);
                 Ok(())
             }
             Act::Ink(c) => {
@@ -2236,6 +2433,7 @@ impl Program for Sets {
                         }
                         Got::Opts(o) => self.opts = Some(o),
                         Got::Hands(n, s) => self.hands = Some((n, s)),
+                        Got::Looks(n, s) => self.looks = Some((n, s)),
                         Got::Starts(v) => {
                             self.starts.retain(|s| s.key != sys::STORE);
                             self.starts.extend(v);
@@ -2517,6 +2715,13 @@ impl Sets {
                 (own(&[tr!("Nenhum"), tr!("O do Windows"), tr!("Outro arquivo…")]), Some(at))
             }
             What::Way => (own(&vpn::ways()), Some(self.way)),
+            What::Every => (more::SWEEPS.iter().map(|n| every(*n)).collect(), more::SWEEPS.iter().position(|n| *n == self.sweep.every)),
+            What::Bin => (more::AGES.iter().map(|n| age(*n)).collect(), more::AGES.iter().position(|n| *n == self.sweep.bin)),
+            What::Down => (more::AGES.iter().map(|n| age(*n)).collect(), more::AGES.iter().position(|n| *n == self.sweep.down)),
+            What::Pause => {
+                let none = if self.paused.is_some() { tr!("Voltar a receber") } else { tr!("Não") };
+                (std::iter::once(none.to_string()).chain((1..=more::WEEKS).map(|n| if n == 1 { tr!("Por 1 semana").into() } else { tr!("Por {} semanas", n) })).collect(), self.paused.is_none().then_some(0))
+            }
             What::From => ((0..24).map(oclock).collect(), Some(self.hours.0 as usize)),
             What::Till => ((1..=more::SPAN).map(|n| oclock((self.hours.0 + n) % 24)).collect(), (more::span(self.hours) as usize).checked_sub(1)),
             What::Hands => self.hands.as_ref().map(|(n, s)| (s.iter().map(|s| s.name.clone()).collect(), hands::which(n, s))).unwrap_or_default(),
@@ -2711,6 +2916,28 @@ impl Sets {
                 }
                 self.changed(d, r);
             }
+            What::Every | What::Bin | What::Down => {
+                let mut s = self.sweep;
+                match w {
+                    What::Every => s.every = more::SWEEPS[i],
+                    What::Bin => s.bin = more::AGES[i],
+                    _ => s.down = more::AGES[i],
+                }
+                let r = more::set_sweep(s);
+                if r.is_ok() {
+                    self.sweep = s;
+                }
+                self.changed(d, r);
+            }
+            What::Pause => {
+                if i > 0 || self.paused.is_some() {
+                    if !sys::REAL {
+                        self.paused = (i > 0).then(|| who::now() + i as u64 * 7 * 864_000_000_000);
+                    }
+                    self.boss(d, vec!["pausa".into(), i.to_string()], if i > 0 { tr!("Atualizações pausadas") } else { tr!("Atualizações de volta") });
+                    self.changed(d, Ok(()));
+                }
+            }
             What::From | What::Till => {
                 let i = i as u32;
                 // Mudar o começo leva o fim junto: o tamanho continua o mesmo.
@@ -2800,6 +3027,7 @@ impl Sets {
         let long = match &l.ctl {
             Ctl::None => 0.0,
             Ctl::Switch(..) => 44.0,
+            Ctl::Both(..) => 72.0,
             Ctl::Pick(s, _) => (p.measure(s, 13.0, 500) + 42.0).min(w * 0.55),
             Ctl::Tune(..) => (w * 0.44).clamp(180.0, 300.0),
             Ctl::Button(s, _) => p.measure(s, 13.0, 600) + 32.0,
@@ -2813,7 +3041,7 @@ impl Sets {
         let room = w - x - 16.0 - long - 14.0;
         let c = rect(w - 16.0 - long, r.y, long, r.h);
         // O que se pega no meio da linha fica por cima do que pega a linha toda.
-        if let Ctl::Go(a) | Ctl::Into(_, a) = &l.ctl {
+        if let Ctl::Go(a) | Ctl::Into(_, a) | Ctl::Both(_, _, a) = &l.ctl {
             ui.round(r.inset(3.0, 3.0), 14.0, *a);
         }
         if l.sub.is_empty() {
@@ -2825,6 +3053,10 @@ impl Sets {
         match &l.ctl {
             Ctl::None => {}
             Ctl::Switch(on, a) => ui.switch(p, c.x, r.cy() - 12.0, *on, *a),
+            Ctl::Both(on, a, _) => {
+                p.icon('\u{E76C}', rect(c.x, r.y, 14.0, r.h), 10.0, pal.dim);
+                ui.switch(p, c.right() - 44.0, r.cy() - 12.0, *on, *a);
+            }
             Ctl::Pick(s, a) => {
                 let b = rect(c.x, r.cy() - 17.0, c.w, 34.0);
                 p.fill(b, 10.0, pal.track);

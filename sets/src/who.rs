@@ -198,6 +198,34 @@ pub fn tellers() -> Vec<Who> {
 pub fn hush(app: &str, on: bool) -> Result<()> {
     write(HKEY_CURRENT_USER, &format!(r"{TOASTS}\{app}"), "Enabled", REG_DWORD, &u32::from(on).to_le_bytes())
 }
+/// Como um programa avisa: um quadro na tela, uma linha na lista e um som.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Way {
+    pub banner: bool,
+    pub list: bool,
+    pub sound: bool,
+}
+pub fn way(app: &str) -> Way {
+    let key = format!(r"{TOASTS}\{app}");
+    let on = |n| num(HKEY_CURRENT_USER, &key, n) != Some(0);
+    // O som desligado é um nome vazio; sem nome nenhum, vale o de sempre.
+    Way { banner: on("ShowBanner"), list: on("ShowInActionCenter"), sound: string(HKEY_CURRENT_USER, &key, "SoundFile").is_none_or(|s| !s.is_empty()) }
+}
+/// Grava só o que mudou.
+pub fn set_way(app: &str, was: Way, to: Way) -> Result<()> {
+    let key = format!(r"{TOASTS}\{app}");
+    for (n, a, b) in [("ShowBanner", was.banner, to.banner), ("ShowInActionCenter", was.list, to.list)] {
+        if a != b {
+            write(HKEY_CURRENT_USER, &key, n, REG_DWORD, &u32::from(b).to_le_bytes())?;
+        }
+    }
+    match (was.sound, to.sound) {
+        (true, false) => write(HKEY_CURRENT_USER, &key, "SoundFile", REG_SZ, &[0, 0])?,
+        (false, true) if crate::sys::REAL => unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(&key), w!("SoundFile")) }.ok()?,
+        _ => {}
+    }
+    Ok(())
+}
 
 // Os da Microsoft Store.
 
