@@ -410,6 +410,10 @@ fn disks(c: &Counters) -> Vec<Dev> {
             let busy = (100.0 - at(0)).clamp(0.0, 100.0) as f32;
             let now = [at(1) as f32, at(2) as f32];
             let (n, letters) = s.split_once(' ').unwrap_or((s, ""));
+            // O Windows as dá na ordem em que estão no disco.
+            let mut letters: Vec<&str> = letters.split(' ').collect();
+            letters.sort();
+            let letters = letters.join(" ");
             let name = if letters.is_empty() { tr!("Disco {}", n) } else { tr!("Disco {} ({})", n, letters) };
             let facts = vec![(tr!("Ocupado"), percent(busy)), (tr!("Lendo"), rate(now[0])), (tr!("Gravando"), rate(now[1])), (tr!("Demora de cada pedido"), format!("{} ms", num((at(3) * 1e5).round() / 100.0))), (tr!("Pedidos por segundo"), num(at(5).round())), (tr!("Esperando a vez"), num(at(4)))];
             Dev { id: format!("disk{n}"), kind: Kind::Disk, name, note: String::new(), now, short: format!("{}   {}", percent(busy), rate(now[0] + now[1])), facts, parts: vec![] }

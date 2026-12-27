@@ -61,6 +61,31 @@ struct Log {
     mine: Vec<String>,
     rows: usize,
 }
+impl Log {
+    /// As colunas ficam as mesmas até o fim, mesmo que um aparelho saia no meio.
+    fn begin(p: &Path, devs: &[Dev], mine: Vec<String>) -> std::io::Result<Log> {
+        let mut file = std::fs::File::create(p)?;
+        // A marca no começo diz ao Excel que os acentos são UTF-8.
+        write!(file, "\u{feff}{}\r\n", heads(devs, &mine).iter().map(|s| cell(s)).collect::<Vec<_>>().join(sep()))?;
+        Ok(Log { file, path: p.into(), devs: devs.iter().map(|d| (d.id.clone(), d.flow())).collect(), mine, rows: 0 })
+    }
+    fn row(&mut self, at: &str, devs: &[Dev], mine: &[(&str, Option<f64>)]) {
+        let n = |x: f64| if x.fract() == 0.0 { format!("{x:.0}") } else { format!("{x:.2}").replace('.', lang::comma()) };
+        let mut v = vec![at.to_string()];
+        for (id, flow) in &self.devs {
+            let d = devs.iter().find(|d| d.id == *id);
+            for i in 0..1 + *flow as usize {
+                v.push(d.map_or(String::new(), |d| n(if *flow { d.now[i].round() } else { d.now[i] } as f64)));
+            }
+        }
+        for p in &self.mine {
+            v.push(mine.iter().find(|m| m.0 == p).and_then(|m| m.1).map_or(String::new(), n));
+        }
+        if write!(self.file, "{}\r\n", v.join(sep())).is_ok() {
+            self.rows += 1;
+        }
+    }
+}
 struct App {
     devs: Vec<Dev>,
     past: HashMap<String, [Past; 2]>,
@@ -173,20 +198,8 @@ impl App {
         self.write();
     }
     fn write(&mut self) {
-        let Some(l) = &mut self.log else { return };
-        let mut v = vec![clock()];
-        let n = |x: f64| if x.fract() == 0.0 { format!("{x:.0}") } else { format!("{x:.2}").replace('.', lang::comma()) };
-        for (id, flow) in &l.devs {
-            let d = self.devs.iter().find(|d| d.id == *id);
-            for i in 0..1 + *flow as usize {
-                v.push(d.map_or(String::new(), |d| n(if *flow { d.now[i].round() } else { d.now[i] } as f64)));
-            }
-        }
-        for p in &l.mine {
-            v.push(self.mine.iter().find(|m| m.0 == *p).and_then(|m| m.2).map_or(String::new(), n));
-        }
-        if writeln!(l.file, "{}\r", v.join(sep())).is_ok() {
-            l.rows += 1;
+        if let Some(l) = &mut self.log {
+            l.row(&clock(), &self.devs, &self.mine.iter().map(|m| (m.0.as_str(), m.2)).collect::<Vec<_>>());
         }
     }
     fn watch(&self) {
@@ -275,22 +288,17 @@ impl App {
         }
         d.modal(|h| pick::save(h, &[(tr!("Planilha"), "*.csv")], "csv", tr!("Uso do computador")), |s: &mut Self, d, p| {
             if let Some(p) = p {
-                match s.begin(&p) {
-                    Ok(()) => d.say(tr!("Gravando uma linha por segundo")),
+                match Log::begin(&p, &s.devs, s.mine.iter().map(|m| m.0.clone()).collect()) {
+                    Ok(l) => {
+                        s.log = Some(l);
+                        d.say(tr!("Gravando uma linha por segundo"));
+                    }
                     Err(e) => d.say(tr!("Não foi possível salvar: {}", e)),
                 }
                 d.paint();
             }
             Ok(())
         });
-    }
-    fn begin(&mut self, p: &Path) -> std::io::Result<()> {
-        let mut file = std::fs::File::create(p)?;
-        let mine: Vec<String> = self.mine.iter().map(|m| m.0.clone()).collect();
-        // A marca no começo diz ao Excel que os acentos são UTF-8.
-        write!(file, "\u{feff}{}\r\n", heads(&self.devs, &mine).iter().map(|s| cell(s)).collect::<Vec<_>>().join(sep()))?;
-        self.log = Some(Log { file, path: p.into(), devs: self.devs.iter().map(|d| (d.id.clone(), d.flow())).collect(), mine, rows: 0 });
-        Ok(())
     }
     /// O que se vê, em texto.
     fn told(&self) -> String {
@@ -816,5 +824,24 @@ mod tests {
         assert_eq!((ceiling("% ocupado", 12.0), ceiling("% de quatro", 230.0), ceiling("Fila", 3.0)), (100.0, 500.0, 5.0));
         let c = clock();
         assert!(c.len() == 19 && c.as_bytes()[10] == b' ');
+    }
+    #[test]
+    fn grava_a_planilha() {
+        let p = std::env::temp_dir().join(format!("smooth-monitor-{}.csv", std::process::id()));
+        let mut f = fake::frame(3, 0);
+        let mut l = Log::begin(&p, &f.devs, vec!["Fila; disco".into()]).unwrap();
+        l.row("10:00", &f.devs, &[("Fila; disco", Some(2.5)), ("outro", Some(9.0))]);
+        // Uma rede que saiu deixa as colunas dela vazias.
+        f.devs.retain(|d| d.kind != Kind::Net);
+        l.row("10:01", &f.devs, &[]);
+        assert_eq!(l.rows, 2);
+        drop(l);
+        let s = std::fs::read_to_string(&p).unwrap();
+        std::fs::remove_file(&p).unwrap();
+        let v: Vec<&str> = s.trim_start_matches('\u{feff}').lines().collect();
+        assert!(s.starts_with('\u{feff}') && v.len() == 3 && v[0].ends_with("\"Fila; disco\""));
+        assert!(v[1].starts_with("10:00") && v[1].ends_with(&format!("2{}50", lang::comma())));
+        assert_eq!([v[1].split(sep()).count(), v[2].split(sep()).count()], [11; 2]);
+        assert!(v[2].contains(&sep().repeat(3)) && v[2].ends_with(sep()));
     }
 }
