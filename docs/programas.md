@@ -333,7 +333,7 @@ Teclas, atalhos e textos rápidos.
 - **Trocar teclas**: uma tecla faz o papel de outra ou de um atalho, ou deixa de fazer qualquer coisa. Vale em todos os programas, só em alguns ou em todos menos alguns.
 - **Atalhos**: abrem um programa, uma pasta ou um site, ou escrevem um texto, de qualquer lugar.
 - **Textos rápidos**: uma abreviação, como `;fim`, vira um texto inteiro. Entram a data, a hora e o que você copiou.
-- **Janela à frente**: `Win+Ctrl+T` prende a janela da frente por cima das outras, e solta.
+- **Janela à frente**: depois de ligado, `Win+Ctrl+T` prende a janela da frente por cima das outras, e solta.
 - **Manter acordado**: o computador não dorme por um tempo, ou até você desligar.
 
 Para trocar teclas e textos, o programa precisa escutar o teclado, e só escuta se você criou alguma troca ou texto. As últimas letras ficam na memória por instantes, para reconhecer a abreviação; nada é gravado nem enviado. Em campos de senha, e quando não dá para saber se o campo é de senha, nada é anotado.

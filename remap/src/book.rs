@@ -41,7 +41,7 @@ pub struct Book {
 pub const PIN: Chord = Chord::new(WIN | CTRL, 0x54);
 impl Default for Book {
     fn default() -> Book {
-        Book { on: true, pin: PIN, pinning: true, swaps: vec![], hots: vec![], snips: vec![] }
+        Book { on: true, pin: PIN, pinning: false, swaps: vec![], hots: vec![], snips: vec![] }
     }
 }
 /// O arquivo de uma versão mais nova pode ter o que esta não entende.
@@ -425,7 +425,7 @@ mod tests {
     }
     #[test]
     fn trocas_que_nao_podem() {
-        let mut b = Book { swaps: vec![swap("CapsLock", "Esc")], ..Book::default() };
+        let mut b = Book { pinning: true, swaps: vec![swap("CapsLock", "Esc")], ..Book::default() };
         let bad = |b: &Book, f: &str, t: &str| b.swap_error(&rule(f, t, Scope::All), None).is_some();
         for (f, t) in [("CapsLock", "A"), ("A", "A"), ("Win+L", "A"), ("A", "Win+L"), ("Ctrl+Alt+Delete", "nada"), ("Ctrl+Alt+Pause", "A"), ("Win+Ctrl+T", "A"), ("Ctrl+AltEsq", "A"), ("A", "Ctrl+ShiftEsq")] {
             assert!(bad(&b, f, t), "{f} {t}");
@@ -447,7 +447,9 @@ mod tests {
         }
         let b = full();
         assert!(b.hot_taken(Chord::read("F9").unwrap(), None).is_some() && b.hot_taken(Chord::read("F9").unwrap(), Some(1)).is_none());
-        assert!(b.hot_taken(Chord::read("F1").unwrap(), None).is_some() && Book::default().hot_taken(PIN, None).is_some());
+        assert!(b.hot_taken(Chord::read("F1").unwrap(), None).is_some() && Book { pinning: true, ..Book::default() }.hot_taken(PIN, None).is_some());
+        // De início ninguém pediu nada: o programa pode fechar de vez.
+        assert!(Book::default().hot_taken(PIN, None).is_none());
     }
     #[test]
     fn abreviacoes_que_nao_podem() {
