@@ -116,7 +116,8 @@ pub fn now() -> Vec<String> {
 }
 /// O conjunto em uso, se nada nele foi trocado depois.
 pub fn which(now: &[String], all: &[Set]) -> Option<usize> {
-    let fits = |s: &Set| s.files.iter().zip(now).all(|(a, b)| full(a).eq_ignore_ascii_case(b));
+    // Os dois últimos são mais novos: numa conta que nunca mexeu nos ponteiros eles nem estão no registro.
+    let fits = |s: &Set| s.files.iter().zip(now).enumerate().all(|(i, (a, b))| full(a).eq_ignore_ascii_case(b) || b.is_empty() && i >= COUNT - 2);
     let id = if REAL { string(HKEY_CURRENT_USER, CURSORS, "").unwrap_or_default() } else { OWN.into() };
     all.iter().position(|s| s.id == id && fits(s)).or_else(|| all.iter().position(fits))
 }
@@ -359,6 +360,9 @@ mod tests {
         let px = picture(Path::new(&n[0]), 32).unwrap();
         // A seta fica no meio, com os cantos vazios.
         assert!(px.chunks_exact(4).any(|p| p[3] == 255 && p[0] > 200) && [0, 31, 31 * 32, 32 * 32 - 1].iter().all(|i| px[i * 4 + 3] == 0));
+        let mut old = n.clone();
+        old[COUNT - 2..].fill(String::new());
+        assert_eq!(which(&old, &v).map(|i| v[i].id.as_str()), Some(OWN));
         let mut other = n.clone();
         other[0] = r"C:\x.cur".into();
         assert_eq!(which(&other, &v), None);
