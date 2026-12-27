@@ -763,11 +763,6 @@ impl Ground {
             ],
         )
     }
-    fn settings(&self, name: &str, uri: &str) {
-        if !ops::sibling("Settings").is_some_and(|x| std::process::Command::new(x).arg(name).spawn().is_ok()) {
-            ops::open_in("", Path::new(uri));
-        }
-    }
 }
 /// Um nome legível sobre qualquer papel de parede.
 fn name(p: &Painter, s: &str, r: Rect, faint: f32) {
@@ -1036,8 +1031,8 @@ impl Program for Ground {
                 Some(x) => drop(std::process::Command::new(x).arg(home).spawn()),
                 None => drop(std::process::Command::new("wt.exe").arg("-d").arg(home).spawn()),
             },
-            Act::Screen => self.settings(tr!("Tela"), "ms-settings:display"),
-            Act::Personal => self.settings(tr!("Aparência"), "ms-settings:personalization"),
+            Act::Screen => ops::settings("Tela", "ms-settings:display"),
+            Act::Personal => ops::settings("Aparência", "ms-settings:personalization"),
             Act::Leave => {
                 self.leave = true;
                 d.quit();

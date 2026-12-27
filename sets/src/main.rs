@@ -1,7 +1,11 @@
 #![windows_subsystem = "windows"]
 //! Smooth Settings: os ajustes do Windows que mais se usam, e um caminho direto para os outros.
 mod links;
+mod more;
+mod show;
 mod sys;
+mod time;
+mod who;
 
 use smooth_base::lang::t;
 use smooth_base::tr;
@@ -11,7 +15,7 @@ use smooth_base::field::{Did, Field};
 use smooth_base::menu::{Item, Row};
 use smooth_base::shell::{self, About, Desk, Program, Reply, Tone, Ui, BAR, MINE, PAD};
 use smooth_base::win::{self, Ev};
-use smooth_base::{files, ops, pic, pick, style};
+use smooth_base::{boss, files, ops, pic, pick, style};
 use smooth_compose::painter::Bitmap;
 use smooth_compose::parts::Frame;
 use smooth_compose::{Align, Gfx, Painter};
@@ -23,6 +27,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Duration;
+use more::{Aid, Button};
+use show::Scale;
 use sys::{App, Dial, Flag, Machine, Monitor, Net, Radios, Side};
 use windows::core::*;
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
@@ -42,25 +48,40 @@ pub enum Page {
     Startup,
     Power,
     Input,
+    Toasts,
     Privacy,
+    Time,
+    Access,
     System,
 }
-const PAGES: [(Page, char, &str, &str); 10] = [
-    (Page::Screen, '\u{E7F4}', "Tela", "Tamanho, frequência e brilho de cada monitor"),
+const PAGES: [(Page, char, &str, &str); 13] = [
+    (Page::Screen, '\u{E7F4}', "Tela", "Tamanho, escala, frequência e brilho de cada monitor"),
     (Page::Sound, '\u{E767}', "Som", "Por onde o som sai e por onde entra"),
-    (Page::Network, '\u{E774}', "Rede e Bluetooth", "Conexões, endereços e aparelhos"),
-    (Page::Look, '\u{E771}', "Aparência", "Tema, papel de parede e efeitos"),
+    (Page::Network, '\u{E774}', "Rede e Bluetooth", "Conexões, endereços, proxy e aparelhos"),
+    (Page::Look, '\u{E771}', "Aparência", "Tema, cor de destaque, papel de parede e efeitos"),
     (Page::Apps, '\u{E71D}', "Programas", "O que está instalado"),
     (Page::Startup, '\u{E7E8}', "Inicialização", "O que abre junto com o Windows"),
-    (Page::Power, '\u{E945}', "Energia", "Quando a tela apaga e o computador dorme"),
-    (Page::Input, '\u{E962}', "Mouse e teclado", "Velocidade, rolagem e repetição"),
-    (Page::Privacy, '\u{E72E}', "Avisos e privacidade", "O que aparece e o que fica guardado"),
-    (Page::System, '\u{E770}', "Sistema", "Este computador, discos e arquivos"),
+    (Page::Power, '\u{E945}', "Energia", "Quando a tela apaga, o computador dorme e o que os botões fazem"),
+    (Page::Input, '\u{E962}', "Mouse e teclado", "Ponteiro, rolagem, repetição e correção"),
+    (Page::Toasts, '\u{EA8F}', "Avisos", "Quem pode avisar, e por quanto tempo"),
+    (Page::Privacy, '\u{E72E}', "Privacidade", "O que os programas podem usar e o que fica guardado"),
+    (Page::Time, '\u{E787}', "Data e região", "Fuso, formatos, país e teclados"),
+    (Page::Access, '\u{E776}', "Acessibilidade", "Ajudas para ver, ouvir e digitar"),
+    (Page::System, '\u{E770}', "Sistema", "Este computador, discos, janelas e arquivos"),
 ];
 /// A página pelo começo do nome, com ou sem acento: `som`, `aparencia`.
 fn named(ask: &str) -> Option<Page> {
     let a = files::plain(ask);
-    PAGES.iter().find(|p| !a.is_empty() && files::plain(p.2).starts_with(a.as_str())).map(|p| p.0)
+    let at = |f: &dyn Fn(&str) -> bool| PAGES.iter().find(|p| !a.is_empty() && (f(&files::plain(p.2)) || f(&files::plain(t(p.2))))).map(|p| p.0);
+    // O nome guardado por uma versão antiga pode ser maior, como "Avisos e privacidade".
+    at(&|p| p.starts_with(a.as_str())).or_else(|| at(&|p| a.starts_with(p)))
+}
+
+/// A página pedida ou, pelo nome inteiro de uma permissão, como "Câmera", a lista de quem pode usar.
+fn asked(ask: &str) -> Option<Act> {
+    let a = files::plain(ask);
+    let kind = who::KINDS.iter().position(|k| files::plain(k.name) == a || files::plain(t(k.name)) == a);
+    kind.map(|i| Act::Open(Sub::Perm(i))).or_else(|| named(ask).map(Act::Page))
 }
 
 /// Uma escolha que abre uma lista.
@@ -73,6 +94,89 @@ enum What {
     Plan,
     /// Dormir ou só apagar a tela; na bateria ou na tomada.
     Idle(bool, bool),
+    Scale(usize),
+    /// Deitada ou de pé.
+    Turn(usize),
+    /// Estender, duplicar ou usar uma só.
+    Show,
+    /// A placa de vídeo de um programa.
+    Card(usize),
+    /// Quem escolhe o endereço e o DNS desta conexão.
+    Ip(usize),
+    Dns(usize),
+    Press(Button, bool),
+    Stay,
+    Form(time::Way),
+    Board(usize),
+    Cursor,
+}
+/// Uma lista que abre dentro da página, com o caminho de volta.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Sub {
+    /// Quem pode usar uma destas coisas: a posição em `who::KINDS`.
+    Perm(usize),
+    Zone,
+    Country,
+    Board,
+}
+/// Um lugar para escrever no meio da página.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Slot {
+    Server,
+    Skip,
+    Script,
+    Dns(usize),
+    Ip(usize),
+    Mask(usize),
+    Gate(usize),
+    Name,
+    Hex,
+}
+/// Os que são gravados juntos.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Group {
+    Proxy,
+    Dns(usize),
+    Ip(usize),
+    Name,
+    Hex,
+}
+impl Slot {
+    fn group(self) -> Group {
+        match self {
+            Slot::Server | Slot::Skip | Slot::Script => Group::Proxy,
+            Slot::Dns(i) => Group::Dns(i),
+            Slot::Ip(i) | Slot::Mask(i) | Slot::Gate(i) => Group::Ip(i),
+            Slot::Name => Group::Name,
+            Slot::Hex => Group::Hex,
+        }
+    }
+}
+impl Group {
+    fn slots(self) -> Vec<Slot> {
+        match self {
+            Group::Proxy => vec![Slot::Server, Slot::Skip, Slot::Script],
+            Group::Dns(i) => vec![Slot::Dns(i)],
+            Group::Ip(i) => vec![Slot::Ip(i), Slot::Mask(i), Slot::Gate(i)],
+            Group::Name => vec![Slot::Name],
+            Group::Hex => vec![Slot::Hex],
+        }
+    }
+}
+/// O que a versão de teste finge ter mudado.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Fake {
+    Stay,
+    Perm(usize),
+    Form(time::Way),
+    Press(Button, bool),
+    Look,
+}
+/// A mudança de tela que ainda espera confirmação, e como desfazer.
+enum Trial {
+    Mode(String, (u32, u32), u32, u32),
+    /// O jeito de antes.
+    Show(usize),
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Act {
@@ -95,6 +199,25 @@ enum Act {
     Admin,
     KeepMode,
     UndoMode,
+    Open(Sub),
+    Back,
+    /// Uma linha da lista aberta.
+    Take(usize),
+    /// O tipo todo (0), os programas comuns (1), ou um da Loja.
+    Allow(usize),
+    Hush(usize),
+    Slot(Slot),
+    Save(Group),
+    Hdr(usize),
+    Main(usize),
+    /// Arrastar uma tela para o outro lado da mesa.
+    Pull(usize),
+    AddCard,
+    Accent(u32),
+    Proxy,
+    Help(Aid, bool),
+    Online,
+    Sync,
 }
 
 enum Ctl {
@@ -106,6 +229,9 @@ enum Ctl {
     /// Um texto que se copia com um clique.
     Text(String),
     Go(Act),
+    /// Leva a uma lista; à esquerda da seta, o que está escolhido.
+    Into(String, Act),
+    Write(Slot, &'static str),
     Meter(f32, String),
 }
 struct Line {
@@ -122,6 +248,8 @@ enum Piece {
     Screens,
     Modes,
     Wall,
+    Colors,
+    Clock,
 }
 fn line(icon: char, name: impl Into<String>, sub: impl Into<String>, ctl: Ctl) -> Piece {
     Piece::Line(Line { icon, art: None, name: name.into(), sub: sub.into(), ctl })
@@ -134,7 +262,22 @@ enum Got {
     Apps(Vec<App>),
     Art(PathBuf, u32, u32, Vec<u8>),
     Wall(Option<pic::Image>),
+    Cards(Vec<Card>),
+    Rule(usize, who::Rule),
+    Tellers(Vec<who::Who>),
+    Rows(Sub, Vec<time::Row>),
+    /// Deu certo: o que dizer.
+    Did(&'static str),
+    /// A pessoa disse não ao Windows.
+    No,
     Failed(String),
+}
+/// Um programa com placa de vídeo escolhida.
+struct Card {
+    app: String,
+    at: usize,
+    name: String,
+    icon: PathBuf,
 }
 
 struct Sets {
@@ -166,8 +309,33 @@ struct Sets {
     dials: Vec<(Dial, f32)>,
     flags: Vec<(Flag, bool)>,
     idles: Vec<((bool, bool), u32)>,
-    /// O tamanho de tela que ainda espera confirmação.
-    trial: Option<(String, (u32, u32), u32)>,
+    trial: Option<Trial>,
+    /// A escala e o HDR de cada monitor, e o que se faz com mais de um.
+    scales: Vec<Option<Scale>>,
+    hdrs: Vec<Option<bool>>,
+    show: Option<usize>,
+    /// A tela que está sendo arrastada, de onde e até onde.
+    pull: Option<(usize, (f32, f32), (f32, f32))>,
+    cards: Vec<Card>,
+    accent: Option<u32>,
+    proxy: more::Proxy,
+    buttons: (Vec<Button>, Vec<u32>),
+    fakes: HashMap<Fake, u32>,
+    tellers: Option<Vec<who::Who>>,
+    boards: Vec<time::Row>,
+    online: bool,
+    helps: Vec<(Aid, (bool, bool))>,
+    sub: Option<Sub>,
+    /// Quem pode o quê, na lista aberta.
+    rule: Option<who::Rule>,
+    rows: Option<Vec<time::Row>>,
+    /// O que está sendo escrito em cada lugar, e em qual está o cursor.
+    drafts: HashMap<Slot, Field>,
+    at: Option<Slot>,
+    /// Onde começa o texto de cada um, da última vez que apareceu.
+    lefts: RefCell<HashMap<Slot, f32>>,
+    /// Os formulários que a pessoa abriu e ainda não gravou.
+    opened: Vec<Group>,
     into: Sender<Got>,
     news: Receiver<Got>,
     /// Quem conversa com os monitores, um pedido de cada vez.
@@ -189,6 +357,35 @@ fn kept(s: &str) -> &'static str {
             s
         }
     })
+}
+fn shows() -> [&'static str; 4] {
+    [tr!("Estender"), tr!("Duplicar"), tr!("Só a primeira"), tr!("Só a segunda")]
+}
+fn turns() -> [&'static str; 4] {
+    [tr!("Deitada"), tr!("De pé"), tr!("Deitada, ao contrário"), tr!("De pé, ao contrário")]
+}
+fn cards() -> [&'static str; 3] {
+    [tr!("O Windows decide"), tr!("Economia"), tr!("Alto desempenho")]
+}
+fn looks() -> [&'static str; 3] {
+    [tr!("Branco"), tr!("Preto"), tr!("Inverte o fundo")]
+}
+/// Do roteador, os conhecidos e o escrito à mão, na ordem de `more::dns_at`.
+fn lookups() -> Vec<&'static str> {
+    std::iter::once(tr!("Automático")).chain(more::DNS.iter().map(|d| d.0)).chain([tr!("Outro")]).collect()
+}
+fn does(n: u32) -> &'static str {
+    match n {
+        0 => tr!("Nada"),
+        1 => tr!("Dormir"),
+        2 => tr!("Hibernar"),
+        3 => tr!("Desligar"),
+        _ => tr!("Desligar a tela"),
+    }
+}
+const STAYS: [u32; 6] = [5, 7, 15, 30, 60, 300];
+fn seconds(n: u32) -> String {
+    if n >= 60 { minutes(n / 60) } else { tr!("{} segundos", n) }
 }
 const IDLES: [u32; 11] = [1, 3, 5, 10, 15, 20, 30, 60, 120, 300, 0];
 fn minutes(n: u32) -> String {
@@ -219,13 +416,20 @@ mod sample {
         v
     }
     pub fn nets() -> Vec<Net> {
-        vec![Net { name: "Ethernet".into(), what: "Placa de rede de 2,5 Gbps".into(), wifi: false, ip: "192.0.2.15".into(), gate: "192.0.2.1".into(), dns: "192.0.2.1, 198.51.100.7".into(), mbps: 1000, mac: "00-00-5E-00-53-01".into() }]
+        vec![Net { name: "Ethernet".into(), what: "Placa de rede de 2,5 Gbps".into(), wifi: false, ip: "192.0.2.15".into(), gate: "192.0.2.1".into(), dns: "192.0.2.1, 198.51.100.7".into(), mbps: 1000, mac: "00-00-5E-00-53-01".into(), id: String::new(), index: 0, mask: "255.255.255.0".into(), auto: true, own: String::new() }]
     }
     pub fn paired() -> Vec<(String, bool)> {
         vec![("Fone da sala".into(), true), ("Controle".into(), false)]
     }
     pub fn starts() -> Vec<sys::Startup> {
         sys::sample()
+    }
+    pub fn cards() -> Vec<(String, usize)> {
+        vec![(r"C:\Windows\notepad.exe".into(), 2), (r"C:\Windows\regedit.exe".into(), 0)]
+    }
+    /// Uma segunda tela, para ver as duas lado a lado.
+    pub fn second(m: &Monitor) -> Monitor {
+        Monitor { dev: "2".into(), name: "Tela de exemplo".into(), r: (m.r.0 + m.r.2, 120, 1280, 1024), hz: 60, main: false, turn: 0, modes: vec![((1280, 1024), vec![60])], handle: 0 }
     }
 }
 
@@ -264,6 +468,20 @@ impl Sets {
         match self.page {
             Page::Screen => {
                 self.monitors = sys::monitors();
+                self.scales = self.monitors.iter().map(|m| show::scale(&m.dev)).collect();
+                self.hdrs = self.monitors.iter().map(|m| show::hdr(&m.dev)).collect();
+                self.show = show::way();
+                if !sys::REAL && std::env::var_os("TELAS").is_some() {
+                    self.monitors[0].name = "Monitor da mesa".into();
+                    self.monitors.push(sample::second(&self.monitors[0]));
+                    self.scales.push(Some(Scale { all: vec![100, 125, 150], at: 0, best: 0 }));
+                    self.hdrs = vec![Some(false), None];
+                    self.show = Some(0);
+                }
+                self.work(d, || {
+                    let all = if sys::REAL { show::cards() } else { sample::cards() };
+                    Got::Cards(all.into_iter().map(|(app, at)| { let (name, icon) = who::named(&app); Card { app, at, name, icon } }).collect())
+                });
                 let all: Vec<isize> = self.monitors.iter().map(|m| m.handle).collect();
                 self.work(d, move || Got::Lights(all.into_iter().map(sys::light).collect()));
             }
@@ -273,11 +491,13 @@ impl Sets {
             }
             Page::Network => {
                 self.nets = if sys::REAL { sys::nets() } else { sample::nets() };
+                self.proxy = if sys::REAL { more::proxy() } else { more::Proxy { on: true, server: "proxy.exemplo:8080".into(), skip: "*.casa;<local>".into(), ..Default::default() } };
                 self.work(d, || Got::Radios(if sys::REAL { sys::radios() } else { Radios { wifi: Some(false), blue: Some(true) } }));
                 self.work(d, || Got::Paired(if sys::REAL { sys::paired() } else { sample::paired() }));
                 d.timer(POLL, 3000);
             }
             Page::Look => {
+                self.accent = more::accent();
                 self.work(d, || {
                     let p = if sys::REAL { sys::wallpaper() } else { std::env::var_os("PAPEL").map(PathBuf::from) };
                     let i = p.and_then(|p| pic::Image::load(&p).ok()).and_then(|i| {
@@ -289,7 +509,10 @@ impl Sets {
             }
             Page::Apps => self.list(d),
             Page::Startup => self.starts = if sys::REAL { sys::startups() } else { sample::starts() },
-            Page::Power => self.plans = sys::plans(),
+            Page::Power => {
+                self.plans = sys::plans();
+                self.buttons = if sys::REAL { more::buttons() } else { (vec![Button::Power, Button::Lid], vec![0, 1, 2, 3]) };
+            }
             Page::System => {
                 self.machine = sys::machine();
                 if !sys::REAL {
@@ -297,28 +520,155 @@ impl Sets {
                 }
                 self.drives = files::drives();
             }
+            Page::Toasts => self.work(d, || Got::Tellers(if sys::REAL { who::tellers() } else { who::sample::tellers() })),
+            Page::Time => {
+                self.boards = time::boards();
+                self.online = time::online();
+                d.timer(POLL, 1000);
+            }
+            Page::Access => self.helps = [Aid::Sticky, Aid::Filter, Aid::Toggle, Aid::Mouse].into_iter().map(|a| (a, more::helps(a))).collect(),
             Page::Input | Page::Privacy => {}
+        }
+        if let Some(s) = self.sub {
+            self.fetch(d, s);
         }
         self.build();
         d.paint();
     }
+    /// Lê o que a lista aberta mostra.
+    fn fetch(&self, d: &Desk<Self>, s: Sub) {
+        self.work(d, move || match s {
+            Sub::Perm(i) => Got::Rule(i, if sys::REAL { who::rule(who::KINDS[i].id) } else { who::sample::rule(who::KINDS[i].id) }),
+            Sub::Zone => Got::Rows(s, time::zones()),
+            Sub::Country => Got::Rows(s, time::countries()),
+            Sub::Board => Got::Rows(s, time::all_boards()),
+        });
+    }
     fn list(&self, d: &Desk<Self>) {
-        self.work(d, || Got::Apps(if sys::REAL { sys::apps() } else { sample::apps() }));
+        self.work(d, || Got::Apps(if sys::REAL { sys::every() } else { sample::apps() }));
+    }
+    /// Pede ao Windows a permissão e faz, sem parar a janela.
+    fn boss(&self, d: &mut Desk<Self>, op: Vec<String>, done: &'static str) {
+        d.say(tr!("O Windows vai pedir a permissão"));
+        self.work(d, move || match more::ask_boss(&op) {
+            Ok(()) => Got::Did(done),
+            Err(e) if boss::refused(&e) => Got::No,
+            Err(e) => Got::Failed(e.message()),
+        });
+    }
+    // O que se escreve.
+    /// O que está valendo agora neste lugar.
+    fn saved(&self, s: Slot) -> String {
+        let net = |i: usize, f: fn(&Net) -> &String| self.nets.get(i).map(|n| f(n).clone()).unwrap_or_default();
+        match s {
+            Slot::Server => self.proxy.server.clone(),
+            Slot::Skip => self.proxy.skip.clone(),
+            Slot::Script => self.proxy.script.clone(),
+            Slot::Dns(i) => net(i, |n| &n.own).replace(',', ", "),
+            Slot::Ip(i) => net(i, |n| &n.ip),
+            Slot::Mask(i) => net(i, |n| &n.mask),
+            Slot::Gate(i) => net(i, |n| &n.gate),
+            Slot::Name => self.machine.name.clone(),
+            Slot::Hex => self.accent.map(|c| format!("#{c:06X}")).unwrap_or_default(),
+        }
+    }
+    fn written(&self, s: Slot) -> String {
+        self.drafts.get(&s).map_or_else(|| self.saved(s), Field::string)
+    }
+    /// Há o que gravar neste grupo.
+    fn dirty(&self, g: Group) -> bool {
+        self.opened.contains(&g) || g.slots().into_iter().any(|s| self.written(s).trim() != self.saved(s))
+    }
+    fn begin(&mut self, s: Slot) {
+        if !self.drafts.contains_key(&s) {
+            let f = Field::new(&self.saved(s));
+            self.drafts.insert(s, f);
+        }
+        (self.at, self.typing) = (Some(s), false);
+    }
+    fn forget(&mut self, g: Group) {
+        g.slots().iter().for_each(|s| drop(self.drafts.remove(s)));
+        self.opened.retain(|o| *o != g);
+        self.at = self.at.filter(|s| s.group() != g);
+    }
+    fn save(&mut self, d: &mut Desk<Self>, g: Group) -> Result<()> {
+        let w = |s| self.written(s).trim().to_string();
+        match g {
+            Group::Proxy => {
+                let (raw, skip, script) = (w(Slot::Server), w(Slot::Skip), w(Slot::Script));
+                let server = more::server(&raw);
+                if server.is_none() && !(raw.is_empty() && !self.proxy.on) {
+                    d.say(tr!("Escreva assim: servidor:porta"));
+                    return Ok(());
+                }
+                let p = more::Proxy { server: server.unwrap_or_default(), skip, script, ..self.proxy.clone() };
+                let r = more::set_proxy(&p);
+                if r.is_ok() {
+                    self.proxy = p;
+                    self.forget(g);
+                    d.say(tr!("Proxy guardado"));
+                }
+                self.changed(d, r);
+            }
+            Group::Dns(i) => {
+                let (Some(n), Some(list)) = (self.nets.get(i), more::servers(&w(Slot::Dns(i)))) else {
+                    d.say(tr!("Isso não é um endereço, como 1.1.1.1"));
+                    return Ok(());
+                };
+                self.boss(d, vec!["dns".into(), n.id.clone(), list], tr!("DNS trocado"));
+            }
+            Group::Ip(i) => {
+                let Some(n) = self.nets.get(i) else { return Ok(()) };
+                let v = [w(Slot::Ip(i)), w(Slot::Mask(i)), w(Slot::Gate(i))];
+                if let Err(e) = more::check(&v[0], &v[1], &v[2]) {
+                    d.say(match e {
+                        more::Wrong::Ip => tr!("O endereço IP não serve"),
+                        more::Wrong::Mask => tr!("A máscara não serve"),
+                        more::Wrong::Gate => tr!("O endereço do roteador não serve"),
+                        more::Wrong::Far => tr!("O roteador está fora dessa rede"),
+                    });
+                    return Ok(());
+                }
+                let op = ["ip".to_string(), n.index.to_string()].into_iter().chain(v).collect();
+                self.boss(d, op, tr!("Endereço fixo guardado"));
+            }
+            Group::Name => {
+                let n = w(Slot::Name);
+                if !more::good_name(&n) {
+                    d.say(tr!("Até 15 letras, números e hífen"));
+                    return Ok(());
+                }
+                self.boss(d, vec!["nome".into(), n], tr!("O nome muda quando reiniciar"));
+            }
+            Group::Hex => match more::hex(&w(Slot::Hex)) {
+                Some(c) => return self.act(d, Act::Accent(c)),
+                None => d.say(tr!("Escreva assim: #0078D4")),
+            },
+        }
+        Ok(())
     }
     fn go(&mut self, d: &mut Desk<Self>, p: Page) -> Result<()> {
-        let same = p == self.page && self.query.is_empty();
+        let same = p == self.page && self.query.is_empty() && self.sub.is_none();
         self.page = p;
         self.query = Field::default();
         self.typing = false;
         self.dials.clear();
+        self.leave();
         self.load(d);
         self.point(d)?;
         if same { Ok(()) } else { d.scroll_to(0.0, None) }
     }
+    /// Fecha a lista e esquece o que não foi gravado.
+    fn leave(&mut self) {
+        (self.sub, self.rule, self.rows, self.at, self.pull) = (None, None, None, None, None);
+        self.drafts.clear();
+        self.opened.clear();
+    }
     /// Leva a marca até a página escolhida.
     fn point(&mut self, d: &Desk<Self>) -> Result<()> {
         let Some(m) = &self.mark else { return Ok(()) };
-        if !self.query.is_empty() {
+        // Numa lista a busca procura só nela, e a página continua a mesma.
+        if !self.query.is_empty() && self.sub.is_none() {
             return m.hide(d.theme.motion.content_out());
         }
         let i = PAGES.iter().position(|p| p.0 == self.page).unwrap_or(0);
@@ -328,14 +678,18 @@ impl Sets {
         if size.0 < 780.0 { 46.0 } else { 214.0 }
     }
     fn tab(&self, i: usize, size: (f32, f32)) -> Rect {
-        rect(PAD, BAR + 4.0 + i as f32 * 42.0, Self::side(size), 39.0)
+        // Numa janela baixa as páginas ficam mais juntas.
+        let step = ((size.1 - BAR - 12.0) / PAGES.len() as f32).min(42.0);
+        rect(PAD, BAR + 4.0 + i as f32 * step, Self::side(size), step - 3.0)
     }
 
     fn links(&self, v: &mut Vec<Piece>) {
-        let mine: Vec<usize> = (0..LINKS.len()).filter(|i| LINKS[*i].page == self.page).collect();
-        if !mine.is_empty() {
-            v.push(Piece::Head(tr!("Mais no Windows").into()));
-            v.extend(mine.into_iter().map(|i| line(LINKS[i].icon, t(LINKS[i].name), "", Ctl::Go(Act::Link(i)))));
+        for (ours, head) in [(true, tr!("Nos programas do Smooth")), (false, tr!("Mais no Windows"))] {
+            let mine: Vec<usize> = (0..LINKS.len()).filter(|i| LINKS[*i].page == self.page && LINKS[*i].uri.starts_with("smooth:") == ours).collect();
+            if !mine.is_empty() {
+                v.push(Piece::Head(head.into()));
+                v.extend(mine.into_iter().map(|i| line(LINKS[i].icon, t(LINKS[i].name), "", Ctl::Go(Act::Link(i)))));
+            }
         }
     }
     fn flip(&self, icon: char, name: &str, sub: &str, f: Flag) -> Piece {
@@ -361,9 +715,20 @@ impl Sets {
     fn make(&self) -> Vec<Piece> {
         let mut v = vec![];
         let percent = |x: f32| format!("{x:.0}%");
+        if let Some(s) = self.sub {
+            self.make_sub(s, &mut v);
+            return v;
+        }
+        // O botão de gravar só aparece quando há o que gravar.
+        let save = |v: &mut Vec<Piece>, g, name| if self.dirty(g) {
+            v.push(line(' ', "", "", Ctl::Button(name, Act::Save(g))));
+        };
         match self.page {
             Page::Screen => {
                 v.push(Piece::Screens);
+                if let Some(w) = self.show {
+                    v.push(line('\u{E7C4}', tr!("Várias telas"), tr!("Arraste uma no desenho para mudar o lado"), Ctl::Pick(shows()[w].into(), Act::Drop(What::Show))));
+                }
                 for (i, m) in self.monitors.iter().enumerate() {
                     let n = self.monitors.len();
                     v.push(Piece::Head(if n == 1 { m.name.clone() } else { format!("{}  {}{}", i + 1, m.name, if m.main { tr!(", principal") } else { "" }) }));
@@ -372,8 +737,22 @@ impl Sets {
                     if self.lights.get(i).copied().flatten().is_some() {
                         v.push(self.slide('\u{E706}', tr!("Brilho"), tr!("Direto no monitor"), Dial::Light(i), percent));
                     }
-                    v.push(line('\u{E8E9}', tr!("Escala"), "", Ctl::Text(format!("{}%", m.scale))));
+                    if let Some(s) = self.scales.get(i).and_then(Option::as_ref) {
+                        v.push(line('\u{E8E9}', tr!("Escala"), tr!("O tamanho dos textos e dos botões"), Ctl::Pick(percent(s.all[s.at] as f32), Act::Drop(What::Scale(i)))));
+                    }
+                    v.push(line('\u{E7AD}', tr!("Orientação"), "", Ctl::Pick(turns()[m.turn as usize % 4].into(), Act::Drop(What::Turn(i)))));
+                    if let Some(on) = self.hdrs.get(i).copied().flatten() {
+                        v.push(line('\u{E706}', "HDR", tr!("Brancos mais claros em filmes e jogos"), Ctl::Switch(on, Act::Hdr(i))));
+                    }
+                    if n > 1 && !m.main {
+                        v.push(line('\u{E718}', tr!("Tela principal"), tr!("Onde os programas abrem primeiro"), Ctl::Button(tr!("Usar esta"), Act::Main(i))));
+                    }
                 }
+                v.push(Piece::Head(tr!("Placa de vídeo por programa").into()));
+                for (i, c) in self.cards.iter().enumerate() {
+                    v.push(Piece::Line(Line { icon: '\u{E71D}', art: Some(c.icon.clone()), name: c.name.clone(), sub: String::new(), ctl: Ctl::Pick(cards()[c.at].into(), Act::Drop(What::Card(i))) }));
+                }
+                v.push(line('\u{E710}', tr!("Escolher um programa"), tr!("Vale a partir da próxima vez que ele abrir"), Ctl::Button(tr!("Procurar…"), Act::AddCard)));
             }
             Page::Sound => {
                 for (mic, s, dial) in [(false, &self.out, Dial::Volume), (true, &self.mic, Dial::Mic)] {
@@ -401,15 +780,38 @@ impl Sets {
                 if self.nets.is_empty() {
                     v.push(Piece::Note(tr!("Sem conexão com a internet.").into()));
                 }
-                for n in &self.nets {
+                for (i, n) in self.nets.iter().enumerate() {
                     v.push(Piece::Head(n.name.clone()));
                     v.push(line(if n.wifi { '\u{E701}' } else { '\u{E839}' }, tr!("Conectado"), n.what.clone(), if n.mbps > 0 { Ctl::Text(speed(n.mbps)) } else { Ctl::None }));
-                    for (name, s) in [(tr!("Endereço IP"), &n.ip), (tr!("Roteador"), &n.gate), ("DNS", &n.dns), (tr!("Endereço físico (MAC)"), &n.mac)] {
+                    let fixed = !n.auto || self.opened.contains(&Group::Ip(i));
+                    v.push(line(' ', tr!("Endereço"), tr!("Quem escolhe o número deste computador na rede"), Ctl::Pick(if fixed { tr!("Fixo") } else { tr!("Automático") }.into(), Act::Drop(What::Ip(i)))));
+                    if fixed {
+                        v.push(line(' ', tr!("Endereço IP"), "", Ctl::Write(Slot::Ip(i), "192.168.0.20")));
+                        v.push(line(' ', tr!("Máscara"), "", Ctl::Write(Slot::Mask(i), "255.255.255.0")));
+                        v.push(line(' ', tr!("Roteador"), "", Ctl::Write(Slot::Gate(i), "192.168.0.1")));
+                        save(&mut v, Group::Ip(i), tr!("Guardar o endereço"));
+                    }
+                    let own = if self.opened.contains(&Group::Dns(i)) { more::DNS.len() + 1 } else { more::dns_at(&n.own) };
+                    v.push(line(' ', "DNS", tr!("Quem acha o endereço dos sites"), Ctl::Pick(lookups()[own].into(), Act::Drop(What::Dns(i)))));
+                    if own > more::DNS.len() {
+                        v.push(line(' ', tr!("Servidores"), tr!("Separados por vírgula"), Ctl::Write(Slot::Dns(i), "192.168.0.1")));
+                        save(&mut v, Group::Dns(i), tr!("Guardar o DNS"));
+                    }
+                    let skip = if fixed { 2 } else { 0 };
+                    for (name, s) in [(tr!("Endereço IP"), &n.ip), (tr!("Roteador"), &n.gate), (tr!("DNS em uso"), &n.dns), (tr!("Endereço físico (MAC)"), &n.mac)].into_iter().skip(skip) {
                         if !s.is_empty() {
-                            v.push(line('\0', name, "", Ctl::Text(s.clone())));
+                            v.push(line(' ', name, "", Ctl::Text(s.clone())));
                         }
                     }
                 }
+                v.push(Piece::Head(tr!("Proxy").into()));
+                v.push(line('\u{E774}', tr!("Passar por um proxy"), tr!("Só quando a sua rede pede um"), Ctl::Switch(self.proxy.on, Act::Proxy)));
+                if self.proxy.on || self.dirty(Group::Proxy) {
+                    v.push(line(' ', tr!("Servidor e porta"), "", Ctl::Write(Slot::Server, "proxy.exemplo:8080")));
+                    v.push(line(' ', tr!("Não usar para"), tr!("Separados por ponto e vírgula"), Ctl::Write(Slot::Skip, "*.casa;<local>")));
+                }
+                v.push(line(' ', tr!("Script de configuração"), tr!("O endereço que a empresa ou a escola deu"), Ctl::Write(Slot::Script, "http://…/proxy.pac")));
+                save(&mut v, Group::Proxy, tr!("Guardar o proxy"));
                 if let Some(p) = self.paired.as_ref().filter(|p| !p.is_empty()) {
                     v.push(Piece::Head(tr!("Aparelhos Bluetooth").into()));
                     v.extend(p.iter().map(|(n, on)| line('\u{E702}', n.clone(), if *on { tr!("Conectado") } else { tr!("Pareado") }, Ctl::None)));
@@ -420,6 +822,12 @@ impl Sets {
                 v.push(self.flip('\u{E737}', tr!("Barra e Iniciar escuros"), tr!("Separado do tema dos programas"), Flag::SystemDark));
                 v.push(self.flip('\u{E81E}', tr!("Transparência"), tr!("O efeito de vidro das janelas"), Flag::Glass));
                 v.push(self.flip('\u{E805}', tr!("Animações"), tr!("Desligar faz tudo aparecer de uma vez"), Flag::Animations));
+                v.push(Piece::Head(tr!("Cor de destaque").into()));
+                v.push(self.flip('\u{E771}', tr!("Tirar do papel de parede"), tr!("A cor muda junto com a imagem"), Flag::AutoAccent));
+                v.push(self.flip('\u{E737}', tr!("Nas barras de título"), tr!("Nas janelas dos programas comuns"), Flag::Titles));
+                v.push(line('\u{E790}', tr!("Outra cor"), "", Ctl::Write(Slot::Hex, "#0078D4")));
+                save(&mut v, Group::Hex, tr!("Usar esta cor"));
+                v.push(Piece::Colors);
                 v.push(Piece::Head(tr!("Papel de parede").into()));
                 v.push(Piece::Wall);
             }
@@ -459,6 +867,22 @@ impl Sets {
                         }
                     }
                 }
+                for (battery, head) in [(false, tr!("Botões, na tomada")), (true, tr!("Botões, na bateria"))] {
+                    if battery && bat.is_none() {
+                        continue;
+                    }
+                    v.push(Piece::Head(if bat.is_none() { tr!("O que os botões fazem").into() } else { head.into() }));
+                    for b in &self.buttons.0 {
+                        let (icon, name) = match b {
+                            Button::Power => ('\u{E7E8}', tr!("Botão de ligar")),
+                            Button::Sleep => ('\u{E708}', tr!("Botão de dormir")),
+                            Button::Lid => ('\u{E7F8}', tr!("Fechar a tampa")),
+                        };
+                        if let Some(n) = self.press(*b, battery) {
+                            v.push(line(icon, name, "", Ctl::Pick(does(n).into(), Act::Drop(What::Press(*b, battery)))));
+                        }
+                    }
+                }
                 if let Some(p) = self.plans.0.get(self.plans.1) {
                     v.push(Piece::Head(tr!("Desempenho").into()));
                     v.push(line('\u{E9F5}', tr!("Plano de energia"), "", if self.plans.0.len() > 1 { Ctl::Pick(p.1.clone(), Act::Drop(What::Plan)) } else { Ctl::Text(p.1.clone()) }));
@@ -472,22 +896,96 @@ impl Sets {
                 v.push(self.slide('\u{E8CB}', tr!("Rolagem"), tr!("Linhas a cada passo da roda"), Dial::Wheel, n));
                 v.push(self.slide('\u{E8B0}', tr!("Duplo clique"), tr!("Tempo máximo entre os dois cliques"), Dial::Double, |x| format!("{:.1} s", x / 1000.0).replace('.', smooth_base::lang::comma())));
                 v.push(self.flip('\u{E8AB}', tr!("Trocar os botões"), tr!("Para usar com a mão esquerda"), Flag::Swap));
+                v.push(self.flip('\u{E7C9}', tr!("Rolar o que está embaixo do ponteiro"), tr!("Mesmo sem clicar na janela"), Flag::Under));
+                v.push(Piece::Head(tr!("Ponteiro").into()));
+                v.push(self.slide('\u{E740}', tr!("Tamanho"), "", Dial::Size, n));
+                v.push(line('\u{E790}', tr!("Cor"), "", Ctl::Pick(self.cursor().map_or(tr!("Outra"), |i| looks()[i]).into(), Act::Drop(What::Cursor))));
+                v.push(self.flip('\u{E707}', tr!("Mostrar onde está com Ctrl"), tr!("Círculos em volta do ponteiro"), Flag::Sonar));
+                v.push(self.flip('\u{ED1A}', tr!("Esconder enquanto se escreve"), "", Flag::Vanish));
                 v.push(Piece::Head(tr!("Teclado").into()));
                 v.push(self.slide('\u{E765}', tr!("Espera para repetir"), tr!("Segurando uma tecla"), Dial::Delay, |x| [tr!("Curta"), tr!("Média"), tr!("Longa"), tr!("Maior")][(x.round() as usize).min(3)].into()));
                 v.push(self.slide('\u{E8EE}', tr!("Velocidade da repetição"), "", Dial::Repeat, |x| format!("{:.0}/s", 2.5 + x * 27.5 / 31.0)));
+                v.push(Piece::Head(tr!("Ao digitar").into()));
+                v.push(self.flip('\u{E8D3}', tr!("Mostrar palavras erradas"), "", Flag::Spelling));
+                v.push(self.flip('\u{E73E}', tr!("Corrigir sozinho"), "", Flag::Correct));
+                v.push(self.flip('\u{E8BD}', tr!("Sugerir palavras"), tr!("Com o teclado comum"), Flag::Predict));
+                v.push(Piece::Head(tr!("Pendrives e aparelhos").into()));
+                v.push(self.flip('\u{E88E}', tr!("Perguntar o que fazer ao ligar"), tr!("A reprodução automática"), Flag::AutoPlay));
             }
-            Page::Privacy => {
-                v.push(Piece::Head(tr!("Avisos").into()));
+            Page::Toasts => {
                 v.push(self.flip('\u{EA8F}', tr!("Notificações"), tr!("De todos os programas"), Flag::Toasts));
                 v.push(self.flip('\u{E734}', tr!("Sugestões no menu Iniciar"), tr!("Propagandas de aplicativos"), Flag::Suggestions));
+                v.push(line('\u{E916}', tr!("Tempo na tela"), "", Ctl::Pick(seconds(self.fake(Fake::Stay).unwrap_or_else(sys::stay)), Act::Drop(What::Stay))));
+                match &self.tellers {
+                    None => v.push(Piece::Note(tr!("Lendo a lista…").into())),
+                    Some(t) => {
+                        v.push(Piece::Head(tr!("Quem pode avisar").into()));
+                        v.extend(t.iter().enumerate().map(|(i, w)| self.who(w, String::new(), Ctl::Switch(w.on, Act::Hush(i)))));
+                    }
+                }
+            }
+            Page::Privacy => {
+                v.push(Piece::Head(tr!("O que os programas podem usar").into()));
+                for (i, k) in who::KINDS.iter().enumerate() {
+                    let on = self.fake(Fake::Perm(i)).map_or_else(|| who::open(k.id), |x| x == 1);
+                    v.push(line(k.icon, t(k.name), "", Ctl::Into(if on { tr!("Permitido") } else { tr!("Desligado") }.into(), Act::Open(Sub::Perm(i)))));
+                }
                 v.push(Piece::Head(tr!("O que o Windows guarda").into()));
                 v.push(self.flip('\u{E77F}', tr!("Histórico do que foi copiado"), tr!("Abre com Win+V"), Flag::ClipHistory));
                 v.push(self.flip('\u{E81C}', tr!("Programas mais usados"), tr!("O Iniciar lembra o que você abre"), Flag::LaunchTracking));
                 v.push(self.flip('\u{E789}', tr!("Anúncios personalizados"), tr!("Um número que identifica você para os anunciantes"), Flag::AdId));
             }
+            Page::Time => {
+                v.push(Piece::Clock);
+                let (name, off) = time::zone();
+                v.push(line('\u{E909}', tr!("Fuso horário"), off, Ctl::Into(name, Act::Open(Sub::Zone))));
+                v.push(line('\u{E774}', tr!("Acertar pela internet"), tr!("O relógio se corrige sozinho"), Ctl::Switch(self.online, Act::Online)));
+                if self.online {
+                    v.push(line('\u{E895}', tr!("O relógio está errado?"), "", Ctl::Button(tr!("Acertar agora"), Act::Sync)));
+                }
+                v.push(Piece::Head(tr!("Região").into()));
+                v.push(line('\u{E909}', tr!("País"), tr!("Notícias, preços e lojas usam este"), Ctl::Into(time::country(), Act::Open(Sub::Country))));
+                for (icon, name, w) in [('\u{E787}', tr!("Data"), time::Way::Date), ('\u{E823}', tr!("Hora"), time::Way::Clock), ('\u{E8C0}', tr!("A semana começa"), time::Way::Week), ('\u{E8EF}', tr!("Números"), time::Way::Dot), ('\u{ECC6}', tr!("Medidas"), time::Way::Units)] {
+                    let (all, at) = self.forms(w);
+                    v.push(line(icon, name, "", Ctl::Pick(all[at].1.clone(), Act::Drop(What::Form(w)))));
+                }
+                v.push(Piece::Head(tr!("Teclados").into()));
+                for (i, b) in self.boards.iter().enumerate() {
+                    v.push(line('\u{E765}', b.name.clone(), b.sub.clone(), if self.boards.len() > 1 { Ctl::Pick(if b.on { tr!("Padrão") } else { tr!("Ligado") }.into(), Act::Drop(What::Board(i))) } else { Ctl::None }));
+                }
+                v.push(line('\u{E710}', tr!("Pôr outro teclado"), tr!("Win+Espaço troca entre eles"), Ctl::Into(String::new(), Act::Open(Sub::Board))));
+            }
+            Page::Access => {
+                v.push(Piece::Head(tr!("Ver melhor").into()));
+                v.push(self.slide('\u{E8D3}', tr!("Cursor de texto"), tr!("A grossura da barrinha que pisca"), Dial::Caret, |x| format!("{x:.0}")));
+                v.push(self.flip('\u{E76F}', tr!("Barras de rolagem sempre à vista"), "", Flag::ScrollBars));
+                v.push(self.flip('\u{E8DC}', tr!("Sublinhar os atalhos nos menus"), tr!("A letra que abre cada item com Alt"), Flag::Cues));
+                v.push(Piece::Head(tr!("Digitar com mais calma").into()));
+                for (a, (on, _)) in &self.helps {
+                    let (icon, name, sub) = match a {
+                        Aid::Sticky => ('\u{E765}', tr!("Teclas de aderência"), tr!("Ctrl, Shift e Alt uma de cada vez, sem segurar")),
+                        Aid::Filter => ('\u{E71C}', tr!("Teclas de filtragem"), tr!("Ignora toques rápidos ou repetidos")),
+                        Aid::Toggle => ('\u{E767}', tr!("Teclas de alternância"), tr!("Um som ao ligar o Caps Lock e o Num Lock")),
+                        Aid::Mouse => ('\u{E962}', tr!("Mover o ponteiro pelo teclado"), tr!("Com os números da direita")),
+                    };
+                    v.push(line(icon, name, sub, Ctl::Switch(*on, Act::Help(*a, false))));
+                }
+                v.push(Piece::Head(tr!("Atalhos que ligam essas ajudas").into()));
+                for (a, (_, hot)) in &self.helps {
+                    let name = match a {
+                        Aid::Sticky => tr!("Apertar Shift cinco vezes"),
+                        Aid::Filter => tr!("Segurar o Shift direito por 8 segundos"),
+                        Aid::Toggle => tr!("Segurar o Num Lock por 5 segundos"),
+                        Aid::Mouse => tr!("Alt, Shift e Num Lock juntos"),
+                    };
+                    v.push(line('\0', name, "", Ctl::Switch(*hot, Act::Help(*a, true))));
+                }
+            }
             Page::System => {
                 let m = &self.machine;
                 v.push(Piece::Head(m.name.clone()));
+                v.push(line('\u{E8AC}', tr!("Nome do computador"), tr!("Como ele aparece na rede"), Ctl::Write(Slot::Name, "")));
+                save(&mut v, Group::Name, tr!("Mudar o nome"));
                 v.push(line('\u{E950}', tr!("Processador"), "", Ctl::Text(m.cpu.trim().into())));
                 v.push(line('\u{E7F4}', tr!("Placa de vídeo"), "", Ctl::Text(m.gpu.join(", "))));
                 v.push(line('\u{E964}', tr!("Memória"), "", Ctl::Text(format!("{:.0} GB", m.ram as f64 / (1u64 << 30) as f64))));
@@ -503,6 +1001,14 @@ impl Sets {
                     }
                 }
                 v.push(self.flip('\u{E74D}', tr!("Limpar sozinho"), tr!("Apaga temporários quando falta espaço"), Flag::StorageSense));
+                v.push(Piece::Head(tr!("Janelas lado a lado").into()));
+                v.push(self.flip('\u{E7C4}', tr!("Encaixar nas bordas"), tr!("Arrastar a janela até a borda, ou Win+setas"), Flag::Snap));
+                if self.on(Flag::Snap) {
+                    v.push(self.flip(' ', tr!("Sugerir o que pôr ao lado"), "", Flag::SnapAssist));
+                    v.push(self.flip(' ', tr!("Modelos no botão de maximizar"), tr!("Ao parar o ponteiro em cima dele, ou Win+Z"), Flag::SnapMenu));
+                    v.push(self.flip(' ', tr!("Modelos no alto da tela"), tr!("Ao arrastar uma janela para cima"), Flag::SnapBar));
+                }
+                v.push(self.flip('\u{E9E5}', tr!("Sacudir para esconder as outras"), tr!("Segurando a janela pelo título"), Flag::Shake));
                 v.push(Piece::Head(tr!("Arquivos e jogos").into()));
                 v.push(self.flip('\u{E8A5}', tr!("Mostrar a extensão dos arquivos"), tr!("Como .txt e .jpg, no Explorador"), Flag::Extensions));
                 v.push(self.flip('\u{E7B3}', tr!("Mostrar arquivos ocultos"), tr!("No Explorador"), Flag::Hidden));
@@ -512,6 +1018,61 @@ impl Sets {
         self.links(&mut v);
         v
     }
+    /// Quem aparece numa lista de permissões ou de avisos.
+    fn who(&self, w: &who::Who, sub: String, ctl: Ctl) -> Piece {
+        Piece::Line(Line { icon: '\u{E71D}', art: w.icon.clone(), name: w.name.clone(), sub, ctl })
+    }
+    fn make_sub(&self, s: Sub, v: &mut Vec<Piece>) {
+        let Sub::Perm(i) = s else {
+            match &self.rows {
+                None => v.push(Piece::Note(tr!("Lendo a lista…").into())),
+                Some(r) => v.extend(r.iter().enumerate().map(|(i, r)| line(if r.on { '\u{E73E}' } else { ' ' }, r.name.clone(), r.sub.clone(), if r.on { Ctl::None } else { Ctl::Go(Act::Take(i)) }))),
+            }
+            return;
+        };
+        let Some(r) = &self.rule else { return v.push(Piece::Note(tr!("Lendo a lista…").into())) };
+        let k = &who::KINDS[i];
+        if r.shut {
+            v.push(Piece::Note(tr!("Um administrador desligou isto para o computador todo.").into()));
+        }
+        v.push(line(k.icon, tr!("Deixar os programas usarem"), tr!("Desligado, nenhum da lista usa"), Ctl::Switch(r.on, Act::Allow(0))));
+        if let Some(p) = r.plain {
+            v.push(line('\u{E71D}', tr!("Programas comuns"), tr!("Os que não vieram da Microsoft Store, todos juntos"), Ctl::Switch(p && r.on, Act::Allow(1))));
+        }
+        let now = who::now();
+        let mut last = None;
+        for (n, w) in r.apps.iter().enumerate() {
+            let plain = w.key.is_empty();
+            if last != Some(plain) {
+                v.push(Piece::Head(if plain { tr!("Comuns que já usaram") } else { tr!("Da Microsoft Store") }.into()));
+                last = Some(plain);
+            }
+            v.push(self.who(w, who::ago(w.used, now), if plain { Ctl::None } else { Ctl::Switch(w.on && r.on, Act::Allow(n + 2)) }));
+        }
+        if r.apps.is_empty() {
+            v.push(Piece::Note(tr!("Nenhum programa pediu isto ainda.").into()));
+        }
+    }
+    fn press(&self, b: Button, battery: bool) -> Option<u32> {
+        self.fake(Fake::Press(b, battery)).or_else(|| more::press(b, battery))
+    }
+    /// As formas de escrever, com a escolhida; nas versões de teste, a que se fingiu escolher.
+    fn forms(&self, w: time::Way) -> (Vec<(String, String)>, usize) {
+        let (all, at) = time::ways(w);
+        let at = self.fake(Fake::Form(w)).map_or(at, |x| x as usize);
+        (all, at)
+    }
+    fn cursor(&self) -> Option<usize> {
+        self.fake(Fake::Look).map(|i| i as usize).or_else(more::look)
+    }
+    fn fake(&self, k: Fake) -> Option<u32> {
+        self.fakes.get(&k).copied()
+    }
+    fn feign(&mut self, k: Fake, v: u32) {
+        if !sys::REAL {
+            self.fakes.insert(k, v);
+        }
+    }
     /// Todas as palavras têm de aparecer, em qualquer ordem e sem ligar para acento.
     fn search(&self) -> Vec<Piece> {
         let q = files::plain(&self.query.string());
@@ -520,6 +1081,13 @@ impl Sets {
             let s = files::plain(s);
             words.iter().all(|w| s.contains(w))
         };
+        if self.sub.is_some() {
+            let mut v: Vec<Piece> = self.make().into_iter().filter(|p| matches!(p, Piece::Line(l) if has(&format!("{} {}", l.name, l.sub)))).collect();
+            if v.is_empty() {
+                v.push(Piece::Note(tr!("Nada com esse nome.").into()));
+            }
+            return v;
+        }
         let title = |p: Page| PAGES.iter().find(|x| x.0 == p).map(|x| (x.1, t(x.2))).unwrap();
         let mut v = vec![];
         for (name, page, more) in OWN {
@@ -528,9 +1096,14 @@ impl Sets {
                 v.push(line(at.0, name, at.1, Ctl::Go(Act::Page(*page))));
             }
         }
+        for (i, k) in who::KINDS.iter().enumerate() {
+            if has(&format!("{} {} {}", t(k.name), t(k.words), tr!("Quem pode usar permissão"))) {
+                v.push(line(k.icon, t(k.name), tr!("Quem pode usar"), Ctl::Go(Act::Open(Sub::Perm(i)))));
+            }
+        }
         for (i, l) in LINKS.iter().enumerate() {
             if has(&format!("{} {} {}", t(l.name), t(l.words), title(l.page).1)) {
-                v.push(line(l.icon, t(l.name), tr!("Abre a tela do Windows"), Ctl::Go(Act::Link(i))));
+                v.push(line(l.icon, t(l.name), if l.uri.starts_with("smooth:") { tr!("Abre outro programa do Smooth") } else { tr!("Abre a tela do Windows") }, Ctl::Go(Act::Link(i))));
             }
         }
         let apps: Vec<Piece> = self.apps.iter().flatten().enumerate().filter(|(_, a)| has(&a.name)).take(12).map(|(i, a)| self.app(i, a)).collect();
@@ -557,6 +1130,19 @@ impl Sets {
             Piece::Screens => 208.0,
             Piece::Modes => 158.0,
             Piece::Wall => 158.0,
+            Piece::Colors => (more::COLORS.len() as f32 / Self::across(w)).ceil() * 44.0 + 14.0,
+            Piece::Clock => 92.0,
+        }
+    }
+    /// Quantas cores cabem numa fileira, sempre em fileiras cheias.
+    fn across(w: f32) -> f32 {
+        [24.0, 12.0, 8.0, 6.0].into_iter().find(|n| n * 44.0 <= w).unwrap_or(4.0)
+    }
+    fn undo(&mut self) {
+        match self.trial.take() {
+            Some(Trial::Mode(dev, ..)) => sys::undo_mode(&dev),
+            Some(Trial::Show(was)) => drop(show::set_way(was)),
+            None => {}
         }
     }
     fn changed(&mut self, d: &mut Desk<Self>, r: Result<()>) {
@@ -585,7 +1171,7 @@ impl Sets {
 
 impl Program for Sets {
     type Act = Act;
-    const ABOUT: About = About { class: "SmoothSets", name: "Configurações", folder: "Smooth Settings", icon: '\u{E713}', size: (980.0, 680.0), min: (560.0, 480.0) };
+    const ABOUT: About = About { class: "SmoothSets", name: "Configurações", folder: "Smooth Settings", icon: '\u{E713}', size: (980.0, 680.0), min: (560.0, 500.0) };
 
     fn new(d: &mut Desk<Self>) -> Result<Self> {
         let (into, news) = channel();
@@ -609,7 +1195,11 @@ impl Program for Sets {
             }
         });
         let ask = std::env::args().nth(1).or_else(|| d.saved("pagina").map(String::from));
-        let page = ask.and_then(|a| named(&a)).unwrap_or(Page::Screen);
+        let (page, sub) = match ask.and_then(|a| asked(&a)) {
+            Some(Act::Page(p)) => (p, None),
+            Some(Act::Open(s)) => (Page::Privacy, Some(s)),
+            _ => (Page::Screen, None),
+        };
         let mut s = Sets {
             gfx: d.gfx.clone(),
             page,
@@ -639,6 +1229,26 @@ impl Program for Sets {
             flags: vec![],
             idles: vec![],
             trial: None,
+            scales: vec![],
+            hdrs: vec![],
+            show: None,
+            pull: None,
+            cards: vec![],
+            accent: None,
+            proxy: more::Proxy::default(),
+            buttons: (vec![], vec![]),
+            fakes: HashMap::new(),
+            tellers: None,
+            boards: vec![],
+            online: false,
+            helps: vec![],
+            sub,
+            rule: None,
+            rows: None,
+            drafts: HashMap::new(),
+            at: None,
+            lefts: RefCell::default(),
+            opened: vec![],
             into,
             news,
             lamp,
@@ -658,9 +1268,7 @@ impl Program for Sets {
     }
     fn closing(&mut self, _d: &mut Desk<Self>) -> bool {
         // Fechar sem responder é o mesmo que não confirmar.
-        if let Some(t) = self.trial.take() {
-            sys::undo_mode(&t.0);
-        }
+        self.undo();
         true
     }
     fn placed(&mut self, d: &mut Desk<Self>, fresh: bool) -> Result<()> {
@@ -691,12 +1299,12 @@ impl Program for Sets {
         let pal = ui.pal;
         let size = ui.size;
         let f = rect((ui.bar.right() - 264.0).max(ui.bar.x), ui.bar.y - 1.0, (ui.bar.w).min(264.0), 36.0);
-        self.from = ui.field(p, f, '\u{E721}', tr!("Procurar um ajuste"), &self.query, self.typing, Act::Search);
+        self.from = ui.field(p, f, '\u{E721}', if self.sub.is_some() { tr!("Procurar nesta lista") } else { tr!("Procurar um ajuste") }, &self.query, self.typing, Act::Search);
         if !self.query.is_empty() {
             ui.icon(p, rect(f.right() - 33.0, f.y + 3.0, 30.0, 30.0), '\u{E711}', false, tr!("Limpar"), Act::Clear);
         }
         let small = Self::side(size) < 60.0;
-        let at = self.query.is_empty().then_some(self.page);
+        let at = (self.query.is_empty() || self.sub.is_some()).then_some(self.page);
         for (i, (page, icon, name, _)) in PAGES.iter().enumerate() {
             let name = t(name);
             let r = self.tab(i, size);
@@ -712,7 +1320,19 @@ impl Program for Sets {
         let x = PAD * 2.0 + Self::side(size) + 6.0;
         let (_, _, name, sub) = PAGES.iter().find(|p| p.0 == self.page).unwrap();
         let (name, sub) = (t(name), t(sub));
-        let (name, sub) = if self.query.is_empty() { (name, sub) } else { (tr!("Resultados"), tr!("Enter abre o primeiro")) };
+        let (name, sub) = match self.sub {
+            Some(Sub::Perm(i)) => (t(who::KINDS[i].name), tr!("Quem pode usar")),
+            Some(Sub::Zone) => (tr!("Fuso horário"), tr!("Do oeste para o leste")),
+            Some(Sub::Country) => (tr!("País"), tr!("Onde este computador está")),
+            Some(Sub::Board) => (tr!("Teclados"), tr!("O desenho das teclas, em cada idioma")),
+            None if self.query.is_empty() => (name, sub),
+            None => (tr!("Resultados"), tr!("Enter abre o primeiro")),
+        };
+        let mut x = x;
+        if self.sub.is_some() {
+            ui.icon(p, rect(x, BAR + 6.0, 36.0, 36.0), '\u{E72B}', false, tr!("Voltar"), Act::Back);
+            x += 44.0;
+        }
         p.text(name, rect(x + 2.0, BAR, size.0 - x - 20.0, 30.0), style(22.0, 700, pal.text, Align::Left));
         p.text(sub, rect(x + 2.0, BAR + 29.0, size.0 - x - 20.0, 20.0), style(12.5, 450, pal.dim, Align::Left));
     }
@@ -752,6 +1372,22 @@ impl Program for Sets {
                 }
                 Piece::Screens => self.screens(p, ui, r),
                 Piece::Modes => self.modes(p, ui, r),
+                Piece::Colors => {
+                    let n = Self::across(w) as usize;
+                    for (i, c) in more::COLORS.iter().enumerate() {
+                        let a = rect(4.0 + (i % n) as f32 * 44.0, r.y + 10.0 + (i / n) as f32 * 44.0, 34.0, 34.0);
+                        p.circle(a.cx(), a.cy(), 15.0, rgb(*c));
+                        if self.accent == Some(*c) && !self.on(Flag::AutoAccent) {
+                            p.oval(rect(a.cx() - 18.5, a.cy() - 18.5, 37.0, 37.0), 2.0, pal.text);
+                        }
+                        ui.round(a, 17.0, Act::Accent(*c));
+                    }
+                }
+                Piece::Clock => {
+                    let (all, at) = self.forms(time::Way::Clock);
+                    p.text(&time::clock(&all[at].0.replace("mm", "mm:ss")), rect(4.0, r.y + 4.0, w - 8.0, 46.0), style(38.0, 650, pal.text, Align::Left));
+                    p.text(&time::date(if smooth_base::lang::english() { "dddd, MMMM d, yyyy" } else { "dddd, d 'de' MMMM 'de' yyyy" }), rect(4.0, r.y + 52.0, w - 8.0, 22.0), style(14.0, 450, pal.dim, Align::Left));
+                }
                 Piece::Wall => {
                     let a = rect(0.0, r.y + 2.0, 256.0, 144.0);
                     match &self.wall {
@@ -816,7 +1452,10 @@ impl Program for Sets {
             Act::Link(i) => {
                 let done = match LINKS[i].uri.strip_prefix("smooth:") {
                     _ if !sys::REAL => true,
-                    Some(n) => ops::sibling(n).is_some_and(|x| std::process::Command::new(x).spawn().is_ok()),
+                    Some(n) => {
+                        let (n, ask) = n.split_once(' ').map_or((n, None), |x| (x.0, Some(x.1)));
+                        ops::sibling(n).is_some_and(|x| std::process::Command::new(x).args(ask).spawn().is_ok())
+                    }
                     None => files::open(Path::new(LINKS[i].uri)),
                 };
                 if !done {
@@ -846,10 +1485,20 @@ impl Program for Sets {
             Act::Remove(i) => {
                 let Some(a) = self.apps.as_ref().and_then(|a| a.get(i)) else { return Ok(()) };
                 let title = tr!("Desinstalar {}?", a.name);
-                d.ask(title, tr!("Vai abrir o desinstalador do próprio programa, que mostra o que fazer."), vec![Reply { text: tr!("Desinstalar"), tone: Tone::Red, act: Some(Act::RemoveNow(i)) }, Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None }])
+                let body = if a.remove.starts_with(who::APPX) { tr!("Sai só desta conta, com os dados dele. Dá para instalar de novo pela Microsoft Store.") } else { tr!("Vai abrir o desinstalador do próprio programa, que mostra o que fazer.") };
+                d.ask(title, body, vec![Reply { text: tr!("Desinstalar"), tone: Tone::Red, act: Some(Act::RemoveNow(i)) }, Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None }])
             }
             Act::RemoveNow(i) => {
                 let Some(a) = self.apps.as_ref().and_then(|a| a.get(i)) else { return Ok(()) };
+                if let Some(full) = a.remove.strip_prefix(who::APPX) {
+                    let full = full.to_string();
+                    d.say(tr!("Desinstalando…"));
+                    self.work(d, move || match who::uninstall(&full) {
+                        Ok(()) => Got::Did(tr!("Desinstalado")),
+                        Err(e) => Got::Failed(e.message()),
+                    });
+                    return Ok(());
+                }
                 d.say(if sys::remove(d.hwnd, a) { tr!("Abrindo o desinstalador…") } else { tr!("O desinstalador não abriu") });
                 Ok(())
             }
@@ -868,8 +1517,10 @@ impl Program for Sets {
             }
             Act::KeepMode => {
                 d.stop(BACK);
-                if let Some((dev, size, hz)) = self.trial.take() {
-                    sys::set_mode(&dev, size, hz, true);
+                if let Some(t) = self.trial.take() {
+                    if let Trial::Mode(dev, size, hz, turn) = t {
+                        sys::set_mode(&dev, size, hz, turn, true);
+                    }
                     d.say(tr!("Tela ajustada"));
                 }
                 Ok(())
@@ -877,13 +1528,151 @@ impl Program for Sets {
             Act::UndoMode => {
                 d.stop(BACK);
                 d.unask()?;
-                if let Some(t) = self.trial.take() {
-                    sys::undo_mode(&t.0);
-                    self.load(d);
+                self.undo();
+                self.load(d);
+                Ok(())
+            }
+            Act::Open(s) => {
+                // Veio da busca: a página dona da lista fica marcada.
+                self.page = match s {
+                    Sub::Perm(_) => Page::Privacy,
+                    _ => Page::Time,
+                };
+                self.query = Field::default();
+                self.leave();
+                self.sub = Some(s);
+                self.load(d);
+                self.point(d)?;
+                d.scroll_to(0.0, None)
+            }
+            Act::Back => {
+                self.query = Field::default();
+                self.leave();
+                self.load(d);
+                self.point(d)?;
+                d.scroll_to(0.0, None)
+            }
+            Act::Take(i) => {
+                let (Some(s), Some(r)) = (self.sub, self.rows.as_ref().and_then(|r| r.get(i)).cloned()) else { return Ok(()) };
+                let done = match s {
+                    Sub::Zone => time::set_zone(&r.id),
+                    Sub::Country => time::set_country(&r.id),
+                    _ => time::set_board(&r.id, time::Board::Add),
+                };
+                let good = done.is_ok();
+                self.changed(d, done);
+                if good {
+                    d.say(r.name.clone());
+                    return self.act(d, Act::Back);
                 }
                 Ok(())
             }
-            Act::Search | Act::Dial(_) => Ok(()),
+            Act::Allow(n) => {
+                let (Some(Sub::Perm(i)), Some(r)) = (self.sub, &mut self.rule) else { return Ok(()) };
+                let kind = who::KINDS[i].id;
+                // Com tudo desligado, mexer em um só não teria efeito.
+                if n > 0 && !r.on {
+                    d.say(tr!("Primeiro ligue o de cima"));
+                    return Ok(());
+                }
+                let (app, on) = match n {
+                    0 => { r.on = !r.on; (String::new(), r.on) }
+                    1 => { let on = !r.plain.unwrap_or(true); r.plain = Some(on); ("NonPackaged".into(), on) }
+                    _ => { let Some(w) = r.apps.get_mut(n - 2) else { return Ok(()) }; w.on = !w.on; (w.key.clone(), w.on) }
+                };
+                let done = who::allow(kind, &app, on);
+                if n == 0 {
+                    self.feign(Fake::Perm(i), on.into());
+                }
+                self.changed(d, done);
+                Ok(())
+            }
+            Act::Hush(i) => {
+                let Some(w) = self.tellers.as_mut().and_then(|t| t.get_mut(i)) else { return Ok(()) };
+                w.on = !w.on;
+                let done = who::hush(&w.key, w.on);
+                self.changed(d, done);
+                Ok(())
+            }
+            Act::Save(g) => self.save(d, g),
+            Act::Hdr(i) => {
+                let (Some(m), Some(Some(on))) = (self.monitors.get(i), self.hdrs.get_mut(i)) else { return Ok(()) };
+                let done = show::set_hdr(&m.dev, !*on);
+                if done.is_ok() {
+                    *on = !*on;
+                }
+                self.changed(d, done);
+                Ok(())
+            }
+            Act::Main(i) => {
+                let all: Vec<_> = self.monitors.iter().map(|m| m.r).collect();
+                self.lay(d, all, i);
+                Ok(())
+            }
+            Act::AddCard => {
+                d.modal(|h| pick::open(h, &[(tr!("Programas"), "*.exe")]), |me, d, v: Vec<PathBuf>| {
+                    let Some(p) = v.first() else { return Ok(()) };
+                    let app = p.to_string_lossy().into_owned();
+                    if !me.cards.iter().any(|c| c.app.eq_ignore_ascii_case(&app)) {
+                        let r = show::set_card(&app, 2);
+                        if r.is_ok() {
+                            let (name, icon) = who::named(&app);
+                            me.cards.push(Card { app, at: 2, name, icon });
+                        }
+                        me.changed(d, r);
+                    }
+                    Ok(())
+                });
+                Ok(())
+            }
+            Act::Accent(c) => {
+                let r = more::set_accent(c);
+                if r.is_ok() {
+                    self.accent = Some(c);
+                    self.pretend(Flag::AutoAccent, false);
+                    self.forget(Group::Hex);
+                }
+                self.changed(d, r);
+                Ok(())
+            }
+            Act::Proxy => {
+                let on = !self.proxy.on;
+                // Sem o endereço não há o que ligar: primeiro escreve.
+                if on && self.proxy.server.is_empty() {
+                    self.proxy.on = true;
+                    self.opened.push(Group::Proxy);
+                    self.begin(Slot::Server);
+                    self.changed(d, Ok(()));
+                    return Ok(());
+                }
+                let p = more::Proxy { on, ..self.proxy.clone() };
+                let r = more::set_proxy(&p);
+                if r.is_ok() {
+                    self.proxy = p;
+                    self.forget(Group::Proxy);
+                }
+                self.changed(d, r);
+                Ok(())
+            }
+            Act::Help(a, hot) => {
+                let Some((_, (on, key))) = self.helps.iter_mut().find(|h| h.0 == a) else { return Ok(()) };
+                let v = if hot { key } else { on };
+                let r = more::set_help(a, hot, !*v);
+                if r.is_ok() {
+                    *v = !*v;
+                }
+                self.changed(d, r);
+                Ok(())
+            }
+            Act::Online => {
+                self.boss(d, vec!["hora".into(), if self.online { "desligar" } else { "ligar" }.into()], if self.online { tr!("Agora você acerta o relógio") } else { tr!("Relógio acertado") });
+                Ok(())
+            }
+            Act::Sync => {
+                self.boss(d, vec!["hora".into(), "acertar".into()], tr!("Relógio acertado"));
+                Ok(())
+            }
+            Act::Search | Act::Dial(_) | Act::Slot(_) | Act::Pull(_) => Ok(()),
         }
     }
     fn drag(&mut self, d: &mut Desk<Self>, a: Act, at: (f32, f32), end: bool) -> Result<()> {
@@ -894,6 +1683,41 @@ impl Program for Sets {
                 let from = if !self.selecting { to } else if self.query.caret == s.0 { s.1 } else { s.0 };
                 self.query.mark(from, to);
                 (self.selecting, self.typing) = (!end, true);
+                d.paint();
+                Ok(())
+            }
+            Act::Slot(q) => {
+                self.begin(q);
+                let x = self.body(d.size).map_or(0.0, |b| b.0.x);
+                let left = self.lefts.borrow().get(&q).copied().unwrap_or(0.0);
+                let Some(f) = self.drafts.get_mut(&q) else { return Ok(()) };
+                let to = d.gfx.shared.char_at(&f.string(), 13.0, 400, at.0 - x - left);
+                let s = f.span();
+                let from = if !self.selecting { to } else if f.caret == s.0 { s.1 } else { s.0 };
+                f.mark(from, to);
+                self.selecting = !end;
+                d.paint();
+                Ok(())
+            }
+            Act::Pull(i) => {
+                let from = self.pull.map_or(at, |p| p.1);
+                self.pull = Some((i, from, at));
+                if end {
+                    self.pull = None;
+                    let (dx, dy) = (at.0 - from.0, at.1 - from.1);
+                    let Some(v) = self.body(d.size).map(|b| b.0).filter(|_| dx.hypot(dy) > 6.0) else {
+                        d.paint();
+                        return Ok(());
+                    };
+                    let k = self.table(rect(0.0, 2.0, Self::wide(v.w), 194.0)).0;
+                    let all: Vec<_> = self.monitors.iter().map(|m| m.r).collect();
+                    let to = (all[i].0 + (dx / k) as i32, all[i].1 + (dy / k) as i32);
+                    let main = self.monitors.iter().position(|m| m.main).unwrap_or(0);
+                    match show::settle(&all, i, to) {
+                        Some(n) if n != all => self.lay(d, n, main),
+                        _ => {}
+                    }
+                }
                 d.paint();
                 Ok(())
             }
@@ -953,6 +1777,23 @@ impl Program for Sets {
                             self.art.insert(p, Bitmap::new(w, h, px));
                         }
                         Got::Wall(i) => self.wall = i.map(|i| i.bitmap()),
+                        Got::Cards(c) => self.cards = c,
+                        Got::Rule(i, r) if self.sub == Some(Sub::Perm(i)) => self.rule = Some(r),
+                        Got::Tellers(t) => self.tellers = Some(t),
+                        Got::Rows(s, r) if self.sub == Some(s) => self.rows = Some(r),
+                        Got::Rule(..) | Got::Rows(..) => {}
+                        Got::Did(s) => {
+                            d.say(s);
+                            // O que foi escrito já está valendo.
+                            self.drafts.clear();
+                            self.opened.clear();
+                            self.at = None;
+                            self.load(d);
+                            if self.page == Page::Apps {
+                                self.list(d);
+                            }
+                        }
+                        Got::No => d.say(tr!("Nada mudou")),
                         Got::Failed(s) => {
                             d.say(tr!("O Windows não deixou mudar: {}", s));
                             self.load(d);
@@ -988,10 +1829,16 @@ impl Program for Sets {
                 } else if self.page == Page::Network && sys::REAL {
                     let n = sys::nets();
                     if n != self.nets {
+                        // Entrou ou saiu uma placa: o que se escrevia era para outra posição.
+                        if n.iter().map(|n| &n.id).ne(self.nets.iter().map(|n| &n.id)) {
+                            (0..self.nets.len()).for_each(|i| [Group::Ip(i), Group::Dns(i)].into_iter().for_each(|g| self.forget(g)));
+                        }
                         self.nets = n;
                         self.build();
                         d.paint();
                     }
+                } else if self.page == Page::Time && self.sub.is_none() {
+                    d.paint();
                 }
                 Ok(())
             }
@@ -1011,13 +1858,20 @@ impl Program for Sets {
             // A segunda cópia manda para cá a página que ia abrir.
             Ev::Drop => {
                 let ask = win::dropped().pop();
-                match ask.as_deref().and_then(|p| named(&p.file_name()?.to_string_lossy())) {
-                    Some(p) => self.act(d, Act::Page(p)),
+                match ask.as_deref().and_then(|p| asked(&p.file_name()?.to_string_lossy())) {
+                    Some(a) => self.act(d, a),
                     None => Ok(()),
                 }
             }
-            Ev::Down(..) | Ev::Away if self.typing => {
-                self.typing = false;
+            Ev::Down(..) | Ev::Away if self.typing || self.at.is_some() => {
+                (self.typing, self.at) = (false, None);
+                d.paint();
+                Ok(())
+            }
+            Ev::Double(..) if self.at.is_some() => {
+                if let Some(f) = self.at.and_then(|s| self.drafts.get_mut(&s)) {
+                    f.mark_all();
+                }
                 d.paint();
                 Ok(())
             }
@@ -1028,6 +1882,11 @@ impl Program for Sets {
                 Ok(())
             }
             Ev::Char(c) if !c.is_control() && (!win::held(VK_CONTROL) || win::held(VK_MENU)) => {
+                if let Some(f) = self.at.and_then(|s| self.drafts.get_mut(&s)) {
+                    f.insert(c.encode_utf8(&mut [0; 4]));
+                    self.changed(d, Ok(()));
+                    return Ok(());
+                }
                 // Começar a digitar já procura.
                 self.typing = true;
                 self.query.insert(c.encode_utf8(&mut [0; 4]));
@@ -1035,6 +1894,9 @@ impl Program for Sets {
             }
             Ev::Key(k) => {
                 let (k, ctrl, shift) = (VIRTUAL_KEY(k), win::held(VK_CONTROL), win::held(VK_SHIFT));
+                if let Some(s) = self.at {
+                    return self.write(d, s, k, ctrl, shift);
+                }
                 match k {
                     VK_F if ctrl => {
                         self.typing = true;
@@ -1046,6 +1908,8 @@ impl Program for Sets {
                         self.typing = false;
                         self.act(d, Act::Clear)
                     }
+                    VK_ESCAPE | VK_BACK if self.sub.is_some() && !self.typing => self.act(d, Act::Back),
+                    VK_LEFT if self.sub.is_some() && win::held(VK_MENU) => self.act(d, Act::Back),
                     VK_RETURN if !self.query.is_empty() => {
                         let a = self.found.iter().find_map(|p| if let Piece::Line(Line { ctl: Ctl::Go(a), .. }) = p { Some(*a) } else { None });
                         a.map_or(Ok(()), |a| self.act(d, a))
@@ -1089,6 +1953,34 @@ fn cover(p: &mut Painter, b: &Bitmap, a: Rect, radius: f32) {
 }
 
 impl Sets {
+    /// Uma tecla enquanto se escreve no meio da página.
+    fn write(&mut self, d: &mut Desk<Self>, s: Slot, k: VIRTUAL_KEY, ctrl: bool, shift: bool) -> Result<()> {
+        let Some(f) = self.drafts.get_mut(&s) else { return Ok(()) };
+        match k {
+            VK_RETURN => return self.save(d, s.group()),
+            VK_ESCAPE => {
+                self.drafts.remove(&s);
+                self.at = None;
+            }
+            // Os campos que são gravados juntos ficam em roda.
+            VK_TAB => {
+                let all = s.group().slots();
+                let i = all.iter().position(|x| *x == s).unwrap_or(0);
+                self.begin(all[(i + if shift { all.len() - 1 } else { 1 }) % all.len()]);
+            }
+            VK_V if ctrl => f.insert(ops::text().unwrap_or_default().lines().next().unwrap_or("").trim()),
+            VK_C | VK_X if ctrl && !f.marked().is_empty() => {
+                let _ = ops::put_text(d.hwnd, &f.marked());
+                if k == VK_X {
+                    f.insert("");
+                }
+            }
+            _ if f.key(k, ctrl, shift) == Did::Nothing => return Ok(()),
+            _ => {}
+        }
+        self.changed(d, Ok(()));
+        Ok(())
+    }
     /// Logo abaixo do botão que abre a lista.
     fn under(&mut self, d: &Desk<Self>, w: What) -> (f32, f32) {
         let Some((v, _)) = self.body(d.size) else { return (0.0, 0.0) };
@@ -1115,6 +2007,7 @@ impl Sets {
         (w - 78.0 - long, long)
     }
     fn options(&self, w: What) -> (Vec<String>, Option<usize>) {
+        let own = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         match w {
             What::Out | What::In => {
                 let s = if w == What::In { &self.mic } else { &self.out };
@@ -1130,6 +2023,17 @@ impl Sets {
                 (all.iter().map(|h| format!("{h} Hz")).collect(), all.iter().position(|h| *h == m.hz))
             }
             What::Plan => (self.plans.0.iter().map(|p| p.1.clone()).collect(), Some(self.plans.1)),
+            What::Scale(i) => self.scales.get(i).and_then(Option::as_ref).map(|s| (s.all.iter().enumerate().map(|(n, p)| if n == s.best { tr!("{}% (sugerida)", p) } else { format!("{p}%") }).collect(), Some(s.at))).unwrap_or_default(),
+            What::Turn(i) => (own(&turns()), Some(self.monitors[i].turn as usize)),
+            What::Show => (own(&shows()), self.show),
+            What::Card(i) => (own(&cards()).into_iter().chain([tr!("Tirar da lista").to_string()]).collect(), Some(self.cards[i].at)),
+            What::Ip(i) => (vec![tr!("Automático").into(), tr!("Fixo").into()], self.nets.get(i).map(|n| usize::from(!n.auto || self.opened.contains(&Group::Ip(i))))),
+            What::Dns(i) => (own(&lookups()), self.nets.get(i).map(|n| if self.opened.contains(&Group::Dns(i)) { more::DNS.len() + 1 } else { more::dns_at(&n.own) })),
+            What::Press(b, q) => (self.buttons.1.iter().map(|n| does(*n).to_string()).collect(), self.press(b, q).and_then(|n| self.buttons.1.iter().position(|x| *x == n))),
+            What::Stay => (STAYS.iter().map(|n| seconds(*n)).collect(), STAYS.iter().position(|n| *n == self.fake(Fake::Stay).unwrap_or_else(sys::stay))),
+            What::Form(w) => { let (all, at) = self.forms(w); (all.into_iter().map(|a| a.1).collect(), Some(at)) }
+            What::Board(i) => (vec![tr!("Usar como padrão").into(), tr!("Tirar").into()], self.boards.get(i).filter(|b| b.on).map(|_| 0)),
+            What::Cursor => (own(&looks()), self.cursor()),
             What::Idle(s, b) => (IDLES.iter().map(|n| minutes(*n)).collect(), self.idle(s, b).and_then(|n| IDLES.iter().position(|i| *i == n))),
         }
     }
@@ -1166,15 +2070,110 @@ impl Sets {
                     return Ok(());
                 }
                 let dev = m.dev.clone();
-                if !sys::set_mode(&dev, to.0, to.1, false) {
+                let turn = m.turn;
+                if !sys::set_mode(&dev, to.0, to.1, turn, false) {
                     d.say(tr!("O monitor não aceitou esse tamanho"));
                     return Ok(());
                 }
-                self.trial = Some((dev, to.0, to.1));
-                self.load(d);
-                d.timer(BACK, 15_000);
-                // Enter volta: com a tela apagada, é a tecla que alguém apertaria.
-                return d.ask(tr!("Ficar com a tela assim?"), tr!("Sem resposta, volta como estava em 15 segundos."), vec![Reply { text: tr!("Voltar"), tone: Tone::Accent, act: Some(Act::UndoMode) }, Reply { text: tr!("Manter"), tone: Tone::Plain, act: Some(Act::KeepMode) }]);
+                return self.doubt(d, Trial::Mode(dev, to.0, to.1, turn));
+            }
+            What::Turn(n) => {
+                let Some(m) = self.monitors.get(n).filter(|m| m.turn as usize != i) else { return Ok(()) };
+                // De deitada para de pé, a largura vira altura.
+                let size = if (m.turn as usize + i) % 2 == 1 { (m.r.3 as u32, m.r.2 as u32) } else { (m.r.2 as u32, m.r.3 as u32) };
+                let (dev, hz) = (m.dev.clone(), m.hz);
+                if !sys::set_mode(&dev, size, hz, i as u32, false) {
+                    d.say(tr!("O monitor não aceitou esse lado"));
+                    return Ok(());
+                }
+                return self.doubt(d, Trial::Mode(dev, size, hz, i as u32));
+            }
+            What::Show => {
+                let Some(was) = self.show.filter(|w| *w != i) else { return Ok(()) };
+                if !show::set_way(i) {
+                    d.say(tr!("O Windows não aceitou"));
+                    return Ok(());
+                }
+                return self.doubt(d, Trial::Show(was));
+            }
+            What::Scale(n) => {
+                let Some(m) = self.monitors.get(n) else { return Ok(()) };
+                let r = show::set_scale(&m.dev, i);
+                if let (Some(Some(s)), true) = (self.scales.get_mut(n), r.is_ok()) {
+                    s.at = i;
+                }
+                self.changed(d, r);
+            }
+            What::Card(n) => {
+                let Some(c) = self.cards.get_mut(n) else { return Ok(()) };
+                let r = if i < 3 { show::set_card(&c.app, i) } else { show::drop_card(&c.app) };
+                match (i < 3, r.is_ok()) {
+                    (true, true) => c.at = i,
+                    (false, true) => drop(self.cards.remove(n)),
+                    _ => {}
+                }
+                self.changed(d, r);
+            }
+            What::Ip(n) => {
+                let Some(net) = self.nets.get(n) else { return Ok(()) };
+                if i == 0 {
+                    let (id, auto) = (net.index.to_string(), net.auto);
+                    self.forget(Group::Ip(n));
+                    if !auto {
+                        self.boss(d, vec!["ip".into(), id, "auto".into()], tr!("O roteador escolhe o endereço"));
+                    }
+                } else if !self.opened.contains(&Group::Ip(n)) {
+                    // Já vem preenchido com o endereço de agora.
+                    self.opened.push(Group::Ip(n));
+                }
+                self.changed(d, Ok(()));
+            }
+            What::Dns(n) => {
+                let Some(net) = self.nets.get(n) else { return Ok(()) };
+                let (id, now) = (net.id.clone(), more::dns_at(&net.own));
+                self.forget(Group::Dns(n));
+                if i > more::DNS.len() {
+                    self.opened.push(Group::Dns(n));
+                    if now != i {
+                        self.drafts.insert(Slot::Dns(n), Field::default());
+                    }
+                    self.begin(Slot::Dns(n));
+                } else if i != now {
+                    let (four, six) = if i == 0 { ("", "") } else { (more::DNS[i - 1].1, more::DNS[i - 1].2) };
+                    self.boss(d, vec!["dns".into(), id, four.into(), six.into()], tr!("DNS trocado"));
+                }
+                self.changed(d, Ok(()));
+            }
+            What::Press(b, battery) => {
+                let n = self.buttons.1[i];
+                let r = more::set_press(b, battery, n);
+                self.feign(Fake::Press(b, battery), n);
+                self.changed(d, r);
+            }
+            What::Stay => {
+                let r = sys::set_stay(STAYS[i]);
+                self.feign(Fake::Stay, STAYS[i]);
+                self.changed(d, r);
+            }
+            What::Form(w) => {
+                let r = time::set_way(w, &self.forms(w).0[i].0);
+                self.feign(Fake::Form(w), i as u32);
+                self.changed(d, r);
+            }
+            What::Cursor => {
+                let r = more::set_look(i);
+                self.feign(Fake::Look, i as u32);
+                self.changed(d, r);
+            }
+            What::Board(n) => {
+                let Some(b) = self.boards.get(n) else { return Ok(()) };
+                let r = time::set_board(&b.id, if i == 0 { time::Board::First } else { time::Board::Drop });
+                match (sys::REAL, i) {
+                    (true, _) => self.boards = time::boards(),
+                    (_, 0) => self.boards.iter_mut().enumerate().for_each(|(k, b)| b.on = k == n),
+                    _ => drop(self.boards.remove(n)),
+                }
+                self.changed(d, r);
             }
             What::Plan => {
                 let Some(p) = self.plans.0.get(i) else { return Ok(()) };
@@ -1194,6 +2193,15 @@ impl Sets {
             }
         }
         Ok(())
+    }
+
+    /// Pergunta se a tela ficou boa; sem resposta, volta sozinha.
+    fn doubt(&mut self, d: &mut Desk<Self>, t: Trial) -> Result<()> {
+        self.trial = Some(t);
+        self.load(d);
+        d.timer(BACK, 15_000);
+        // Enter volta: com a tela apagada, é a tecla que alguém apertaria.
+        d.ask(tr!("Ficar com a tela assim?"), tr!("Sem resposta, volta como estava em 15 segundos."), vec![Reply { text: tr!("Voltar"), tone: Tone::Accent, act: Some(Act::UndoMode) }, Reply { text: tr!("Manter"), tone: Tone::Plain, act: Some(Act::KeepMode) }])
     }
 
     fn row(&self, p: &mut Painter, ui: &mut Ui<Act>, i: usize, l: &Line, r: Rect) {
@@ -1216,12 +2224,14 @@ impl Sets {
             Ctl::Slide(..) => Self::track(w).1 + 62.0,
             Ctl::Text(s) => (p.measure(s, 13.0, 450) + 4.0).min(w * 0.62),
             Ctl::Go(_) => 16.0,
+            Ctl::Into(s, _) => (p.measure(s, 13.0, 450) + 24.0).min(w * 0.55),
+            Ctl::Write(..) => (w * 0.42).clamp(150.0, 300.0),
             Ctl::Meter(_, s) => (if s.is_empty() { 160.0f32 } else { 210.0 }).min(w * 0.4),
         };
         let room = w - x - 16.0 - long - 14.0;
         let c = rect(w - 16.0 - long, r.y, long, r.h);
         // O que se pega no meio da linha fica por cima do que pega a linha toda.
-        if let Ctl::Go(a) = &l.ctl {
+        if let Ctl::Go(a) | Ctl::Into(_, a) = &l.ctl {
             ui.round(r.inset(3.0, 3.0), 14.0, *a);
         }
         if l.sub.is_empty() {
@@ -1252,6 +2262,15 @@ impl Sets {
                 ui.push_tip(rect(c.x - 8.0, r.cy() - 15.0, c.w + 16.0, 30.0), Act::Copy(i), tr!("Copiar"));
             }
             Ctl::Go(_) => p.icon('\u{E76C}', c, 10.0, pal.dim),
+            Ctl::Into(s, _) => {
+                p.text(s, rect(c.x, c.y, c.w - 22.0, c.h), style(13.0, 450, pal.dim, Align::Right));
+                p.icon('\u{E76C}', rect(c.right() - 16.0, c.y, 16.0, c.h), 10.0, pal.dim);
+            }
+            Ctl::Write(q, hint) => {
+                let f = self.drafts.get(q).cloned().unwrap_or_else(|| Field::new(&self.saved(*q)));
+                let from = ui.field(p, rect(c.x, r.cy() - 17.0, c.w, 34.0), '\0', hint, &f, self.at == Some(*q), Act::Slot(*q));
+                self.lefts.borrow_mut().insert(*q, from);
+            }
             Ctl::Meter(v, s) => {
                 let b = rect(c.x, r.cy() - 4.0, if s.is_empty() { c.w } else { c.w - 50.0 }, 8.0);
                 p.fill(b, 4.0, pal.track);
@@ -1260,24 +2279,50 @@ impl Sets {
             }
         }
     }
+    /// Muda onde cada tela fica, e qual é a principal.
+    fn lay(&mut self, d: &mut Desk<Self>, to: Vec<(i32, i32, i32, i32)>, main: usize) {
+        if !show::arrange(&self.monitors, &to, main) {
+            d.say(tr!("O Windows não aceitou essa posição"));
+        } else if !sys::REAL {
+            for ((i, m), r) in self.monitors.iter_mut().enumerate().zip(show::anchor(&to, main)) {
+                (m.r, m.main) = (r, i == main);
+            }
+            self.build();
+            d.paint();
+            return;
+        }
+        self.load(d);
+    }
     /// As telas como estão na mesa, uma em relação à outra.
     fn screens(&self, p: &mut Painter, ui: &mut Ui<Act>, r: Rect) {
         let pal = ui.pal;
         let a = rect(r.x, r.y + 2.0, r.w, r.h - 14.0);
         ui.card(p, a);
+        let (k, ox, oy) = self.table(a);
+        let many = self.monitors.len() > 1;
+        let last = self.pull.map(|x| x.0);
+        // A que está na mão fica por cima.
+        for i in (0..self.monitors.len()).filter(|i| Some(*i) != last).chain(last) {
+            let m = &self.monitors[i];
+            let (dx, dy) = self.pull.filter(|x| x.0 == i).map_or((0.0, 0.0), |x| (x.2 .0 - x.1 .0, x.2 .1 - x.1 .1));
+            let s = rect(ox + m.r.0 as f32 * k + dx, oy + m.r.1 as f32 * k + dy, m.r.2 as f32 * k, m.r.3 as f32 * k).inset(2.0, 2.0);
+            p.fill(s, 8.0, if last == Some(i) { pal.raised } else if m.main { pal.accent.alpha(0.24) } else { pal.track });
+            p.stroke(s, 8.0, 1.4, if m.main { pal.accent } else { pal.line });
+            p.text(&(i + 1).to_string(), rect(s.x, s.cy() - 24.0, s.w, 28.0), style(22.0, 700, pal.text, Align::Center));
+            p.text(&format!("{} × {}", m.r.2, m.r.3), rect(s.x + 4.0, s.cy() + 4.0, s.w - 8.0, 18.0), style(11.5, 450, pal.dim, Align::Center));
+            if many {
+                ui.drag(s, Act::Pull(i));
+            }
+        }
+    }
+    /// Quanto cada ponto da tela mede no desenho, e onde cai o ponto zero.
+    fn table(&self, a: Rect) -> (f32, f32, f32) {
         let m = &self.monitors;
         let min = |f: fn(&Monitor) -> i32| m.iter().map(f).min().unwrap_or(0) as f32;
         let max = |f: fn(&Monitor) -> i32| m.iter().map(f).max().unwrap_or(1) as f32;
         let (x0, y0, x1, y1) = (min(|m| m.r.0), min(|m| m.r.1), max(|m| m.r.0 + m.r.2), max(|m| m.r.1 + m.r.3));
         let k = ((a.w - 60.0) / (x1 - x0)).min((a.h - 36.0) / (y1 - y0));
-        let (ox, oy) = (a.cx() - (x1 - x0) * k / 2.0, a.cy() - (y1 - y0) * k / 2.0);
-        for (i, m) in m.iter().enumerate() {
-            let s = rect(ox + (m.r.0 as f32 - x0) * k, oy + (m.r.1 as f32 - y0) * k, m.r.2 as f32 * k, m.r.3 as f32 * k).inset(2.0, 2.0);
-            p.fill(s, 8.0, if m.main { pal.accent.alpha(0.24) } else { pal.track });
-            p.stroke(s, 8.0, 1.4, if m.main { pal.accent } else { pal.line });
-            p.text(&(i + 1).to_string(), rect(s.x, s.cy() - 24.0, s.w, 28.0), style(22.0, 700, pal.text, Align::Center));
-            p.text(&format!("{} × {}", m.r.2, m.r.3), rect(s.x + 4.0, s.cy() + 4.0, s.w - 8.0, 18.0), style(11.5, 450, pal.dim, Align::Center));
-        }
+        (k, a.cx() - (x1 + x0) * k / 2.0, a.cy() - (y1 + y0) * k / 2.0)
     }
     fn modes(&self, p: &mut Painter, ui: &mut Ui<Act>, r: Rect) {
         let pal = ui.pal;
@@ -1299,6 +2344,11 @@ impl Sets {
 }
 
 fn main() {
+    // A cópia aberta como administrador faz uma coisa e sai.
+    let all: Vec<String> = std::env::args().skip(1).collect();
+    if all.first().is_some_and(|a| a == boss::DO) {
+        std::process::exit(more::serve(&all[1..]));
+    }
     // Uma janela só.
     let ask = std::env::args_os().nth(1);
     if win::hand_over(Sets::ABOUT.class, ask.as_ref().map(std::path::Path::new)) {
@@ -1314,6 +2364,8 @@ mod tests {
     fn acha_a_pagina_pelo_nome() {
         assert!(named("som") == Some(Page::Sound) && named("Aparência") == Some(Page::Look) && named("inicializacao") == Some(Page::Startup));
         assert!(named("").is_none() && named("xadrez").is_none());
+        assert!(asked("câmera") == Some(Act::Open(Sub::Perm(0))) && asked("tela") == Some(Act::Page(Page::Screen)));
+        assert!(named("Avisos e privacidade") == Some(Page::Toasts) && named("data") == Some(Page::Time) && named("mouse") == Some(Page::Input));
     }
     #[test]
     fn textos() {

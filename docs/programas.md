@@ -156,9 +156,24 @@ PowerShell, Prompt de comando, Git Bash e WSL, os que estiverem instalados, em a
 
 ## Smooth Settings
 
-Os ajustes do Windows que mais se usam: tela, som, rede, aparência, programas instalados, inicialização, energia, mouse, teclado e privacidade. Digitar já procura. O que não é feito aqui tem um atalho para a tela certa do Windows.
+Os ajustes do Windows em treze páginas. Digitar já procura. O que não é feito aqui tem um atalho para a tela certa do Windows ou para o programa do Smooth que cuida daquilo.
 
-Mudar a tela pede confirmação e volta sozinho em 15 segundos. O brilho só aparece em monitores que aceitam ajuste pelo cabo. Desinstalar abre o desinstalador do próprio programa. O que abre com o Windows para todos os usuários só um administrador muda, na tela do Windows.
+| Página | O que dá para mudar |
+|---|---|
+| Tela | resolução, frequência, escala, orientação, HDR e brilho de cada monitor; lado e tela principal, arrastando no desenho; placa de vídeo por programa |
+| Som | saída, entrada e volume |
+| Rede e Bluetooth | ligar e desligar, endereço automático ou fixo, DNS (Cloudflare, Google, Quad9, AdGuard ou outro) e proxy |
+| Aparência | tema, cor de destaque, efeitos e papel de parede |
+| Programas, Inicialização | desinstalar, também os da Microsoft Store; o que abre com o Windows |
+| Energia | tempos, plano e o que fazem os botões e a tampa |
+| Mouse e teclado | velocidade, rolagem, tamanho e cor do ponteiro, repetição, correção ao digitar e reprodução automática |
+| Avisos | quem pode avisar e por quanto tempo |
+| Privacidade | quem pode usar câmera, microfone, localização, contatos, pastas e mais, com a última vez que cada programa usou |
+| Data e região | fuso, hora pela internet, país, formatos e teclados |
+| Acessibilidade | teclas de aderência, filtragem e alternância, os atalhos que as ligam, cursor de texto e barras de rolagem |
+| Sistema | nome do computador, discos, encaixe das janelas e arquivos |
+
+Mudar resolução, orientação ou o uso de várias telas pede confirmação e volta sozinho em 15 segundos. O brilho só aparece em monitores que aceitam ajuste pelo cabo. DNS, endereço fixo, nome do computador e hora pela internet pedem a permissão do Windows. Os programas que não vieram da Microsoft Store têm uma permissão só, para todos juntos: é assim que o Windows faz. Desinstalar um programa comum abre o desinstalador dele. O que abre com o Windows para todos os usuários só um administrador muda, na tela do Windows.
 
 ## Smooth PDF
 
@@ -643,7 +658,7 @@ O teclado de verdade acende na tela enquanto a janela está aberta. Nada é guar
 
 ## Smooth Run
 
-O Executar do Windows, com memória e sugestões. Escreva um programa, uma pasta, uma página ou um comando: ele completa com o que você já abriu, os programas instalados e os arquivos. Nomes antigos continuam valendo, e `notepad`, `regedit` ou `cleanmgr` abrem o Smooth que faz o mesmo. Com o Smooth ajustado, `Win+R` abre ele.
+O Executar do Windows, com memória e sugestões. Escreva um programa, uma pasta, uma página ou um comando: ele completa com o que você já abriu, os programas instalados e os arquivos. Nomes antigos continuam valendo, e `notepad`, `regedit`, `ncpa.cpl` ou `devmgmt.msc` abrem o Smooth que faz o mesmo. Para o console original do Windows, escreva `mmc devmgmt.msc`. Com o Smooth ajustado, `Win+R` abre ele.
 
 | Tecla | O que faz |
 |---|---|

@@ -528,6 +528,12 @@ pub fn open_in(name: &str, p: &Path) {
         CoUninitialize();
     });
 }
+/// Abre uma página do nosso Settings ou, sem ele, a do Windows.
+pub fn settings(page: &str, uri: &str) {
+    if !sibling("Settings").is_some_and(|x| std::process::Command::new(x).arg(page).spawn().is_ok()) {
+        open_in("", Path::new(uri));
+    }
+}
 /// Mostra o arquivo escolhido na pasta dele.
 pub fn reveal(p: &Path) {
     use std::os::windows::process::CommandExt;

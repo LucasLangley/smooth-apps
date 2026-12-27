@@ -67,7 +67,7 @@ pub const TOOLS: [Tool; 47] = [
     (n!("Lixeira"), "shell:recyclebinfolder", '\u{E74D}'),
 ];
 /// O nosso que faz o mesmo que o do Windows, e com que pedido abre.
-const OURS: [(&str, &str, &str); 32] = [
+const OURS: [(&str, &str, &str); 53] = [
     ("notepad", "Notes", ""),
     ("write", "Write", ""),
     ("wordpad", "Write", ""),
@@ -100,6 +100,28 @@ const OURS: [(&str, &str, &str); 32] = [
     ("resmon", "Monitor", ""),
     ("perfmon", "Monitor", "--contadores"),
     ("perfmon /rel", "Manage", "--saude"),
+    ("timedate.cpl", "Settings", "data"),
+    ("intl.cpl", "Settings", "data"),
+    ("ncpa.cpl", "Settings", "rede"),
+    ("mmsys.cpl", "Settings", "som"),
+    ("main.cpl", "Settings", "mouse"),
+    ("powercfg.cpl", "Settings", "energia"),
+    ("appwiz.cpl", "Settings", "programas"),
+    ("sysdm.cpl", "Settings", "sistema"),
+    ("desk.cpl", "Settings", "tela"),
+    ("access.cpl", "Settings", "acessibilidade"),
+    ("ms-settings:", "Settings", ""),
+    // O console do Windows continua a um `mmc` de distância: `mmc devmgmt.msc`.
+    ("devmgmt.msc", "Manage", "--aparelhos"),
+    ("hdwwiz.cpl", "Manage", "--aparelhos"),
+    ("certmgr.msc", "Manage", "--certificados"),
+    ("compmgmt.msc", "Manage", ""),
+    ("taskschd.msc", "Manage", "--tarefas"),
+    ("wf.msc", "Manage", "--firewall"),
+    ("firewall.cpl", "Manage", "--firewall"),
+    ("optionalfeatures", "Manage", "--recursos"),
+    ("control printers", "Manage", "--impressoras"),
+    ("rundll32 sysdm.cpl,editenvironmentvariables", "Manage", "--variaveis"),
 ];
 #[derive(Debug, PartialEq)]
 pub struct Want {
@@ -244,6 +266,11 @@ mod tests {
     #[test]
     fn acha_o_nosso() {
         let f = |s: &str| known(&split(s, |_| false));
+        assert_eq!(f("ncpa.cpl"), Some(("Settings", "rede", true)));
+        assert_eq!(f("rundll32 sysdm.cpl,EditEnvironmentVariables"), Some(("Manage", "--variaveis", true)));
+        assert_eq!(f("control printers"), Some(("Manage", "--impressoras", true)));
+        // O que é do Windows continua com ele, e um pedido próprio também.
+        assert!(f("mmc devmgmt.msc").is_none() && f("control").is_none() && f("ms-settings:about").is_none() && f("rundll32 shell32.dll,Outra").is_none());
         assert_eq!(f("PSR.exe"), Some(("Steps", "", true)));
         assert_eq!(f("perfmon /REL"), Some(("Manage", "--saude", true)));
         // O Monitor de Desempenho é outra coisa, e um pedido que não conhecemos fica com o Windows.

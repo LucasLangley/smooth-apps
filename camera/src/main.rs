@@ -1082,7 +1082,7 @@ impl Program for Camera {
             }
             Act::Privacy => {
                 if !PRETEND {
-                    ops::open_in("", Path::new("ms-settings:privacy-webcam"));
+                    ops::settings("Câmera", "ms-settings:privacy-webcam");
                 }
             }
         }

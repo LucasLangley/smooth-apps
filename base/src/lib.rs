@@ -3,6 +3,7 @@
 pub mod area;
 pub mod art;
 pub mod boot;
+pub mod boss;
 pub mod disc;
 pub mod field;
 pub mod files;

@@ -18,7 +18,6 @@ use windows::Win32::System::Com::*;
 use windows::Win32::System::Power::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemInformation::*;
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -39,7 +38,7 @@ pub fn string(root: HKEY, key: &str, name: &str) -> Option<String> {
         String::from_utf16_lossy(&b[..end]).trim().to_string()
     })
 }
-fn write(root: HKEY, key: &str, name: &str, kind: REG_VALUE_TYPE, b: &[u8]) -> Result<()> {
+pub fn write(root: HKEY, key: &str, name: &str, kind: REG_VALUE_TYPE, b: &[u8]) -> Result<()> {
     if !REAL {
         return Ok(());
     }
@@ -57,7 +56,7 @@ fn open(root: HKEY, key: &str) -> Option<Key> {
     let mut k = HKEY::default();
     unsafe { RegOpenKeyExW(root, &HSTRING::from(key), None, KEY_READ, &mut k) }.is_ok().then_some(Key(k))
 }
-fn subkeys(root: HKEY, key: &str) -> Vec<String> {
+pub fn subkeys(root: HKEY, key: &str) -> Vec<String> {
     let Some(k) = open(root, key) else { return vec![] };
     let mut v = vec![];
     for i in 0.. {
@@ -70,7 +69,7 @@ fn subkeys(root: HKEY, key: &str) -> Vec<String> {
     }
     v
 }
-fn values(root: HKEY, key: &str) -> Vec<(String, Vec<u8>)> {
+pub fn values(root: HKEY, key: &str) -> Vec<(String, Vec<u8>)> {
     let Some(k) = open(root, key) else { return vec![] };
     let mut v = vec![];
     for i in 0.. {
@@ -88,12 +87,12 @@ fn values(root: HKEY, key: &str) -> Vec<(String, Vec<u8>)> {
     }
     v
 }
-fn from_wide(b: &[u16]) -> String {
+pub fn from_wide(b: &[u16]) -> String {
     String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(b.len())])
 }
 
 /// Avisa os programas abertos que algo mudou.
-fn announce(what: &'static str) {
+pub fn announce(what: &'static str) {
     if !REAL {
         return;
     }
@@ -123,6 +122,27 @@ pub enum Flag {
     Suggestions,
     LaunchTracking,
     StorageSense,
+    AutoPlay,
+    Spelling,
+    Correct,
+    Predict,
+    /// Encostar uma janela na borda arruma as outras.
+    Snap,
+    SnapAssist,
+    SnapMenu,
+    SnapBar,
+    Shake,
+    AutoAccent,
+    Titles,
+    ScrollBars,
+    /// Os atalhos dos menus aparecem sublinhados.
+    Cues,
+    /// Ctrl mostra onde está o ponteiro.
+    Sonar,
+    /// O ponteiro some enquanto se escreve.
+    Vanish,
+    /// A roda rola a janela embaixo do ponteiro, e não a da frente.
+    Under,
 }
 struct Place {
     key: &'static str,
@@ -135,6 +155,7 @@ struct Place {
 }
 const THEMES: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize";
 const EXPLORER: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
+const TYPING: &str = r"Software\Microsoft\TabletTip\1.7";
 const CONTENT: &str = r"Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";
 fn place(f: Flag) -> Option<Place> {
     let p = |key, name, on, off, usual, news| Some(Place { key, name, on, off, usual, news });
@@ -151,17 +172,29 @@ fn place(f: Flag) -> Option<Place> {
         Flag::Suggestions => p(CONTENT, "SubscribedContent-338388Enabled", 1, 0, true, ""),
         Flag::LaunchTracking => p(EXPLORER, "Start_TrackProgs", 1, 0, true, ""),
         Flag::StorageSense => p(r"Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy", "01", 1, 0, false, ""),
-        Flag::Animations | Flag::Swap | Flag::Precise => None,
+        // Estes dizem o contrário do nome: 1 é desligado.
+        Flag::AutoPlay => p(r"Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers", "DisableAutoplay", 0, 1, true, ""),
+        Flag::Shake => p(EXPLORER, "DisallowShaking", 0, 1, false, "ShellState"),
+        Flag::ScrollBars => p(r"Control Panel\Accessibility", "DynamicScrollbars", 0, 1, false, "ImmersiveColorSet"),
+        Flag::Spelling => p(TYPING, "EnableSpellchecking", 1, 0, true, ""),
+        Flag::Correct => p(TYPING, "EnableAutocorrection", 1, 0, true, ""),
+        Flag::Predict => p(r"Software\Microsoft\Input\Settings", "EnableHwkbTextPrediction", 1, 0, false, ""),
+        Flag::SnapAssist => p(EXPLORER, "SnapAssist", 1, 0, true, "ShellState"),
+        Flag::SnapMenu => p(EXPLORER, "EnableSnapAssistFlyout", 1, 0, true, "ShellState"),
+        Flag::SnapBar => p(EXPLORER, "EnableSnapBar", 1, 0, true, "ShellState"),
+        Flag::AutoAccent => p(r"Control Panel\Desktop", "AutoColorization", 1, 0, false, ""),
+        Flag::Titles => p(r"Software\Microsoft\Windows\DWM", "ColorPrevalence", 1, 0, false, "ImmersiveColorSet"),
+        Flag::Animations | Flag::Swap | Flag::Precise | Flag::Snap | Flag::Cues | Flag::Sonar | Flag::Vanish | Flag::Under => None,
     }
 }
-fn ask<T: Default>(a: SYSTEM_PARAMETERS_INFO_ACTION) -> T {
+pub fn ask<T: Default>(a: SYSTEM_PARAMETERS_INFO_ACTION) -> T {
     let mut v = T::default();
     unsafe {
         let _ = SystemParametersInfoW(a, 0, Some(&mut v as *mut T as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
     }
     v
 }
-fn tell(a: SYSTEM_PARAMETERS_INFO_ACTION, n: u32, p: Option<*mut core::ffi::c_void>) -> Result<()> {
+pub fn tell(a: SYSTEM_PARAMETERS_INFO_ACTION, n: u32, p: Option<*mut core::ffi::c_void>) -> Result<()> {
     if !REAL {
         return Ok(());
     }
@@ -174,10 +207,18 @@ pub fn is(f: Flag) -> bool {
     match f {
         Flag::Animations => ask::<BOOL>(SPI_GETCLIENTAREAANIMATION).as_bool(),
         Flag::Swap => unsafe { GetSystemMetrics(SM_SWAPBUTTON) != 0 },
+        Flag::Snap => ask::<BOOL>(SPI_GETWINARRANGING).as_bool(),
+        Flag::Cues => ask::<BOOL>(SPI_GETKEYBOARDCUES).as_bool(),
+        Flag::Sonar => ask::<BOOL>(SPI_GETMOUSESONAR).as_bool(),
+        Flag::Vanish => ask::<BOOL>(SPI_GETMOUSEVANISH).as_bool(),
+        Flag::Under => ask::<u32>(SPI_GETMOUSEWHEELROUTING) != 0,
         _ => ask::<[i32; 3]>(SPI_GETMOUSE)[2] != 0,
     }
 }
 pub fn turn(f: Flag, on: bool) -> Result<()> {
+    if f == Flag::AutoAccent {
+        return super::more::auto_accent(on);
+    }
     if let Some(p) = place(f) {
         write(HKEY_CURRENT_USER, p.key, p.name, REG_DWORD, &(if on { p.on } else { p.off }).to_le_bytes())?;
         if !p.news.is_empty() {
@@ -188,6 +229,12 @@ pub fn turn(f: Flag, on: bool) -> Result<()> {
     match f {
         Flag::Animations => tell(SPI_SETCLIENTAREAANIMATION, 0, Some(usize::from(on) as _)),
         Flag::Swap => tell(SPI_SETMOUSEBUTTONSWAP, on.into(), None),
+        Flag::Snap => tell(SPI_SETWINARRANGING, on.into(), None),
+        Flag::Cues => tell(SPI_SETKEYBOARDCUES, 0, Some(usize::from(on) as _)),
+        Flag::Sonar => tell(SPI_SETMOUSESONAR, 0, Some(usize::from(on) as _)),
+        Flag::Vanish => tell(SPI_SETMOUSEVANISH, 0, Some(usize::from(on) as _)),
+        // 0 é a janela da frente, 2 é a que está embaixo do ponteiro.
+        Flag::Under => tell(SPI_SETMOUSEWHEELROUTING, 0, Some(if on { 2usize } else { 0 } as _)),
         _ => {
             let mut v = if on { [6, 10, 1] } else { [0, 0, 0] };
             tell(SPI_SETMOUSE, 0, Some(v.as_mut_ptr() as _))
@@ -207,6 +254,9 @@ pub enum Dial {
     Volume,
     Mic,
     Light(usize),
+    /// O tamanho do ponteiro e a grossura do cursor de texto.
+    Size,
+    Caret,
 }
 /// O menor e o maior valor de cada um.
 pub fn range(d: Dial) -> (f32, f32) {
@@ -215,6 +265,8 @@ pub fn range(d: Dial) -> (f32, f32) {
         Dial::Double => (200.0, 900.0),
         Dial::Delay => (0.0, 3.0),
         Dial::Repeat => (0.0, 31.0),
+        Dial::Size => (1.0, 15.0),
+        Dial::Caret => (1.0, 20.0),
         _ => (0.0, 100.0),
     }
 }
@@ -225,6 +277,8 @@ pub fn dial(d: Dial) -> f32 {
         Dial::Double => unsafe { GetDoubleClickTime() as f32 },
         Dial::Delay => ask::<i32>(SPI_GETKEYBOARDDELAY) as f32,
         Dial::Repeat => ask::<u32>(SPI_GETKEYBOARDSPEED) as f32,
+        Dial::Size => super::more::pointer(),
+        Dial::Caret => ask::<u32>(SPI_GETCARETWIDTH).clamp(1, 20) as f32,
         _ => 0.0,
     }
 }
@@ -236,8 +290,18 @@ pub fn slide(d: Dial, v: f32) -> Result<()> {
         Dial::Double => tell(SPI_SETDOUBLECLICKTIME, n, None),
         Dial::Delay => tell(SPI_SETKEYBOARDDELAY, n, None),
         Dial::Repeat => tell(SPI_SETKEYBOARDSPEED, n, None),
+        Dial::Size => super::more::set_pointer(n),
+        Dial::Caret => tell(SPI_SETCARETWIDTH, 0, Some(n as usize as _)),
         _ => Ok(()),
     }
+}
+
+/// Por quantos segundos um aviso fica na tela.
+pub fn stay() -> u32 {
+    ask::<u32>(SPI_GETMESSAGEDURATION)
+}
+pub fn set_stay(s: u32) -> Result<()> {
+    tell(SPI_SETMESSAGEDURATION, 0, Some(s as usize as _))
 }
 
 // O som.
@@ -338,17 +402,18 @@ pub struct Monitor {
     pub r: (i32, i32, i32, i32),
     pub hz: u32,
     pub main: bool,
-    pub scale: u32,
+    /// Os quartos de volta que a imagem dá: 0 é deitada, 1 é de pé.
+    pub turn: u32,
     /// Cada tamanho com as frequências que aceita, do maior para o menor.
     pub modes: Vec<((u32, u32), Vec<u32>)>,
     pub handle: isize,
 }
-fn mode(dev: &HSTRING, n: ENUM_DISPLAY_SETTINGS_MODE) -> Option<DEVMODEW> {
+pub fn mode(dev: &HSTRING, n: ENUM_DISPLAY_SETTINGS_MODE) -> Option<DEVMODEW> {
     let mut m = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
     unsafe { EnumDisplaySettingsW(dev, n, &mut m) }.as_bool().then_some(m)
 }
-/// O nome que o fabricante gravou em cada monitor.
-fn names() -> Vec<(String, String)> {
+/// Por onde a imagem sai: cada placa com a tela ligada nela.
+pub fn paths() -> Vec<DISPLAYCONFIG_PATH_INFO> {
     unsafe {
         let (mut n, mut m) = (0, 0);
         if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut n, &mut m).is_err() {
@@ -359,18 +424,27 @@ fn names() -> Vec<(String, String)> {
             return vec![];
         }
         p.truncate(n as usize);
-        p.iter()
-            .map(|p| {
-                let mut s = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
-                s.header = DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, size: size_of_val(&s) as u32, adapterId: p.sourceInfo.adapterId, id: p.sourceInfo.id };
-                let mut t = DISPLAYCONFIG_TARGET_DEVICE_NAME::default();
-                t.header = DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, size: size_of_val(&t) as u32, adapterId: p.targetInfo.adapterId, id: p.targetInfo.id };
-                DisplayConfigGetDeviceInfo(&mut s.header);
-                DisplayConfigGetDeviceInfo(&mut t.header);
-                (from_wide(&s.viewGdiDeviceName), from_wide(&t.monitorFriendlyDeviceName))
-            })
-            .collect()
+        p
     }
+}
+/// Como o Windows chama a tela deste caminho: `\\.\DISPLAY1`.
+pub fn device(p: &DISPLAYCONFIG_PATH_INFO) -> String {
+    let mut s = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+    s.header = DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, size: size_of_val(&s) as u32, adapterId: p.sourceInfo.adapterId, id: p.sourceInfo.id };
+    unsafe { DisplayConfigGetDeviceInfo(&mut s.header) };
+    from_wide(&s.viewGdiDeviceName)
+}
+/// O nome que o fabricante gravou em cada monitor.
+fn names() -> Vec<(String, String)> {
+    paths()
+        .iter()
+        .map(|p| {
+            let mut t = DISPLAYCONFIG_TARGET_DEVICE_NAME::default();
+            t.header = DISPLAYCONFIG_DEVICE_INFO_HEADER { r#type: DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, size: size_of_val(&t) as u32, adapterId: p.targetInfo.adapterId, id: p.targetInfo.id };
+            unsafe { DisplayConfigGetDeviceInfo(&mut t.header) };
+            (device(p), from_wide(&t.monitorFriendlyDeviceName))
+        })
+        .collect()
 }
 pub fn monitors() -> Vec<Monitor> {
     let names = names();
@@ -404,22 +478,19 @@ pub fn monitors() -> Vec<Monitor> {
             m.1.sort_by_key(|h| std::cmp::Reverse(*h));
             m.1.dedup();
         }
-        let (mut dpi, mut same) = (96, 0);
         let handle = unsafe { MonitorFromPoint(POINT { x: at.x + 1, y: at.y + 1 }, MONITOR_DEFAULTTONEAREST) };
-        unsafe {
-            let _ = GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &mut dpi, &mut same);
-        }
         let name = names.iter().find(|n| n.0 == dev).map(|n| n.1.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| tr!("Tela {}", v.len() + 1));
-        v.push(Monitor { dev, name, r: (at.x, at.y, now.dmPelsWidth as i32, now.dmPelsHeight as i32), hz: now.dmDisplayFrequency, main: d.StateFlags.contains(DISPLAY_DEVICE_PRIMARY_DEVICE), scale: dpi * 100 / 96, modes, handle: handle.0 as isize });
+        v.push(Monitor { dev, name, r: (at.x, at.y, now.dmPelsWidth as i32, now.dmPelsHeight as i32), hz: now.dmDisplayFrequency, main: d.StateFlags.contains(DISPLAY_DEVICE_PRIMARY_DEVICE), turn: unsafe { now.Anonymous1.Anonymous2.dmDisplayOrientation.0 }, modes, handle: handle.0 as isize });
     }
     v
 }
-/// Muda o tamanho e a frequência. Sem `keep`, a mudança vale até alguém confirmar.
-pub fn set_mode(dev: &str, size: (u32, u32), hz: u32, keep: bool) -> bool {
+/// Muda o tamanho, a frequência e o lado. Sem `keep`, a mudança vale até alguém confirmar.
+pub fn set_mode(dev: &str, size: (u32, u32), hz: u32, turn: u32, keep: bool) -> bool {
     if !REAL {
         return true;
     }
-    let m = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, dmPelsWidth: size.0, dmPelsHeight: size.1, dmDisplayFrequency: hz, dmFields: DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY, ..Default::default() };
+    let mut m = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, dmPelsWidth: size.0, dmPelsHeight: size.1, dmDisplayFrequency: hz, dmFields: DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY | DM_DISPLAYORIENTATION, ..Default::default() };
+    m.Anonymous1.Anonymous2.dmDisplayOrientation = DEVMODE_DISPLAY_ORIENTATION(turn);
     unsafe { ChangeDisplaySettingsExW(&HSTRING::from(dev), Some(&m), None, if keep { CDS_UPDATEREGISTRY } else { CDS_TYPE(0) }, None) == DISP_CHANGE_SUCCESSFUL }
 }
 /// Volta ao que estava guardado.
@@ -467,7 +538,7 @@ const VIDEO_IDLE: GUID = GUID::from_u128(0x3c0bc021_c8a8_4e07_a973_6b14cbcb2b7e)
 const SLEEP: GUID = GUID::from_u128(0x238c9fa8_0aad_41ed_83f4_97be242c8f20);
 const SLEEP_IDLE: GUID = GUID::from_u128(0x29f6c1db_86da_48c5_9fdb_f2b67b1f44da);
 
-fn scheme() -> Option<GUID> {
+pub fn scheme() -> Option<GUID> {
     unsafe {
         let mut p = std::ptr::null_mut();
         PowerGetActiveScheme(None, &mut p).ok().ok()?;
@@ -543,6 +614,14 @@ pub struct Net {
     pub dns: String,
     pub mbps: u64,
     pub mac: String,
+    /// Como o Windows acha esta placa: o código dela e o número.
+    pub id: String,
+    pub index: u32,
+    pub mask: String,
+    /// O roteador escolhe o endereço.
+    pub auto: bool,
+    /// O DNS escolhido à mão; vazio quando é o do roteador.
+    pub own: String,
 }
 fn address(s: &SOCKET_ADDRESS) -> Option<String> {
     unsafe {
@@ -578,7 +657,14 @@ pub fn nets() -> Vec<Net> {
             let gate = std::iter::successors(a.FirstGatewayAddress.as_ref(), |u| u.Next.as_ref()).find_map(|u| address(&u.Address));
             let dns: Vec<String> = std::iter::successors(a.FirstDnsServerAddress.as_ref(), |u| u.Next.as_ref()).filter_map(|u| address(&u.Address)).collect();
             let mac: Vec<String> = a.PhysicalAddress[..(a.PhysicalAddressLength as usize).min(8)].iter().map(|b| format!("{b:02X}")).collect();
+            let id = a.AdapterName.to_string().unwrap_or_default();
+            let bits = std::iter::successors(a.FirstUnicastAddress.as_ref(), |u| u.Next.as_ref()).find(|u| address(&u.Address).is_some()).map_or(0, |u| u.OnLinkPrefixLength);
             v.push(Net {
+                own: string(HKEY_LOCAL_MACHINE, &format!(r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\{id}"), "NameServer").unwrap_or_default(),
+                id,
+                index: a.Anonymous1.Anonymous.IfIndex,
+                mask: super::more::mask(bits),
+                auto: a.Anonymous2.Flags & IP_ADAPTER_DHCP_ENABLED != 0,
                 name: a.FriendlyName.to_string().unwrap_or_default(),
                 what: a.Description.to_string().unwrap_or_default(),
                 wifi: a.IfType == IF_TYPE_IEEE80211,
@@ -641,6 +727,18 @@ pub fn paired() -> Vec<(String, bool)> {
 
 // Programas.
 
+/// Os comuns e os da Microsoft Store, juntos.
+pub fn every() -> Vec<App> {
+    let mut v = apps();
+    for a in super::who::store() {
+        // Alguns se registram dos dois jeitos; o comum traz o desinstalador certo.
+        if !v.iter().any(|b| b.name == a.name) {
+            v.push(a);
+        }
+    }
+    v.sort_by_key(|a| a.name.to_lowercase());
+    v
+}
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct App {
     pub name: String,
@@ -862,11 +960,15 @@ mod tests {
             slide(d, v).unwrap();
             assert_eq!(v, dial(d), "{d:?}");
         }
-        for f in [Flag::Animations, Flag::Swap] {
+        for f in [Flag::Animations, Flag::Swap, Flag::Snap, Flag::Cues, Flag::Sonar, Flag::Vanish, Flag::Under] {
             let v = is(f);
             turn(f, v).unwrap();
             assert_eq!(v, is(f), "{f:?}");
         }
+        let (v, c) = (stay(), dial(Dial::Caret));
+        set_stay(v).unwrap();
+        slide(Dial::Caret, c).unwrap();
+        assert_eq!((stay(), dial(Dial::Caret)), (v, c));
         let v = idle(false, false).unwrap();
         set_idle(false, false, v).unwrap();
         assert_eq!(idle(false, false), Some(v));

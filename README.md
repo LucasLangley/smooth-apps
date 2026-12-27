@@ -15,7 +15,7 @@ Eles falam português e inglês, conforme a língua do Windows.
 | **Smooth Notes**: bloco de notas com abas | **Smooth Clock**: relógio, alarme, timer e cronômetro |
 | **Smooth Snip**: captura, risca, lê o texto e grava a tela | **Smooth Play**: música e vídeo |
 | **Smooth Voice**: grava o microfone ou o computador | **Smooth Paint**: desenho e edição de imagem |
-| **Smooth Terminal**: PowerShell, CMD, Git Bash e WSL | **Smooth Settings**: os ajustes mais usados do Windows |
+| **Smooth Terminal**: PowerShell, CMD, Git Bash e WSL | **Smooth Settings**: os ajustes do Windows, da tela às permissões dos programas |
 | **Smooth PDF**: lê, procura, marca e imprime | **Smooth Find**: acha qualquer arquivo enquanto se digita |
 | **Smooth Disk**: o que ocupa espaço, em blocos | **Smooth Emoji**: emojis e símbolos |
 | **Smooth Zones**: janelas arrumadas em zonas | **Smooth Send**: troca arquivos com o celular pelo Wi-Fi |
