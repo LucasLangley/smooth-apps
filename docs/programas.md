@@ -24,7 +24,10 @@ O instalador faz pastas, discos e `Win+E` abrirem nele; a Lixeira, o Painel de C
 | Ctrl+1, Ctrl+2 | grade, lista |
 | Ctrl+F, Esc | ir para a busca, limpar |
 | Ctrl+L, Alt+D, F4, clique no caminho | escrever o caminho; Tab completa |
+| Ctrl+Z, Ctrl+Y | desfazer e refazer copiar, mover, renomear, criar e apagar |
 | F5 | ler a pasta de novo |
+
+Um `.zip` abre por dentro, como uma pasta. O menu do botão direito compacta e extrai. Zip com senha, 7z e rar ainda não abrem aqui.
 
 **Mais opções do Windows**, no menu do botão direito, mostra o menu completo do Windows, com o que os outros programas acrescentam, no mesmo vidro.
 
@@ -108,6 +111,8 @@ Captura a tela, risca por cima, esconde, recorta, lê o texto da imagem e copia.
 | Ctrl+T | copia o texto que aparece na imagem |
 | Ctrl+Z, Ctrl+Y | desfaz, refaz |
 
+Também **grava em vídeo** a tela inteira, uma área ou uma janela, com o som do computador e o microfone se você quiser. O vídeo sai em MP4.
+
 ## Smooth Play
 
 Música e vídeo, nos formatos que o Windows sabe tocar.
@@ -147,3 +152,66 @@ PowerShell, Prompt de comando, Git Bash e WSL, os que estiverem instalados, em a
 Os ajustes do Windows que mais se usam: tela, som, rede, aparência, programas instalados, inicialização, energia, mouse, teclado e privacidade. Digitar já procura. O que não é feito aqui tem um atalho para a tela certa do Windows.
 
 Mudar a tela pede confirmação e volta sozinho em 15 segundos. O brilho só aparece em monitores que aceitam ajuste pelo cabo. Desinstalar abre o desinstalador do próprio programa. O que abre com o Windows para todos os usuários só um administrador muda, na tela do Windows.
+
+## Smooth PDF
+
+Lê PDF, procura, copia o texto, marca com cor e imprime. As marcas são gravadas no próprio PDF e aparecem em outros leitores. PDF com senha abre, mas não recebe marcas.
+
+| Tecla | O que faz |
+|---|---|
+| Ctrl+F, F3, Shift+F3 | procurar, próximo, anterior |
+| Ctrl+G | ir para uma página |
+| Ctrl+roda, Ctrl++, Ctrl+- | aproximar e afastar |
+| Ctrl+0, Ctrl+1 | ajustar à janela, tamanho real |
+| Ctrl+C, Ctrl+A | copiar o texto, marcar tudo |
+| Ctrl+S, Ctrl+Shift+S | salvar, salvar uma cópia |
+| Ctrl+P | imprimir |
+
+## Smooth Find
+
+Lê os nomes de todos os arquivos dos discos e acha enquanto você digita. A lista fica só na memória deste programa.
+
+| Tecla | O que faz |
+|---|---|
+| ↑, ↓, Enter | escolher, abrir |
+| Ctrl+Enter | mostrar na pasta |
+| Ctrl+C, Ctrl+Shift+C | copiar o arquivo, copiar o caminho |
+| Alt+Enter | propriedades |
+
+## Smooth Disk
+
+Mostra em blocos o que ocupa espaço num disco ou numa pasta. Clicar entra, Backspace sobe, F5 lê de novo. O que você separar vai para a Lixeira só quando mandar.
+
+## Smooth Emoji
+
+Emojis e símbolos, com busca em português. Escolher escreve onde você estava escrevendo; Ctrl+C só copia. O `Win+.` continua com o Windows.
+
+## Smooth Zones
+
+Segure Shift ao arrastar uma janela e solte numa zona. Também guarda arrumações inteiras. Só funciona com ele aberto; ele pode ficar perto do relógio e abrir junto com o Windows.
+
+| Tecla | O que faz |
+|---|---|
+| Ctrl+Alt+Win+1 a 9 | manda a janela da frente para a zona |
+| Ctrl+Alt+Win+setas | passa para a zona ao lado |
+| Ctrl+Alt+Win+F1 a F9 | aplica uma arrumação guardada |
+
+## Smooth Send
+
+Troca arquivos e textos com o celular pelo Wi-Fi, sem nuvem e sem instalar nada nele: o celular lê o código da tela e abre uma página que mora no seu computador. Cada aparelho precisa ser aceito por você. O que chega vai para `Downloads\Recebidos do celular`.
+
+Os dados andam **sem criptografia** dentro da rede; use só em Wi-Fi de confiança. Na primeira vez o Windows pode perguntar se o programa pode usar a rede.
+
+## Smooth Desk
+
+A área de trabalho com o vidro do Smooth, sobre o seu papel de parede. Os ícones do Windows ficam só escondidos: nada sai do lugar, e eles voltam quando o programa fecha, até se ele travar. Na primeira vez cada ícone fica onde você já tinha posto. Cobre só a tela principal.
+
+Para sair: botão direito num espaço vazio, **Voltar para a área do Windows**. Para abrir sempre: **Exibir → Abrir junto com o Windows**.
+
+| Tecla | O que faz |
+|---|---|
+| setas, letras | escolher |
+| Enter, F2, Del | abrir, renomear, mandar para a Lixeira |
+| Ctrl+C, Ctrl+X, Ctrl+V | copiar, recortar, colar |
+| Ctrl+Z, Ctrl+Y | desfazer, refazer |
+| Ctrl+Shift+N, F5 | nova pasta, atualizar |

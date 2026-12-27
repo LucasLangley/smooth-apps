@@ -37,6 +37,13 @@ $apps = @(
     @{ Name = 'Smooth Paint'; About = 'Desenho e edição de imagem'; Types = 'png jpg jpeg bmp' }
     @{ Name = 'Smooth Terminal'; About = 'Terminal' }
     @{ Name = 'Smooth Settings'; About = 'Configurações do Windows' }
+    @{ Name = 'Smooth PDF'; About = 'Leitor de PDF'; Types = 'pdf' }
+    @{ Name = 'Smooth Find'; About = 'Busca de arquivos no computador todo' }
+    @{ Name = 'Smooth Disk'; About = 'O que ocupa espaço no disco' }
+    @{ Name = 'Smooth Emoji'; About = 'Emojis e símbolos' }
+    @{ Name = 'Smooth Zones'; About = 'Janelas arrumadas em zonas' }
+    @{ Name = 'Smooth Send'; About = 'Troca arquivos com o celular pelo Wi-Fi' }
+    @{ Name = 'Smooth Desk'; About = 'Área de trabalho' }
 )
 
 # CreateSubKey abre a chave que já existe; New-Item -Force apagaria o que outros programas puseram nela.
@@ -125,6 +132,8 @@ function Clear-Dialog {
 $open = @(Get-Process -Name 'Smooth *' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (Split-Path $_.Path) -eq $Destino })
 if ($open) {
     Write-Host "Feche antes: $((($open | ForEach-Object Name) | Sort-Object -Unique) -join ', ')"
+    if ($open | Where-Object Name -eq 'Smooth Zones') { Write-Host 'O Smooth Zones sai pelo botão direito no ícone dele, perto do relógio.' }
+    if ($open | Where-Object Name -eq 'Smooth Desk') { Write-Host 'O Smooth Desk sai pelo botão direito num espaço vazio da área de trabalho, em "Voltar para a área do Windows".' }
     exit 1
 }
 
@@ -139,6 +148,8 @@ if ($Remover) {
     $user.DeleteSubKeyTree("$Chave\Smooth Apps", $false)
     $user.DeleteSubKeyTree("$Chave\Microsoft\Windows\CurrentVersion\Uninstall\Smooth Apps", $false)
     foreach ($a in $apps) {
+        # Quem abria junto com o Windows deixa de abrir.
+        if ([string](Get-Value "$Chave\Microsoft\Windows\CurrentVersion\Run" $a.Name) -like "*$Destino\*") { Remove-Value "$Chave\Microsoft\Windows\CurrentVersion\Run" $a.Name }
         Remove-Item (Join-Path $Atalhos "$($a.Name).lnk"), (Join-Path $Destino "$($a.Name).exe") -Force -ErrorAction SilentlyContinue
     }
     Remove-Item (Join-Path $Destino 'instalar.ps1') -Force -ErrorAction SilentlyContinue
@@ -193,7 +204,7 @@ if (-not $SemPastas) { Set-Folders (Join-Path $Destino 'Smooth Files.exe') }
 
 $gone = "$Chave\Microsoft\Windows\CurrentVersion\Uninstall\Smooth Apps"
 Set-Value $gone 'DisplayName' 'Smooth Apps'
-Set-Value $gone 'DisplayVersion' '1.1.0'
+Set-Value $gone 'DisplayVersion' '1.2.0'
 Set-Value $gone 'DisplayIcon' (Join-Path $Destino 'Smooth Files.exe')
 Set-Value $gone 'InstallLocation' $Destino
 Set-Value $gone 'UninstallString' "powershell.exe -ExecutionPolicy Bypass -File `"$(Join-Path $Destino 'instalar.ps1')`" -Remover"
