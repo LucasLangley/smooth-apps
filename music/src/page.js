@@ -152,6 +152,7 @@
     }
     const at = fix && fix.sel === sel ? fix.at : sel, now = `${at} ${q.repeatMode} ${q.shuffleEnabled}`;
     was.at = at;
+    aim();
     if (now !== was.now) { was.now = now; post({ k: 'at', at: at == null ? -1 : at, rep: q.repeatMode === 'ALL' ? 1 : q.repeatMode === 'ONE' ? 2 : 0, mix: q.shuffleEnabled ? 1 : 0 }); }
     like();
   };
@@ -169,12 +170,19 @@
     if (now !== was.like) { was.like = now; post({ k: 'like', v, on: on ? 1 : 0 }); }
   };
   // Música ou clipe: aperta o botão da página, que sabe trocar de um para o outro no mesmo ponto.
+  // Vale o que toca de verdade: apertado antes de a fila chegar, o botão muda e o clipe continua.
   let film = null, tried = '', look = '';
   const aim = () => {
-    const av = $('ytmusic-av-toggle'), v = current(); if (film === null || !av || !v || tried === v) return;
-    if ((av.playbackMode === 'OMV_PREFERRED') === film) return;
-    tried = v;
-    const b = av.querySelector(film ? '.video-button' : '.song-button'); if (b) b.click();
+    const v = current(); if (film === null || !v || v !== begun) return;
+    if (isFilm() === film) { tried = ''; return; }
+    const all = ids(raw(was.at) || {}), key = v + film + all.length;
+    if (tried === key || !all.includes(v)) return;
+    const av = $('ytmusic-av-toggle'), press = b => { const e = av.querySelector(b ? '.video-button' : '.song-button'); if (e) e.click(); };
+    if (!av) return;
+    tried = key;
+    // O botão já está no lado certo, mas toca o outro: vai e volta.
+    if (all.length > 1 && (av.playbackMode === 'OMV_PREFERRED') === film) press(!film);
+    press(film);
   };
   const quality = () => {
     const a = api(); if (!a || !a.setPlaybackQualityRange) return;
