@@ -93,6 +93,31 @@ fn translated(p: &Path, a: u32) -> Option<String> {
     Some(s)
 }
 
+/// As pastas da pessoa que o Windows mostra com outro nome, já com os dois lados: onde estão e como se chamam na tela.
+pub fn known() -> &'static [(PathBuf, String)] {
+    static ALL: std::sync::OnceLock<Vec<(PathBuf, String)>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| {
+        [&FOLDERID_Desktop, &FOLDERID_Documents, &FOLDERID_Downloads, &FOLDERID_Pictures, &FOLDERID_Music, &FOLDERID_Videos, &FOLDERID_Screenshots, &FOLDERID_CameraRoll, &FOLDERID_SavedPictures, &FOLDERID_AppCaptures]
+            .into_iter()
+            .filter_map(|id| {
+                let p = unsafe { SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None) }.ok()?;
+                let path = PathBuf::from(unsafe { p.to_hstring() }.to_os_string());
+                unsafe { CoTaskMemFree(Some(p.0 as _)) };
+                let e = one(&path)?;
+                Some((path, e.alias?))
+            })
+            .collect()
+    })
+}
+/// O nome na tela de uma pasta com este nome no disco. O caminho só é montado quando há chance de ser uma das conhecidas.
+pub fn known_as(name: &str, path: impl FnOnce() -> PathBuf) -> Option<&'static str> {
+    if !known().iter().any(|(p, _)| p.file_name().is_some_and(|n| n == name)) {
+        return None;
+    }
+    let path = path();
+    known().iter().find(|(p, _)| *p == path).map(|x| x.1.as_str())
+}
+
 /// O segundo valor diz se é um link para outro lugar.
 fn entry(d: &std::fs::DirEntry) -> Option<(Entry, bool)> {
     let e = make(d.path(), d.metadata().ok()?)?;

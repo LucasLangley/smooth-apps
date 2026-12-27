@@ -143,7 +143,10 @@ fn main_kind(k: &[u64; 8]) -> Kind {
 }
 fn name_of(t: &Tree, a: At) -> String {
     match a {
-        At::Dir(d) => t.dirs[d as usize].name.to_string(),
+        At::Dir(d) => {
+            let n = &t.dirs[d as usize].name;
+            files::known_as(n, || t.path(a)).map_or_else(|| n.to_string(), str::to_string)
+        }
         At::File(d, f) => t.dirs[d as usize].files[f as usize].name.to_string(),
         At::Small(d) => match t.dirs[d as usize].small.0 {
             1 => "1 arquivo pequeno".into(),
@@ -578,7 +581,7 @@ impl Disk {
             v.push(t.dirs[*v.last().unwrap() as usize].up);
         }
         v.reverse();
-        let long = |i: u32| (p.measure(&t.dirs[i as usize].name, 13.0, 650).ceil() + 20.0).min(240.0);
+        let long = |i: u32| (p.measure(&name_of(t, At::Dir(i)), 13.0, 650).ceil() + 20.0).min(240.0);
         let size = files::size(t.dirs[self.here as usize].size);
         let own = p.measure(&size, 13.0, 500) + 14.0;
         let room = a.w - 38.0 - own;
@@ -596,7 +599,7 @@ impl Disk {
             let last = n + 1 == v.len();
             let w = long(*i).min((a.right() - own - x).max(20.0));
             let r = rect(x, BAR + 1.0, w, 30.0);
-            p.text(&t.dirs[*i as usize].name, r.inset(9.0, 0.0), style(13.0, if last { 650 } else { 500 }, if last { pal.text } else { pal.dim }, Align::Left));
+            p.text(&name_of(t, At::Dir(*i)), r.inset(9.0, 0.0), style(13.0, if last { 650 } else { 500 }, if last { pal.text } else { pal.dim }, Align::Left));
             if !last {
                 ui.hit(r, Act::Crumb(*i));
             }

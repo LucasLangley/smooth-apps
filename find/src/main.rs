@@ -83,10 +83,20 @@ fn thousands(n: usize) -> String {
 /// A pasta em que está, sem repetir o caminho até a pasta da pessoa.
 fn whereabouts(p: &Path, home: &Path) -> String {
     let d = p.parent().unwrap_or(p);
-    let v = |d: &Path| d.components().filter(|c| !matches!(c, Component::RootDir)).map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join(" › ");
+    let one = |d: &Path| {
+        let n = d.file_name().unwrap_or_default().to_string_lossy();
+        files::known_as(&n, || d.into()).map_or_else(|| n.to_string(), str::to_string)
+    };
+    // Do fim para o começo: cada pedaço precisa do caminho até ele para saber como o Windows o chama.
+    let v = |skip: usize| {
+        let n = d.components().filter(|c| !matches!(c, Component::RootDir)).count();
+        let mut v: Vec<String> = d.ancestors().take(n - skip).map(|a| if a.file_name().is_some() { one(a) } else { a.to_string_lossy().trim_end_matches('\\').to_string() }).collect();
+        v.reverse();
+        v.join(" › ")
+    };
     match d.strip_prefix(home) {
-        Ok(r) if !home.as_os_str().is_empty() => if r.as_os_str().is_empty() { "Pasta do usuário".into() } else { v(r) },
-        _ => v(d),
+        Ok(r) if !home.as_os_str().is_empty() => if r.as_os_str().is_empty() { "Pasta do usuário".into() } else { v(home.components().filter(|c| !matches!(c, Component::RootDir)).count()) },
+        _ => v(0),
     }
 }
 /// Os trechos do nome que combinam com as palavras, contados em letras.
@@ -144,7 +154,7 @@ impl Finder {
                 let m = std::fs::symlink_metadata(&l.f.path).ok();
                 l.e = Some(Entry {
                     name: l.f.name.clone(),
-                    alias: None,
+                    alias: l.f.alias.clone(),
                     path: l.f.path.clone(),
                     dir: l.f.dir,
                     size: m.as_ref().map_or(0, |m| m.file_size()),
@@ -303,9 +313,10 @@ impl Program for Finder {
             let right = rect(w - 152.0, r.y, 130.0, r.h);
             let room = right.x - 58.0 - 12.0;
             // O pedaço que combina fica mais forte.
-            let on = marks(&l.f.name, &self.words);
+            let shown = l.f.alias.as_ref().unwrap_or(&l.f.name);
+            let on = marks(shown, &self.words);
             let (mut x, mut from) = (58.0, 0);
-            let c: Vec<char> = l.f.name.chars().collect();
+            let c: Vec<char> = shown.chars().collect();
             while from < c.len() && x < 58.0 + room {
                 let to = (from..c.len()).find(|j| on[*j] != on[from]).unwrap_or(c.len());
                 let s: String = c[from..to].iter().collect();

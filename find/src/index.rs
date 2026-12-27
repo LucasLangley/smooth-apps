@@ -63,6 +63,8 @@ impl Kind {
 pub struct Found {
     pub path: PathBuf,
     pub name: String,
+    /// Como o Windows mostra a pasta, quando não é pelo nome do disco.
+    pub alias: Option<String>,
     pub dir: bool,
     pub score: i32,
     pub time: u32,
@@ -143,6 +145,19 @@ impl Index {
     /// As palavras valem em qualquer parte do caminho, mas ao menos uma tem de estar no nome.
     /// `stop` desiste no meio: a pessoa já digitou outra letra.
     pub fn search(&self, query: &str, kind: Kind, stop: &(dyn Fn() -> bool + Sync)) -> Option<Answer> {
+        self.search_as(query, kind, smooth_base::files::known(), stop)
+    }
+    /// `known`: as pastas que também atendem por outro nome.
+    fn search_as(&self, query: &str, kind: Kind, known: &[(PathBuf, String)], stop: &(dyn Fn() -> bool + Sync)) -> Option<Answer> {
+        let ends: Vec<(String, &(PathBuf, String))> = known.iter().filter_map(|k| Some((plain(&k.0.file_name()?.to_string_lossy()), k))).collect();
+        let mut also: HashMap<u32, &str> = HashMap::new();
+        for (i, n) in self.dirs.iter().enumerate().filter(|(_, n)| !n.gone()) {
+            for (_, k) in ends.iter().filter(|e| e.0.as_bytes() == self.low(n)) {
+                if self.dir(i as u32) == k.0 {
+                    also.insert(i as u32, &k.1);
+                }
+            }
+        }
         let whole = plain(query.trim());
         let words: Vec<&[u8]> = whole.split_whitespace().take(16).map(str::as_bytes).collect();
         let want = (1u32 << words.len()) - 1;
@@ -152,6 +167,9 @@ impl Index {
         const GONE: u32 = 1 << 31;
         let mut own = vec![0u32; self.dirs.len()];
         split(&self.dirs, &mut own, |n| if n.gone() { GONE } else { mask(self.low(n)) | if junk(self.low(n)) { JUNK } else { 0 } });
+        for (i, a) in &also {
+            own[*i as usize] |= mask(plain(a).as_bytes());
+        }
         let mut all = own.clone();
         for (i, d) in self.dirs.iter().enumerate() {
             if d.up as usize != i {
@@ -182,7 +200,13 @@ impl Index {
         let mut total = 0;
         if matches!(kind, Kind::All | Kind::Dir) {
             for (i, n) in self.dirs.iter().enumerate().filter(|(i, n)| n.up as usize != *i) {
-                if let Some(s) = judge(n, own[i], all[n.up as usize], true) {
+                let mut s = judge(n, own[i], all[n.up as usize], true);
+                if let (Some(s), Some(a), false) = (&mut s, also.get(&(i as u32)), words.is_empty()) {
+                    // Vale o nome que combinar melhor.
+                    let low = plain(a);
+                    *s += (points(low.as_bytes(), &whole, &words, mask(low.as_bytes())) - points(self.low(n), &whole, &words, own[i])).max(0);
+                }
+                if let Some(s) = s {
                     total += 1;
                     best.push((s, true, i as u32));
                 }
@@ -233,7 +257,7 @@ impl Index {
             .map(|(score, dir, i)| {
                 let n = if dir { &self.dirs[i as usize] } else { &self.files[i as usize] };
                 let name = self.name(n).to_string();
-                Found { path: self.dir(n.up).join(&name), name, dir, score, time: n.time }
+                Found { path: self.dir(n.up).join(&name), alias: also.get(&i).filter(|_| dir).map(|a| a.to_string()), name, dir, score, time: n.time }
             })
             .collect();
         Some(Answer { all, total })
@@ -525,6 +549,12 @@ mod tests {
         let f = &x.search("planta", Kind::All, NO).unwrap().all[0];
         assert_eq!(f.path, d.join("Projetos/Casa/planta.pdf"));
         assert!(x.search("a", Kind::All, &|| true).is_none());
+        // A pasta que o Windows traduz vale pelos dois nomes, e o que há nela também.
+        let known = [(d.join("Projetos"), "Meus Planos".to_string())];
+        let v = |q: &str| x.search_as(q, Kind::All, &known, NO).unwrap().all;
+        assert_eq!((v("planos")[0].name.as_str(), v("planos")[0].alias.as_deref()), ("Projetos", Some("Meus Planos")));
+        assert_eq!(v("projetos")[0].alias.as_deref(), Some("Meus Planos"));
+        assert_eq!(v("planos planta")[0].name, "planta.pdf");
         std::fs::remove_dir_all(d).unwrap();
     }
     #[test]
