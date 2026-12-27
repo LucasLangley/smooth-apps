@@ -574,6 +574,29 @@ Um conta-gotas para a tela toda, com uma lupa que mostra ponto por ponto. A cor 
 | Ctrl+C, Ctrl+V | copiar, colar uma cor |
 | Esc | cancelar, fechar |
 
+## Smooth Steps
+
+Grava os passos de uma tarefa, para ensinar alguém a fazer igual. A cada clique ele fotografa a janela, marca o lugar e escreve a frase: "Clique no botão “Salvar”, na janela “Ajustes”". Depois é só acertar o que quiser e salvar:
+
+- **Página da web**: um arquivo só, que abre em qualquer navegador sem internet.
+- **PDF**: em folhas A4, com texto que se procura e se copia.
+- **Passos**: um arquivo `.passos`, para abrir e mudar depois.
+- **Imagens**: numeradas, numa pasta.
+
+O que você digita não é guardado: ele só anota que algo foi digitado, e os atalhos como Ctrl+C. Mas a imagem mostra o que está na tela. Para esconder um pedaço, use **Tampar** e arraste por cima: a cor cobre a imagem de verdade, não dá para tirar depois no arquivo salvo.
+
+Enquanto grava, fica na tela só uma pílula com a contagem, a pausa e o fim, e ela não sai nas imagens. A gravação para sozinha em 300 passos. Os cliques em programas abertos como administrador não são vistos, porque o Windows não deixa. `Smooth Steps.exe --agora` já abre gravando.
+
+| Tecla | O que faz |
+|---|---|
+| Setas, Enter | trocar de passo, escrever a frase |
+| Enter, na frase | confirmar e ir para a do próximo |
+| Shift+Enter | outra linha |
+| Ctrl+Cima, Ctrl+Baixo, Del | mudar de lugar, apagar o passo |
+| Ctrl+C | copiar a imagem |
+| Ctrl+Z, Ctrl+Y | desfazer, refazer |
+| Ctrl+S, Ctrl+O | salvar, abrir |
+
 ## Smooth Fonts
 
 Mostra as fontes instaladas, cada uma na própria letra, com o texto e o tamanho que você escolher. Procura por nome e separa com serifa, sem serifa, de largura fixa e as suas. A página de cada família tem os estilos, vários tamanhos e os dados do arquivo.
@@ -698,9 +721,9 @@ Quem otimiza e verifica é a ferramenta do próprio Windows, com o andamento na 
 
 ## Smooth Manage
 
-O Gerenciamento do Computador num lugar só: informações do sistema, discos, eventos, atualizações, recursos do Windows, serviços, tarefas agendadas, drivers, aparelhos, impressoras, conexões, firewall, pastas da rede, hosts, contas, senhas guardadas, certificados e variáveis de ambiente.
+O Gerenciamento do Computador num lugar só: informações do sistema, discos, eventos, confiabilidade, atualizações, recursos do Windows, serviços, tarefas agendadas, drivers, aparelhos, impressoras, conexões, firewall, pastas da rede, hosts, contas, senhas guardadas, certificados e variáveis de ambiente.
 
-Tudo tem busca, ordem por coluna e um botão para salvar a lista. Ele liga, desliga e reinicia serviços, desativa aparelhos, cancela impressões e edita o arquivo hosts e as variáveis. Liga e desliga partes do Windows, como o Hyper-V e a Área Restrita. Mostra para onde o Windows guardou senhas, apaga e guarda novas para outros computadores da rede, mas nunca mostra uma senha. O que precisa de administrador é pedido na hora, uma ação por vez. Abra direto numa página com `Smooth Manage.exe --servicos`, `--eventos`, `--pc` e assim por diante.
+Tudo tem busca, ordem por coluna e um botão para salvar a lista. Ele liga, desliga e reinicia serviços, desativa aparelhos, cancela impressões e edita o arquivo hosts e as variáveis. Liga e desliga partes do Windows, como o Hyper-V e a Área Restrita. Mostra para onde o Windows guardou senhas, apaga e guarda novas para outros computadores da rede, mas nunca mostra uma senha. A página Confiabilidade junta, dia a dia, o que travou, falhou, foi instalado ou atualizado nos últimos 30 dias, com a causa em palavras simples. O que precisa de administrador é pedido na hora, uma ação por vez. Abra direto numa página com `Smooth Manage.exe --servicos`, `--eventos`, `--saude`, `--pc` e assim por diante.
 
 | Tecla | O que faz |
 |---|---|

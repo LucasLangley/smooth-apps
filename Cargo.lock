@@ -755,6 +755,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-steps"
+version = "1.5.0"
+dependencies = [
+ "smooth-base",
+ "smooth-compose",
+ "smooth-motion",
+ "smooth-shapes",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
 name = "smooth-sticky"
 version = "1.5.0"
 dependencies = [

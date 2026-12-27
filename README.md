@@ -35,7 +35,7 @@ Eles falam português e inglês, conforme a língua do Windows.
 | **Smooth Run**: o Executar, com memória e sugestões | **Smooth Store**: acha, instala e atualiza programas |
 | **Smooth Backup**: cópias das pastas, com versões | **Smooth Clean**: limpeza do disco |
 | **Smooth Drives**: saúde dos discos, otimizar e verificar | **Smooth Manage**: serviços, eventos, aparelhos, tarefas e mais |
-| **Smooth Registry**: editor do Registro, com desfazer |  |
+| **Smooth Registry**: editor do Registro, com desfazer | **Smooth Steps**: grava os passos de uma tarefa, com imagens |
 
 O **Smooth Look** (prévia com a barra de espaço), o **Smooth Rename** (renomear vários de uma vez) e o **Smooth Info** (Propriedades e Abrir com) trabalham dentro dos outros.
 
@@ -110,7 +110,7 @@ powershell -ExecutionPolicy Bypass -File .\empacotar.ps1
 
 O segundo comando compila tudo e deixa os programas e o instalador em `dist`. Fora do `--release`, os programas só fingem mexer na área de transferência e nos ajustes do Windows.
 
-Cada programa tem a sua pasta (`photos`, `tasks`, `calc`, `notes`, `clock`, `snip`, `play`, `voice`, `paint`, `term`, `sets`, `pdf`, `find`, `disk`, `emoji`, `zones`, `send`, `desk`, `clip`, `pass`, `mail`, `cal`, `write`, `people`, `compare`, `remap`, `mixer`, `saver`, `resize`, `net`, `camera`, `scan`, `weather`, `speak`, `sticky`, `todo`, `board`, `color`, `fonts`, `lens`, `keys`, `run`, `store`, `backup`, `clean`, `drives`, `manage`, `reg`, `info`, `look`, `rename` e `update`), o Smooth Files é a raiz e `base` é o que todos têm em comum. `zip` lê e cria arquivos zip, `ask` pede ao Smooth Files uma escolha de arquivo e `dialog` é a biblioteca que os outros programas carregam.
+Cada programa tem a sua pasta (`photos`, `tasks`, `calc`, `notes`, `clock`, `snip`, `play`, `voice`, `paint`, `term`, `sets`, `pdf`, `find`, `disk`, `emoji`, `zones`, `send`, `desk`, `clip`, `pass`, `mail`, `cal`, `write`, `people`, `compare`, `remap`, `mixer`, `saver`, `resize`, `net`, `camera`, `scan`, `weather`, `speak`, `sticky`, `todo`, `board`, `color`, `steps`, `fonts`, `lens`, `keys`, `run`, `store`, `backup`, `clean`, `drives`, `manage`, `reg`, `info`, `look`, `rename` e `update`), o Smooth Files é a raiz e `base` é o que todos têm em comum. `zip` lê e cria arquivos zip, `ask` pede ao Smooth Files uma escolha de arquivo e `dialog` é a biblioteca que os outros programas carregam.
 
 ## Licença e créditos
 

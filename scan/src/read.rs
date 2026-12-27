@@ -6,13 +6,7 @@ use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
 use windows::Storage::Streams::DataWriter;
 
-/// Uma palavra e onde ela está: x, y, largura e altura, de 0 a 1 na página.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Word {
-    pub text: String,
-    pub r: [f32; 4],
-}
-pub type Lines = Vec<Vec<Word>>;
+pub use crate::paper::{Lines, Word};
 /// Letras maiores que isto não ajudam o leitor, só demoram.
 const LONG: u32 = 3600;
 

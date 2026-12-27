@@ -17,7 +17,7 @@ macro_rules! n {
         || tr!($s)
     };
 }
-pub const TOOLS: [Tool; 45] = [
+pub const TOOLS: [Tool; 47] = [
     (n!("Prompt de Comando"), "cmd", '\u{E756}'),
     (n!("PowerShell"), "powershell", '\u{E756}'),
     (n!("Bloco de notas"), "notepad", '\u{E70F}'),
@@ -27,6 +27,7 @@ pub const TOOLS: [Tool; 45] = [
     (n!("Editor do Registro"), "regedit", '\u{E8F1}'),
     (n!("Serviços"), "services.msc", '\u{E9F5}'),
     (n!("Visualizador de Eventos"), "eventvwr", '\u{E7BA}'),
+    (n!("Monitor de Confiabilidade"), "perfmon /rel", '\u{E95E}'),
     (n!("Informações do sistema"), "msinfo32", '\u{E977}'),
     (n!("Variáveis de ambiente"), "rundll32 sysdm.cpl,EditEnvironmentVariables", '\u{E943}'),
     (n!("Gerenciador de Dispositivos"), "devmgmt.msc", '\u{E772}'),
@@ -56,6 +57,7 @@ pub const TOOLS: [Tool; 45] = [
     (n!("Teclado Virtual"), "osk", '\u{E765}'),
     (n!("Lupa"), "magnify", '\u{E8A3}'),
     (n!("Mapa de Caracteres"), "charmap", '\u{E8D2}'),
+    (n!("Gravador de passos"), "psr", '\u{E7C8}'),
     (n!("Área de trabalho remota"), "mstsc", '\u{E8AF}'),
     (n!("Configurações"), "ms-settings:", '\u{E713}'),
     (n!("Pasta de inicialização"), "shell:startup", '\u{E8B7}'),
@@ -65,7 +67,7 @@ pub const TOOLS: [Tool; 45] = [
     (n!("Lixeira"), "shell:recyclebinfolder", '\u{E74D}'),
 ];
 /// O nosso que faz o mesmo que o do Windows, e com que pedido abre.
-const OURS: [(&str, &str, &str); 28] = [
+const OURS: [(&str, &str, &str); 30] = [
     ("notepad", "Notes", ""),
     ("write", "Write", ""),
     ("wordpad", "Write", ""),
@@ -94,6 +96,8 @@ const OURS: [(&str, &str, &str); 28] = [
     ("dfrgui", "Drives", ""),
     ("wfs", "Scan", ""),
     ("fontview", "Fonts", ""),
+    ("psr", "Steps", ""),
+    ("perfmon /rel", "Manage", "--saude"),
 ];
 #[derive(Debug, PartialEq)]
 pub struct Want {
@@ -129,11 +133,14 @@ pub fn split(s: &str, there: impl Fn(&str) -> bool) -> Want {
     let (a, b) = s.split_once(' ').unwrap_or((s, ""));
     make(a, b)
 }
-/// O nosso programa para este nome, se ele estiver instalado.
-pub fn ours(file: &str) -> Option<(&'static str, &'static str)> {
-    let f = file.to_lowercase();
+/// O nosso programa para este pedido. Uma ferramenta do Windows com um pedido próprio, como `perfmon /rel`, vem antes
+/// da mesma ferramenta sozinha. `true`: o pedido já foi entendido inteiro.
+fn known(w: &Want) -> Option<(&'static str, &'static str, bool)> {
+    let f = w.file.to_lowercase();
     let f = f.strip_suffix(".exe").unwrap_or(&f);
-    OURS.iter().find(|o| o.0 == f && sibling(o.1).is_some()).map(|o| (o.1, o.2))
+    let all = format!("{f} {}", w.args.to_lowercase());
+    let find = |s: &str| OURS.iter().find(|o| o.0 == s);
+    find(&all).map(|o| (o.1, o.2, true)).or_else(|| find(f).map(|o| (o.1, o.2, w.args.is_empty())))
 }
 /// Abre. `boss`: com a permissão do administrador.
 pub fn run(h: HWND, s: &str, boss: bool) -> std::result::Result<(), String> {
@@ -152,9 +159,9 @@ pub fn run(h: HWND, s: &str, boss: bool) -> std::result::Result<(), String> {
     }
     let mut verb = if boss { w!("runas") } else { PCWSTR::null() };
     let (mut file, mut args) = (w.file.clone(), w.args.clone());
-    if let Some((n, more)) = ours(&w.file) {
+    if let Some((n, more, whole)) = known(&w).filter(|o| sibling(o.0).is_some()) {
         // O pedido de um programa nosso não é igual ao do Windows, salvo o arquivo a abrir.
-        if let Some(x) = sibling(n).filter(|_| w.args.is_empty() || matches!(n, "Notes" | "Write" | "Paint" | "Files")) {
+        if let Some(x) = sibling(n).filter(|_| whole || matches!(n, "Notes" | "Write" | "Paint" | "Files")) {
             file = x.to_string_lossy().into_owned();
             args = if more.is_empty() { args } else { more.into() };
             verb = if boss && n != "Files" { verb } else { PCWSTR::null() };
@@ -231,6 +238,16 @@ mod tests {
         assert_eq!(f("rundll32 sysdm.cpl,EditEnvironmentVariables"), is("rundll32", "sysdm.cpl,EditEnvironmentVariables"));
         assert_eq!(f(""), is("", ""));
         assert_eq!(f("\""), is("", ""));
+    }
+    #[test]
+    fn acha_o_nosso() {
+        let f = |s: &str| known(&split(s, |_| false));
+        assert_eq!(f("PSR.exe"), Some(("Steps", "", true)));
+        assert_eq!(f("perfmon /REL"), Some(("Manage", "--saude", true)));
+        // O Monitor de Desempenho é outra coisa, e um pedido que não conhecemos fica com o Windows.
+        assert_eq!(f("perfmon"), None);
+        assert_eq!(f("ping exemplo.com"), Some(("Net", "--resposta", false)));
+        assert_eq!(f("ping"), Some(("Net", "--resposta", true)));
     }
     #[test]
     fn completa_caminhos() {

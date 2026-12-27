@@ -4,6 +4,7 @@ mod bed;
 mod deck;
 mod frame;
 mod out;
+mod paper;
 mod page;
 mod raw;
 mod read;

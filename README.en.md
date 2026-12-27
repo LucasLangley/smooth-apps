@@ -35,7 +35,7 @@ They speak Portuguese and English, following the language of Windows.
 | **Smooth Run**: the Run window, with memory and suggestions | **Smooth Store**: finds, installs and updates programs |
 | **Smooth Backup**: folder backups, with versions | **Smooth Clean**: disk cleanup |
 | **Smooth Drives**: drive health, optimizing and checking | **Smooth Manage**: services, events, devices, tasks and more |
-| **Smooth Registry**: a Registry editor, with undo |  |
+| **Smooth Registry**: a Registry editor, with undo | **Smooth Steps**: records the steps of a task, with pictures |
 
 ## Install
 
