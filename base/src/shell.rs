@@ -52,6 +52,8 @@ pub struct About {
 pub trait Program: Sized + 'static {
     type Act: Copy + PartialEq + 'static;
     const ABOUT: About;
+    /// Sem moldura nem fundo: só o que o programa desenha, sobre o que estiver atrás.
+    const BARE: bool = false;
     fn new(d: &mut Desk<Self>) -> Result<Self>;
     /// Desenha a janela toda e diz onde se pode clicar.
     fn draw(&mut self, p: &mut Painter, ui: &mut Ui<Self::Act>);
@@ -370,10 +372,12 @@ struct Parts<A> {
     dim: SpriteVisual,
     tip: Layer,
 }
-fn parts<A: Copy + PartialEq>(gfx: &Rc<Gfx>, root: &ContainerVisual, t: &Theme, k: f32) -> Result<Parts<A>> {
+fn parts<A: Copy + PartialEq>(gfx: &Rc<Gfx>, root: &ContainerVisual, t: &Theme, k: f32, bare: bool) -> Result<Parts<A>> {
     let c = &gfx.compositor;
     root.Children()?.RemoveAll()?;
-    ground(gfx, root, t)?;
+    if !bare {
+        ground(gfx, root, t)?;
+    }
     let full = || -> Result<ContainerVisual> {
         let v = c.CreateContainerVisual()?;
         v.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
@@ -440,7 +444,7 @@ impl<P: Program> Desk<P> {
         root.SetRelativeSizeAdjustment(Vector2 { X: 1.0, Y: 1.0 })?;
         target.SetRoot(&root)?;
         let k = win::scale(hwnd);
-        let q = parts(&gfx, &root, &theme, k)?;
+        let q = parts(&gfx, &root, &theme, k, P::BARE)?;
         let mut d = Desk {
             hwnd,
             gfx,
@@ -493,6 +497,9 @@ impl<P: Program> Desk<P> {
         Ok(d)
     }
     fn frame(&self) {
+        if P::BARE {
+            return;
+        }
         let p = &self.theme.pal;
         let c = p.solid.mix(if p.dark { Color::WHITE } else { Color::BLACK }, 0.14);
         let q = |v: f32| (v * 255.0) as u32;
@@ -600,7 +607,14 @@ impl<P: Program> Desk<P> {
         let mut ui = Ui { pal, size: self.size, bar: rect(0.0, 0.0, 0.0, 0.0), caret: None, hits: vec![] };
         let full = win::is_full();
         self.face.layer.paint(w, h, k, |p| {
-            if self.panel {
+            if P::BARE {
+                if let Some(s) = &self.note {
+                    let r = rect(0.0, h - 78.0, w, 42.0).center(p.measure(s, 13.5, 550) + 40.0, 42.0);
+                    p.fill(r, 21.0, pal.solid.alpha(0.9));
+                    p.stroke(r, 21.0, 1.0, pal.line);
+                    p.text(s, r, style(13.5, 550, pal.text, Align::Center));
+                }
+            } else if self.panel {
                 ui.bar = rect(PAD, 11.0, w - PAD * 2.0, 34.0);
             } else if !full {
                 let mut x = w - PAD - 34.0;
@@ -819,7 +833,7 @@ impl<P: Program> Desk<P> {
         self.menu = None;
         let ask = self.ask.take();
         (self.over, self.pressed) = (None, None);
-        let q = parts(&self.gfx, &self.root, &self.theme, self.k)?;
+        let q = parts(&self.gfx, &self.root, &self.theme, self.k, P::BARE)?;
         (self.back, self.mid, self.front, self.face, self.inner) = (q.back, q.mid, q.front, q.face, q.inner);
         self.hidden = false;
         (self.hold, self.clip, self.scroller, self.rail) = (q.hold, q.clip, q.scroller, q.rail);
@@ -851,7 +865,7 @@ impl<P: Program> Host<P> {
     fn save(&mut self) {
         let Some(dir) = folder(P::ABOUT.folder) else { return };
         // Maximizada ou em tela cheia, continua valendo o tamanho de antes.
-        if !self.d.max && !win::is_full() {
+        if !self.d.max && !win::is_full() && !P::BARE {
             self.d.saved.insert("largura".into(), format!("{:.0}", self.d.size.0));
             self.d.saved.insert("altura".into(), format!("{:.0}", self.d.size.1));
         }

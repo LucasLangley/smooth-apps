@@ -3,7 +3,6 @@
 #![windows_subsystem = "windows"]
 mod app;
 mod page;
-mod sheet;
 mod target;
 
 use smooth_base::{art, field, files, halo, ops, theme, win};

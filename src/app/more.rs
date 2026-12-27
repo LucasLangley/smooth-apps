@@ -1,7 +1,7 @@
 //! Os menus de tamanho qualquer: o completo do Windows e o dos tipos de arquivo.
 use super::*;
 use smooth_base::native::{self, Shell};
-use crate::sheet::{Row as Line, Sheet};
+use smooth_base::sheet::{Row as Line, Sheet};
 
 pub(super) enum Deck {
     /// Cada nível é um menu do Windows; o de fora não tem nome.

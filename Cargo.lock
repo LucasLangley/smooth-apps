@@ -142,6 +142,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-desk"
+version = "0.1.0"
+dependencies = [
+ "smooth-base",
+ "smooth-compose",
+ "smooth-motion",
+ "smooth-shapes",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
 name = "smooth-dialog"
 version = "0.1.0"
 dependencies = [

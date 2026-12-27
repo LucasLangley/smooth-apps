@@ -82,6 +82,9 @@ thread_local! {
     static PUMP: Cell<fn()> = const { Cell::new(|| {}) };
     static MIN: Cell<(f32, f32)> = const { Cell::new((780.0, 480.0)) };
     /// Em tela cheia: onde a janela estava, e o estilo dela.
+    /// É o chão da tela, e se agora está por cima, com a área de trabalho à mostra.
+    static FLOOR: Cell<bool> = const { Cell::new(false) };
+    static RAISED: Cell<bool> = const { Cell::new(false) };
     static FULL: Cell<Option<(WINDOWPLACEMENT, RECT, isize)>> = const { Cell::new(None) };
     /// Lugares clicáveis dentro da faixa de arrastar, e o botão de maximizar.
     static SPOTS: RefCell<Vec<RECT>> = const { RefCell::new(vec![]) };
@@ -211,7 +214,7 @@ unsafe fn hit(h: HWND, l: LPARAM) -> u32 {
         let _ = ScreenToClient(h, &mut p);
         let mut c = RECT::default();
         let _ = GetClientRect(h, &mut c);
-        if is_full() {
+        if is_full() || FLOOR.get() {
             return HTCLIENT;
         }
         if inside(&MAX.get(), p.x, p.y) {
@@ -376,6 +379,13 @@ unsafe fn message(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             WM_SIZE => {
                 if w.0 as u32 != SIZE_MINIMIZED {
                     push(Ev::Size(x & 0xffff, y & 0xffff));
+                }
+            }
+            WM_WINDOWPOSCHANGING if FLOOR.get() && !cfg!(debug_assertions) => {
+                // Clicar nela não a põe por cima dos programas.
+                let p = &mut *(l.0 as *mut WINDOWPOS);
+                if !p.flags.contains(SWP_NOZORDER) && !RAISED.get() {
+                    p.hwndInsertAfter = HWND_BOTTOM;
                 }
             }
             WM_GETMINMAXINFO => {
@@ -590,6 +600,41 @@ pub fn create(kind: Kind) -> Result<HWND> {
         // Faz o Windows recalcular a moldura já sem a barra de título dele.
         SetWindowPos(h, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)?;
         Ok(h)
+    }
+}
+/// A área livre da tela principal.
+pub fn main_area() -> RECT {
+    unsafe { area_of(MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY)).0 }
+}
+/// Faz da janela o chão da tela: sem moldura, embaixo de todas as outras, em `r`.
+pub fn floor(h: HWND, r: RECT) {
+    unsafe {
+        FLOOR.set(true);
+        SetWindowLongPtrW(h, GWL_STYLE, GetWindowLongPtrW(h, GWL_STYLE) & !(WS_OVERLAPPEDWINDOW.0 as isize) | WS_POPUP.0 as isize);
+        SetWindowLongPtrW(h, GWL_EXSTYLE, GetWindowLongPtrW(h, GWL_EXSTYLE) | WS_EX_TOOLWINDOW.0 as isize);
+        let _ = DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_DONOTROUND as *const _ as _, 4);
+        let _ = DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, &DWMWA_COLOR_NONE as *const _ as _, 4);
+        // Cobrir a tela não a torna um programa em tela cheia.
+        let _ = SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
+        let keep = if cfg!(debug_assertions) { SWP_NOZORDER | SWP_NOMOVE | SWP_NOSIZE } else { Default::default() };
+        let _ = SetWindowPos(h, Some(HWND_BOTTOM), r.left, r.top, r.right - r.left, r.bottom - r.top, keep | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+}
+/// "Mostrar a área de trabalho" traz a do Windows para cima de tudo; o chão vai junto, logo acima
+/// de `desk`. Com `None`, volta para o fundo.
+pub fn raise(h: HWND, desk: Option<HWND>) {
+    if RAISED.replace(desk.is_some()) || desk.is_some() {
+        unsafe {
+            let at = match desk {
+                Some(d) => match GetWindow(d, GW_HWNDPREV) {
+                    Ok(p) if p == h => return,
+                    Ok(p) => p,
+                    Err(_) => HWND_TOP,
+                },
+                None => HWND_BOTTOM,
+            };
+            let _ = SetWindowPos(h, Some(at), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
     }
 }
 pub fn frame(h: HWND, dark: bool, rim: u32) {

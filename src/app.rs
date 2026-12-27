@@ -9,7 +9,7 @@ use smooth_base::field::text_field;
 use crate::page::{style, Art, Look, Page};
 use crate::theme::{self, Theme};
 use smooth_base::ground::ground;
-use crate::sheet::Sheet;
+use smooth_base::sheet::Sheet;
 use crate::win::{self, Ev};
 use smooth_compose::parts::{glide as slide, Caret};
 use smooth_compose::{Align, Bitmap, Gfx, Layer, Painter};

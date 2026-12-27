@@ -112,7 +112,15 @@ impl Shell {
     /// `more`: também o que o Windows só mostra com Shift apertado.
     pub fn open(h: HWND, v: &[PathBuf], more: bool) -> Result<Shell> {
         unsafe {
-            let c: IContextMenu = crate::ops::array(v)?.BindToHandler(None, &BHID_SFUIObject)?;
+            Shell::with(h, crate::ops::array(v)?.BindToHandler(None, &BHID_SFUIObject)?, more)
+        }
+    }
+    /// O menu do fundo da área de trabalho, com o que os outros programas põem nele.
+    pub fn desk(h: HWND) -> Result<Shell> {
+        unsafe { Shell::with(h, SHGetDesktopFolder()?.CreateViewObject(h)?, false) }
+    }
+    fn with(h: HWND, c: IContextMenu, more: bool) -> Result<Shell> {
+        unsafe {
             let s = Shell { c, menu: CreatePopupMenu()?, h };
             s.c.QueryContextMenu(s.menu, 0, 1, 0x7fff, if more { CMF_EXTENDEDVERBS } else { CMF_NORMAL }).ok()?;
             Ok(s)

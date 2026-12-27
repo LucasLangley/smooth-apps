@@ -1,7 +1,7 @@
 //! Um menu de vidro com quantos itens vierem: rola quando não cabe, leva ícones de outros programas
 //! e tem itens que se abrem em outro menu.
-use smooth_base::halo::Halo;
-use smooth_base::style;
+use crate::halo::Halo;
+use crate::style;
 use smooth_compose::parts::glide;
 use smooth_compose::{Align, Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_motion::{Motion, Spring};
