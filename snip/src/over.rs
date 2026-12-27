@@ -153,11 +153,18 @@ fn hex(s: &Shot, x: i32, y: i32) -> String {
     format!("#{:02X}{:02X}{:02X}", c[2], c[1], c[0])
 }
 
-/// `film`: a escolha é para um vídeo.
-pub fn pick(gfx: &Rc<Gfx>, s: &Shot, look: Look, film: bool) -> Option<Picked> {
-    run(gfx, s, look, film).ok().flatten()
+#[derive(Clone, Copy, PartialEq)]
+#[allow(dead_code)] // O Conta-gotas usa este arquivo só para as cores.
+pub enum How {
+    Shot,
+    Film,
+    /// Só a cor de um ponto.
+    Color,
 }
-fn run(gfx: &Rc<Gfx>, s: &Shot, look: Look, film: bool) -> Result<Option<Picked>> {
+pub fn pick(gfx: &Rc<Gfx>, s: &Shot, look: Look, how: How) -> Option<Picked> {
+    run(gfx, s, look, how).ok().flatten()
+}
+fn run(gfx: &Rc<Gfx>, s: &Shot, look: Look, how: How) -> Result<Option<Picked>> {
     unsafe {
         let hi: HINSTANCE = GetModuleHandleW(None)?.into();
         let class = w!("SmoothSnipVeil");
@@ -166,12 +173,12 @@ fn run(gfx: &Rc<Gfx>, s: &Shot, look: Look, film: bool) -> Result<Option<Picked>
         let (w, h) = (s.img.w as i32, s.img.h as i32);
         let top = if cfg!(debug_assertions) { WINDOW_EX_STYLE(0) } else { WS_EX_TOPMOST };
         let hwnd = CreateWindowExW(top | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP, class, w!("Captura de tela"), WS_POPUP, s.x, s.y, w, h, None, None, Some(hi), None)?;
-        let r = veil(gfx, s, look, film, hwnd);
+        let r = veil(gfx, s, look, how, hwnd);
         let _ = DestroyWindow(hwnd);
         r
     }
 }
-unsafe fn veil(gfx: &Rc<Gfx>, s: &Shot, look: Look, film: bool, hwnd: HWND) -> Result<Option<Picked>> {
+unsafe fn veil(gfx: &Rc<Gfx>, s: &Shot, look: Look, how: How, hwnd: HWND) -> Result<Option<Picked>> {
     let c = &gfx.compositor;
     let target = c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(hwnd, false)?;
     let root = c.CreateContainerVisual()?;
@@ -199,7 +206,10 @@ unsafe fn veil(gfx: &Rc<Gfx>, s: &Shot, look: Look, film: bool, hwnd: HWND) -> R
     }
     v.lens.visual.SetOpacity(0.0)?;
     v.size.visual.SetOpacity(0.0)?;
-    let text = if film {
+    let (film, drop) = (how == How::Film, how == How::Color);
+    let text = if drop {
+        tr!("Clique para pegar a cor   ·   Setas: andar um ponto   ·   Esc: sair")
+    } else if film {
         tr!("O que gravar? Arraste uma área ou clique numa janela   ·   Enter: tela inteira   ·   Esc: sair")
     } else {
         tr!("Arraste uma área ou clique numa janela   ·   Enter: tela inteira   ·   C: copiar a cor   ·   Esc: sair")
@@ -223,7 +233,9 @@ unsafe fn veil(gfx: &Rc<Gfx>, s: &Shot, look: Look, film: bool, hwnd: HWND) -> R
     let mut told = v.dodge(at, wide, m);
     v.hint.visual.SetOffset(Vector3 { X: told.0, Y: told.1, Z: 0.0 })?;
     let mut hover = f(under(at).0);
-    v.frame(hover, None, m)?;
+    if !drop {
+        v.frame(hover, None, m)?;
+    }
     if cfg!(debug_assertions) {
         let _ = ShowWindow(hwnd, SW_SHOWNA);
     } else {
@@ -234,11 +246,15 @@ unsafe fn veil(gfx: &Rc<Gfx>, s: &Shot, look: Look, film: bool, hwnd: HWND) -> R
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
         let _ = SetFocus(Some(hwnd));
-        for (i, key) in [VK_ESCAPE, VK_RETURN, VK_SPACE, VK_C].into_iter().enumerate().filter(|x| x.1 != VK_C || !film) {
-            let _ = RegisterHotKey(Some(hwnd), i as i32 + 1, MOD_NOREPEAT, key.0 as u32);
+        for (i, key) in [VK_ESCAPE, VK_RETURN, VK_SPACE, VK_C, VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN].into_iter().enumerate().filter(|x| (x.1 != VK_C || !film) && (x.0 < 4 || drop)) {
+            let _ = RegisterHotKey(Some(hwnd), i as i32 + 1, if i < 4 { MOD_NOREPEAT } else { HOT_KEY_MODIFIERS(0) }, key.0 as u32);
         }
     }
-    fade(&v.dim, Some(0.0), 0.5, v.look.motion.popover(), Duration::ZERO)?;
+    if !drop {
+        fade(&v.dim, Some(0.0), 0.5, v.look.motion.popover(), Duration::ZERO)?;
+    } else {
+        v.look(s, at.0, at.1, m)?;
+    }
     let mut from: Option<(i32, i32)> = None;
     let mut drawn: Option<RECT> = None;
     let mut msg = MSG::default();
@@ -262,7 +278,8 @@ unsafe fn veil(gfx: &Rc<Gfx>, s: &Shot, look: Look, film: bool, hwnd: HWND) -> R
                         told = to;
                         smooth_compose::parts::glide(&v.hint.visual, to.0, to.1, on)?;
                     }
-                    if let Some(a) = from.filter(|a| drawn.is_some() || (a.0 - at.0).abs() + (a.1 - at.1).abs() > 5) {
+                    if drop {
+                    } else if let Some(a) = from.filter(|a| drawn.is_some() || (a.0 - at.0).abs() + (a.1 - at.1).abs() > 5) {
                         let r = RECT { left: a.0.min(at.0), top: a.1.min(at.1), right: a.0.max(at.0) + 1, bottom: a.1.max(at.1) + 1 };
                         v.frame(f(r), None, m)?;
                         if drawn.replace(r).is_none() {
@@ -284,6 +301,9 @@ unsafe fn veil(gfx: &Rc<Gfx>, s: &Shot, look: Look, film: bool, hwnd: HWND) -> R
                     if from.take().is_none() {
                         continue;
                     }
+                    if drop {
+                        return Ok(Some(Picked::Color(hex(s, x, y))));
+                    }
                     return Ok(match drawn {
                         Some(r) if r.right - r.left > 3 && r.bottom - r.top > 3 => Some(Picked::Area(r)),
                         Some(_) => None,
@@ -295,6 +315,17 @@ unsafe fn veil(gfx: &Rc<Gfx>, s: &Shot, look: Look, film: bool, hwnd: HWND) -> R
                 }
                 Ev::Key(n) => match VIRTUAL_KEY(n) {
                     VK_ESCAPE => return Ok(None),
+                    VK_RETURN | VK_SPACE if drop => return Ok(Some(Picked::Color(hex(s, at.0, at.1)))),
+                    // Um ponto de cada vez, para a mão que não é tão firme.
+                    a @ (VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) if drop => {
+                        let to = |v: i32, less, more, end: i32| (v + (a == more) as i32 - (a == less) as i32).clamp(0, end - 1);
+                        at = (to(at.0, VK_LEFT, VK_RIGHT, w as i32), to(at.1, VK_UP, VK_DOWN, h as i32));
+                        if cfg!(debug_assertions) {
+                            v.look(s, at.0, at.1, f(screen(at)))?;
+                        } else {
+                            let _ = SetCursorPos(s.x + at.0, s.y + at.1);
+                        }
+                    }
                     VK_RETURN | VK_SPACE => return Ok(Some(Picked::Area(screen(at)))),
                     VK_C if !film => return Ok(Some(Picked::Color(hex(s, at.0, at.1)))),
                     _ => {}

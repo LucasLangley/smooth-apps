@@ -207,7 +207,7 @@ impl Snip {
             return self.record(d, shot, look);
         }
         d.modal(
-            move |_| match over::pick(&gfx, &shot, look, false) {
+            move |_| match over::pick(&gfx, &shot, look, over::How::Shot) {
                 Some(Picked::Area(r) | Picked::Window(r, _)) => (shot.img.crop(r.left, r.top, r.right - r.left, r.bottom - r.top), None),
                 Some(Picked::Color(c)) => (None, Some(c)),
                 None => (None, None),
@@ -242,7 +242,7 @@ impl Snip {
         let (computer, mic, fps) = (self.computer, self.mic, self.fps);
         d.modal(
             move |_| {
-                let (r, w) = match over::pick(&gfx, &shot, look, true) {
+                let (r, w) = match over::pick(&gfx, &shot, look, over::How::Film) {
                     Some(Picked::Area(r)) => (r, None),
                     Some(Picked::Window(r, h)) => (r, Some(h)),
                     _ => return Ok(None),
