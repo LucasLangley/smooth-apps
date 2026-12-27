@@ -796,7 +796,7 @@ impl Program for Ground {
         vec![("tamanho", self.size.to_string()), ("sozinho", (self.auto as u8).to_string())]
     }
     fn closing(&mut self, _d: &mut Desk<Self>) -> bool {
-        if !self.leave && win::held(VK_MENU) {
+        if !self.leave && !win::leaving() && win::held(VK_MENU) {
             real::shut();
             return false;
         }

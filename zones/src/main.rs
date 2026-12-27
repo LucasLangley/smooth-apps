@@ -290,7 +290,7 @@ impl Program for Zones {
     }
     fn closing(&mut self, d: &mut Desk<Self>) -> bool {
         // Fechar a janela só a esconde: os atalhos continuam valendo.
-        if cfg!(debug_assertions) || self.ears.is_none() {
+        if cfg!(debug_assertions) || win::leaving() || self.ears.is_none() {
             return true;
         }
         win::hide(d.hwnd);

@@ -67,12 +67,15 @@ pub enum Ev {
 }
 
 pub const WAKE: u32 = WM_APP + 1;
+/// O atualizador pede que o programa feche de verdade, e não só esconda a janela.
+pub const LEAVE: u32 = WM_APP + 40;
 pub const CHANGED: u32 = WM_APP + 2;
 const TRAY: u32 = WM_APP + 3;
 /// Altura da faixa que arrasta a janela, sem escala.
 pub const CAPTION: f32 = 56.0;
 
 thread_local! {
+    static LEAVING: Cell<bool> = const { Cell::new(false) };
     static DROPPED: RefCell<Vec<PathBuf>> = const { RefCell::new(vec![]) };
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
     static WATCHED: Cell<bool> = const { Cell::new(false) };
@@ -126,6 +129,10 @@ fn push(e: Ev) {
 }
 pub fn next() -> Option<Ev> {
     QUEUE.with_borrow_mut(|q| q.pop_front())
+}
+/// Se quem mandou fechar foi o atualizador.
+pub fn leaving() -> bool {
+    LEAVING.get()
 }
 /// Diz à moldura onde há botões dentro da faixa de arrastar.
 pub fn spots(all: Vec<RECT>, max: RECT) {
@@ -433,6 +440,10 @@ unsafe fn message(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             }
             WM_HOTKEY => push(Ev::Hot(w.0)),
             WM_CLOSE => push(Ev::Closing),
+            LEAVE => {
+                LEAVING.set(true);
+                push(Ev::Closing);
+            }
             WM_DESTROY => PostQuitMessage(0),
             _ => return DefWindowProcW(h, m, w, l),
         }

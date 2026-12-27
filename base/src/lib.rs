@@ -10,6 +10,8 @@ pub mod item;
 pub mod halo;
 pub mod menu;
 pub mod native;
+pub mod net;
+pub mod news;
 pub mod ops;
 pub mod pic;
 pub mod pick;

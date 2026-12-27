@@ -61,6 +61,8 @@ enum Msg {
     Again(PathBuf, Vec<Entry>),
     Found(u64, Vec<Entry>, bool),
     Drives(Vec<Drive>),
+    /// Há uma versão nova dos programas.
+    News(String),
     Art(Picture),
     Done(Wish, Option<u32>, &'static str, Result<Told>),
     /// Um trabalho nosso acabou.
@@ -96,6 +98,7 @@ enum Act {
     Swap(bool),
     /// Parar o trabalho em andamento.
     Halt,
+    Update,
 }
 #[derive(Clone)]
 struct Hit {
@@ -280,6 +283,8 @@ pub struct App {
     mouse: Option<(f32, f32)>,
 
     places: Vec<Place>,
+    /// A versão nova dos programas, se houver.
+    news: Option<String>,
     drives: Vec<Drive>,
     path: PathBuf,
     all: Vec<Entry>,
@@ -444,6 +449,7 @@ impl App {
             mouse: None,
             path: PathBuf::new(),
             drives: vec![],
+            news: None,
             all: vec![],
             failed: None,
             zip: None,
@@ -498,6 +504,9 @@ impl App {
         let spot = chosen.map(|c| Spot { path: start.clone(), scroll: 0.0, chosen: Some(c) });
         a.go(start, How::Aside, Trail::New, spot);
         a.look_drives();
+        if a.pick.is_none() {
+            a.look_news();
+        }
         work::sweep();
         a.layout(None)?;
         unsafe {
@@ -657,6 +666,7 @@ impl App {
         let short = tall > h;
         let name = self.pick.as_ref().map_or("Arquivos".to_string(), |p| p.req.title.clone());
         let picking = self.pick.is_some();
+        let news = self.news.clone();
         self.ch.side.paint(SIDE, h, k, |p| {
             p.icon('\u{E8B7}', rect(18.0, 16.0, 24.0, 24.0), 16.0, pal.accent);
             p.text(&name, rect(48.0, 16.0, 118.0, 24.0), style(15.0, 650, pal.text, Align::Left));
@@ -694,6 +704,14 @@ impl App {
                 } else {
                     y += 38.0;
                 }
+            }
+            // No pé da barra, se sobrar lugar.
+            let r = rect(PAD, h - PAD - 36.0, SIDE - PAD * 2.0, 36.0);
+            if let Some(v) = news.filter(|_| !picking && y < r.y) {
+                p.fill(r, 11.0, pal.accent.alpha(0.16));
+                p.icon('\u{E896}', rect(r.x + 10.0, r.y + 8.0, 20.0, 20.0), 14.0, pal.accent);
+                p.text(&format!("Versão {v}"), rect(r.x + 40.0, r.y + 7.0, r.w - 48.0, 22.0), style(13.0, 600, pal.accent, Align::Left));
+                hit(r, Act::Update);
             }
         })?;
         match chosen {
@@ -1227,6 +1245,11 @@ impl App {
                 let _ = ShowWindow(self.hwnd, if self.max { SW_RESTORE } else { SW_MAXIMIZE });
             },
             Act::Way => self.write_way()?,
+            Act::Update => {
+                if let Some(x) = std::env::current_exe().ok().map(|e| e.with_file_name("Smooth Update.exe")).filter(|x| x.is_file()) {
+                    let _ = std::process::Command::new(x).spawn();
+                }
+            }
             Act::NewFolder => self.act_on(Do::NewFolder, vec![])?,
             // Os campos agem já ao apertar.
             Act::Name => {}
@@ -1298,6 +1321,18 @@ impl App {
             post(h);
         });
     }
+    /// Pergunta se há versão nova, no máximo uma vez por dia, e só se a pessoa não desligou.
+    fn look_news(&self) {
+        let (tx, h) = (self.tx.clone(), self.hwnd.0 as isize);
+        std::thread::spawn(move || {
+            // O aviso não disputa com a abertura da janela.
+            std::thread::sleep(Duration::from_secs(3));
+            if let Some(v) = smooth_base::news::whisper() {
+                let _ = tx.send(Msg::News(v));
+                post(h);
+            }
+        });
+    }
     fn look_drives(&self) {
         let (tx, h) = (self.tx.clone(), self.hwnd.0 as isize);
         std::thread::spawn(move || {
@@ -1353,6 +1388,10 @@ impl App {
                     }
                     self.seeking &= !end;
                     more = true;
+                }
+                Msg::News(v) => {
+                    self.news = Some(v);
+                    self.chrome(None)?;
                 }
                 Msg::Drives(d) => {
                     if d != self.drives {

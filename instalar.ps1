@@ -5,11 +5,16 @@
 #   powershell -ExecutionPolicy Bypass -File instalar.ps1 -ComJanela    e as janelas de abrir e salvar dos outros programas passam a ser o Smooth Files
 #   powershell -ExecutionPolicy Bypass -File instalar.ps1 -SemJanela    essas janelas voltam a ser as do Windows
 #   powershell -ExecutionPolicy Bypass -File instalar.ps1 -Remover      desfaz tudo
+#
+# O Smooth Update usa -Atualizar: espera ele fechar, troca os programas, mantém as escolhas de antes e o abre de novo.
 param(
     [switch]$Remover,
     [switch]$SemPastas,
     [switch]$ComJanela,
     [switch]$SemJanela,
+    [switch]$Atualizar,
+    [int]$Espera = 0,
+    [string]$Reabrir = '',
     # Só para testes: outro lugar para os arquivos, para os atalhos e para o registro.
     [string]$Destino = (Join-Path $env:LOCALAPPDATA 'Programs\Smooth Apps'),
     [string]$Atalhos = (Join-Path ([Environment]::GetFolderPath('Programs')) 'Smooth Apps'),
@@ -44,6 +49,7 @@ $apps = @(
     @{ Name = 'Smooth Zones'; About = 'Janelas arrumadas em zonas' }
     @{ Name = 'Smooth Send'; About = 'Troca arquivos com o celular pelo Wi-Fi' }
     @{ Name = 'Smooth Desk'; About = 'Área de trabalho' }
+    @{ Name = 'Smooth Update'; About = 'Atualiza os programas Smooth' }
 )
 
 # CreateSubKey abre a chave que já existe; New-Item -Force apagaria o que outros programas puseram nela.
@@ -129,7 +135,28 @@ function Clear-Dialog {
     if (Test-Path $old) { Move-Item $old (Join-Path $Destino "Smooth Dialog $(Get-Date -Format yyyyMMddHHmmss).velha") }
 }
 
+# Se algo falhar no meio, os programas de antes voltam e o Smooth Update conta o que houve.
+$bak = Join-Path $env:LOCALAPPDATA 'Smooth Update\antes'
+function Open-Again([string]$how, [string]$text) {
+    $exe = Join-Path $Destino 'Smooth Update.exe'
+    if (Test-Path $exe) { Start-Process $exe -ArgumentList $how, "`"$($text -replace '["\r\n]', ' ')`"" }
+    foreach ($n in $Reabrir -split ',' | Where-Object { $_ }) {
+        $p = Join-Path $Destino "$n.exe"
+        try { if (Test-Path $p) { Start-Process $p -ArgumentList '--fundo' } } catch {}
+    }
+}
+$changed = $false
+trap {
+    if (-not $Atualizar) { break }
+    $why = $_.Exception.Message
+    if ($changed) { foreach ($f in Get-ChildItem $bak) { try { Copy-Item $f.FullName $Destino -Force } catch {} } }
+    Open-Again '--falhou' $why
+    exit 1
+}
+if ($Atualizar -and $Espera) { Wait-Process -Id $Espera -Timeout 60 -ErrorAction SilentlyContinue }
+
 $open = @(Get-Process -Name 'Smooth *' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (Split-Path $_.Path) -eq $Destino })
+if ($open -and $Atualizar) { throw "Ainda estão abertos: $((($open | ForEach-Object Name) | Sort-Object -Unique) -join ', ')" }
 if ($open) {
     Write-Host "Feche antes: $((($open | ForEach-Object Name) | Sort-Object -Unique) -join ', ')"
     if ($open | Where-Object Name -eq 'Smooth Zones') { Write-Host 'O Smooth Zones sai pelo botão direito no ícone dele, perto do relógio.' }
@@ -164,9 +191,18 @@ if ($Remover) {
 }
 
 $missing = @($apps | Where-Object { -not (Test-Path (Join-Path $PSScriptRoot "$($_.Name).exe")) } | ForEach-Object { $_.Name })
+if ($missing -and $Atualizar) { throw "O pacote veio sem: $($missing -join ', ')" }
 if ($missing) {
     Write-Host "Faltam nesta pasta: $($missing -join ', ')"
     exit 1
+}
+if ($Atualizar) {
+    # Quem deixou as pastas com o Explorador continua com ele.
+    $SemPastas = [string](Get-Value "$classes\Directory\shell\open\command" '') -notlike '*\Smooth Files.exe"*'
+    if (Test-Path $bak) { Remove-Item $bak -Recurse -Force }
+    $null = New-Item -ItemType Directory -Force $bak
+    Copy-Item (Join-Path $Destino 'Smooth *.exe'), (Join-Path $Destino 'instalar.ps1') $bak -Force
+    $changed = $true
 }
 $null = New-Item -ItemType Directory -Force $Destino, $Atalhos
 $com = New-Object -ComObject WScript.Shell
@@ -204,7 +240,7 @@ if (-not $SemPastas) { Set-Folders (Join-Path $Destino 'Smooth Files.exe') }
 
 $gone = "$Chave\Microsoft\Windows\CurrentVersion\Uninstall\Smooth Apps"
 Set-Value $gone 'DisplayName' 'Smooth Apps'
-Set-Value $gone 'DisplayVersion' '1.2.0'
+Set-Value $gone 'DisplayVersion' '1.3.0'
 Set-Value $gone 'DisplayIcon' (Join-Path $Destino 'Smooth Files.exe')
 Set-Value $gone 'InstallLocation' $Destino
 Set-Value $gone 'UninstallString' "powershell.exe -ExecutionPolicy Bypass -File `"$(Join-Path $Destino 'instalar.ps1')`" -Remover"
@@ -214,3 +250,7 @@ Update-Shell
 Write-Host "Pronto: $($apps.Count) programas em $Destino"
 if (-not $SemPastas) { Write-Host 'Pastas e Win+E agora abrem no Smooth Files.' }
 if (Test-Dialog) { Write-Host 'As janelas de abrir e salvar dos outros programas agora são o Smooth Files.' }
+if ($Atualizar) {
+    Remove-Item $bak -Recurse -Force -ErrorAction SilentlyContinue
+    Open-Again '--pronto' '1.3.0'
+}

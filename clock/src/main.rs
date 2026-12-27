@@ -558,7 +558,7 @@ impl Program for Clock {
                 let _ = self.hush(d);
             }
         }
-        if !self.needed() {
+        if !self.needed() || win::leaving() {
             win::tray(d.hwnd, None);
             return true;
         }
