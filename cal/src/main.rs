@@ -415,6 +415,19 @@ fn lanes(v: &[(i64, i64)]) -> Vec<usize> {
     .collect()
 }
 
+/// A agenda desta pessoa. A de antes de abrir fica ao lado, e uma que não se entende nunca é gravada por cima.
+fn load(dir: &Path) -> Vec<Event> {
+    let at = dir.join("agenda.ics");
+    let Ok(b) = std::fs::read(&at) else { return vec![] };
+    let text = String::from_utf8_lossy(&b);
+    let v = ics::read(&text).1;
+    if !v.is_empty() {
+        let _ = std::fs::copy(&at, dir.join("agenda.antes.ics"));
+    } else if !b.is_empty() && text.trim() != ics::write(&[]).trim() {
+        let _ = std::fs::copy(&at, dir.join(format!("agenda.ilegivel-{}.ics", time::now())));
+    }
+    v
+}
 /// Os avisos que vencem depois de `from`, até `now`.
 fn due(cals: &[Cal], from: i64, now: i64) -> Vec<Shown> {
     let mut v = vec![];
@@ -1290,12 +1303,7 @@ impl Program for Agenda {
         let quiet = std::env::args().any(|a| a == boot::QUIET);
         d.late = quiet;
         let off: Vec<&str> = d.saved("escondidas").unwrap_or("").split(';').collect();
-        let text = std::fs::read_to_string(dir.join("agenda.ics")).unwrap_or_default();
-        let mine = ics::read(&text).1;
-        // A de antes de abrir fica ao lado: se algo der errado, ela está lá.
-        if !mine.is_empty() {
-            let _ = std::fs::copy(dir.join("agenda.ics"), dir.join("agenda.antes.ics"));
-        }
+        let mine = load(&dir);
         let today = time::now().div_euclid(DAY);
         let mut cals = vec![Cal { kind: Kind::Mine, name: tr!("Minha agenda").into(), color: 0, on: !off.contains(&"minha"), events: mine, bad: false }];
         if !lang::english() {
@@ -2077,6 +2085,28 @@ mod tests {
         assert_eq!(due(&c, d - 1, d + 2 * DAY - 1).len(), 5);
         c[0].on = false;
         assert!(due(&c, d - 1, d + DAY).is_empty());
+    }
+    #[test]
+    fn agenda_no_disco() {
+        let dir = std::env::temp_dir().join(format!("smooth-cal-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let names = || {
+            let mut v: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|f| f.file_name().to_string_lossy().chars().take(12).collect()).collect();
+            v.sort();
+            v
+        };
+        assert!(load(&dir).is_empty() && names().is_empty());
+        assert!(lock::swap(&dir.join("agenda.ics"), ics::write(&[]).as_bytes()));
+        assert!(load(&dir).is_empty());
+        assert_eq!(names(), ["agenda.ics"]);
+        let e = Event { uid: "a".into(), title: "Olá; mundo, \\ fim".into(), start: 600, len: 60, ..Default::default() };
+        assert!(lock::swap(&dir.join("agenda.ics"), ics::write(&[e.clone()]).as_bytes()));
+        assert_eq!(load(&dir), [e]);
+        assert_eq!(names(), ["agenda.antes", "agenda.ics"]);
+        std::fs::write(dir.join("agenda.ics"), [0xff, 0xfe, 1, 2]).unwrap();
+        assert!(load(&dir).is_empty());
+        assert_eq!(names(), ["agenda.antes", "agenda.ics", "agenda.ilegi"]);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
     fn primeira_vez() {

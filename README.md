@@ -1,14 +1,16 @@
 # Smooth Apps
 
-Dezenove programas do Windows 11 refeitos em Rust, com o vidro e as molas do [Smooth](https://github.com/fursonek/smooth): cada movimento tem peso, pode ser interrompido no meio e continua de onde estava.
+[English](README.en.md)
 
-*Nineteen everyday Windows 11 programs rewritten in Rust, in the style of Smooth. The interface is in Brazilian Portuguese.*
+Mais de vinte programas do Windows 11 refeitos em Rust, com o vidro e as molas do [Smooth](https://github.com/fursonek/smooth): cada movimento tem peso, pode ser interrompido no meio e continua de onde estava.
+
+Eles falam português e inglês, conforme a língua do Windows.
 
 ![Smooth Files](docs/img/files.png)
 
 | | |
 |---|---|
-| **Smooth Files**: arquivos, com abas, busca, zip e Ctrl+Z | **Smooth Photos**: imagens, com zoom no ponteiro |
+| **Smooth Files**: arquivos, com abas, busca, duas pastas lado a lado, zip, 7z e rar | **Smooth Photos**: imagens, com zoom no ponteiro |
 | **Smooth Tasks**: processos, serviços e desempenho | **Smooth Calc**: padrão, científica, programador e medidas |
 | **Smooth Notes**: bloco de notas com abas | **Smooth Clock**: relógio, alarme, timer e cronômetro |
 | **Smooth Snip**: captura, risca, lê o texto e grava a tela | **Smooth Play**: música e vídeo |
@@ -17,7 +19,11 @@ Dezenove programas do Windows 11 refeitos em Rust, com o vidro e as molas do [Sm
 | **Smooth PDF**: lê, procura, marca e imprime | **Smooth Find**: acha qualquer arquivo enquanto se digita |
 | **Smooth Disk**: o que ocupa espaço, em blocos | **Smooth Emoji**: emojis e símbolos |
 | **Smooth Zones**: janelas arrumadas em zonas | **Smooth Send**: troca arquivos com o celular pelo Wi-Fi |
-| **Smooth Desk**: a área de trabalho | |
+| **Smooth Desk**: a área de trabalho, em todas as telas | **Smooth Clip**: corta e junta vídeos |
+| **Smooth Pass**: cofre de senhas, só no seu computador | **Smooth Mail**: e-mail de qualquer provedor com IMAP |
+| **Smooth Calendar**: agenda, avisos e feriados | **Smooth Update**: busca e instala versões novas |
+
+O **Smooth Look** (prévia com a barra de espaço) e o **Smooth Rename** (renomear vários de uma vez) trabalham dentro dos outros.
 
 Os atalhos e detalhes de cada um estão em [Os programas, um a um](docs/programas.md).
 
@@ -36,9 +42,9 @@ Para que as janelas de **abrir e salvar dos outros programas** também sejam o S
 
 O Smooth Desk vem instalado e desligado: ele só toma o lugar da área de trabalho quando você o abre, e os ícones do Windows voltam quando ele sai.
 
-Fotos, músicas, textos e PDFs continuam no programa que você já usa. Para mudar, procure o Smooth Photos, o Smooth Play, o Smooth Notes ou o Smooth PDF em **Configurações → Aplicativos → Aplicativos padrão**: o Windows só deixa a própria pessoa fazer essa escolha.
+Fotos, músicas, textos e PDFs continuam no programa que você já usa. Para mudar, procure o Smooth Photos, o Smooth Play, o Smooth Notes, o Smooth Calendar ou o Smooth PDF em **Configurações → Aplicativos → Aplicativos padrão**: o Windows só deixa a própria pessoa fazer essa escolha.
 
-Os programas não têm assinatura digital, então o Windows pode avisar que não conhece o autor. Também dá para usar sem instalar: cada `.exe` funciona sozinho.
+Os programas não têm assinatura digital, então o Windows pode avisar que não conhece o autor. O que falta para isso está em [Assinatura digital](docs/assinatura.md). Também dá para usar sem instalar: cada `.exe` funciona sozinho.
 
 **Desinstalar:** Configurações → Aplicativos → Smooth Apps, ou `instalar.ps1 -Remover`. As pastas voltam a abrir onde abriam antes.
 
@@ -54,11 +60,13 @@ Os programas não têm assinatura digital, então o Windows pode avisar que não
 | ![Smooth Desk](docs/img/desk.png) | ![Smooth PDF](docs/img/pdf.png) |
 | ![Smooth Find](docs/img/find.png) | ![Smooth Disk](docs/img/disk.png) |
 | ![Smooth Emoji](docs/img/emoji.png) | ![Smooth Zones](docs/img/zones.png) |
-| ![Smooth Send](docs/img/send.png) | |
+| ![Smooth Send](docs/img/send.png) | ![Smooth Clip](docs/img/clip.png) |
+| ![Smooth Pass](docs/img/pass.png) | ![Smooth Mail](docs/img/mail.png) |
+| ![Smooth Calendar](docs/img/calendar.png) | |
 
 ## O que ainda falta
 
-Os testes automáticos passam, mas estas partes ainda foram pouco usadas no dia a dia: gravação pelo microfone, teclas de mídia, arrastar arquivos entre programas, alarme tocando com a janela fechada, troca de resolução pelas Configurações, impressão de PDF, gravação da tela com som, zonas em monitores de escalas diferentes e o Smooth Send com muitos modelos de celular. O Smooth Desk cobre só a tela principal. Se algo falhar, abra uma *issue*.
+Os testes automáticos passam, mas estas partes ainda foram pouco usadas no dia a dia: gravação pelo microfone, teclas de mídia, arrastar arquivos entre programas, alarme tocando com a janela fechada, troca de resolução pelas Configurações, impressão de PDF, gravação da tela com som, zonas em monitores de escalas diferentes, o Smooth Send com muitos modelos de celular, o Smooth Mail com contas de verdade e o Windows Hello no Smooth Pass. O Smooth Mail não avisa quando chega mensagem, e Outlook.com e Hotmail ainda não entram. Se algo falhar, abra uma *issue*.
 
 "Mostrar na pasta" de outros programas, como navegadores, ainda abre o Explorador.
 
@@ -73,7 +81,7 @@ powershell -ExecutionPolicy Bypass -File .\empacotar.ps1
 
 O segundo comando compila tudo e deixa os programas e o instalador em `dist`. Fora do `--release`, os programas só fingem mexer na área de transferência e nos ajustes do Windows.
 
-Cada programa tem a sua pasta (`photos`, `tasks`, `calc`, `notes`, `clock`, `snip`, `play`, `voice`, `paint`, `term`, `sets`, `pdf`, `find`, `disk`, `emoji`, `zones`, `send` e `desk`), o Smooth Files é a raiz e `base` é o que todos têm em comum. `zip` lê e cria arquivos zip, `ask` pede ao Smooth Files uma escolha de arquivo e `dialog` é a biblioteca que os outros programas carregam.
+Cada programa tem a sua pasta (`photos`, `tasks`, `calc`, `notes`, `clock`, `snip`, `play`, `voice`, `paint`, `term`, `sets`, `pdf`, `find`, `disk`, `emoji`, `zones`, `send`, `desk`, `clip`, `pass`, `mail`, `cal`, `look`, `rename` e `update`), o Smooth Files é a raiz e `base` é o que todos têm em comum. `zip` lê e cria arquivos zip, `ask` pede ao Smooth Files uma escolha de arquivo e `dialog` é a biblioteca que os outros programas carregam.
 
 ## Licença e créditos
 

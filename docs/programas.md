@@ -25,9 +25,12 @@ O instalador faz pastas, discos e `Win+E` abrirem nele; a Lixeira, o Painel de C
 | Ctrl+F, Esc | ir para a busca, limpar |
 | Ctrl+L, Alt+D, F4, clique no caminho | escrever o caminho; Tab completa |
 | Ctrl+Z, Ctrl+Y | desfazer e refazer copiar, mover, renomear, criar e apagar |
+| F3, Tab | duas pastas lado a lado, passar para a outra |
+| Espaço | prévia do arquivo, pelo Smooth Look |
+| F2 com vários escolhidos | renomear todos, pelo Smooth Rename |
 | F5 | ler a pasta de novo |
 
-Um `.zip` abre por dentro, como uma pasta. O menu do botão direito compacta e extrai. Zip com senha, 7z e rar ainda não abrem aqui.
+Zip, 7z, rar, tar e cab abrem por dentro, como uma pasta; os quatro últimos são só para ler, pelo leitor do próprio Windows. O menu do botão direito compacta em zip e extrai. Arquivo com senha ainda não abre aqui.
 
 **Mais opções do Windows**, no menu do botão direito, mostra o menu completo do Windows, com o que os outros programas acrescentam, no mesmo vidro.
 
@@ -215,3 +218,46 @@ Para sair: botão direito num espaço vazio, **Voltar para a área do Windows**.
 | Ctrl+C, Ctrl+X, Ctrl+V | copiar, recortar, colar |
 | Ctrl+Z, Ctrl+Y | desfazer, refazer |
 | Ctrl+Shift+N, F5 | nova pasta, atualizar |
+| Espaço | prévia do arquivo |
+
+Cobre todas as telas, cada uma com a sua grade e a sua escala. Tirar uma tela traz os ícones dela para a principal, e eles voltam quando ela volta.
+
+## Smooth Clip
+
+Corta, junta e põe música em vídeos e fotos, e exporta em MP4 ou só o som. Os arquivos originais nunca mudam. No Smooth Files, o botão direito num vídeo já abre aqui.
+
+## Smooth Pass
+
+Um cofre de senhas que fica só neste computador, cifrado com a sua senha mestra. Guarda também cartões, anotações e códigos de duas etapas, sorteia senhas, mostra as repetidas e as fracas, e traz o CSV que navegadores exportam. Pode abrir com o Windows Hello.
+
+**Quem esquece a senha mestra perde o cofre:** não há como recuperar. Guarde uma cópia em outro lugar por **Ajustes → Cópia do cofre**.
+
+## Smooth Mail
+
+E-mail de provedores com IMAP e senha: Gmail, iCloud e Yahoo pedem uma **senha de app**, criada na página de segurança da conta. Outlook.com e Hotmail ainda não entram, porque só aceitam o login da Microsoft.
+
+A senha fica cifrada pelo Windows. Imagens de fora só carregam quando você manda, e um link que diz ir a um lugar e vai a outro pergunta antes. Não há aviso de mensagem nova: a contagem aparece no título.
+
+## Smooth Calendar
+
+Dia, semana e mês, com repetições, avisos, cores, feriados nacionais e busca.
+
+| Tecla ou gesto | O que faz |
+|---|---|
+| arrastar num espaço vazio | novo evento, na semana e no dia |
+| arrastar um evento, ou a borda de baixo | muda a hora, muda o fim |
+| Ctrl+N, Del, Ctrl+Z | novo, apagar, desfazer |
+| setas, Page Up, Page Down, Home | dia, período, hoje |
+| Ctrl+F, F5 | buscar, atualizar as agendas assinadas |
+
+A sua agenda é um arquivo `.ics` comum em `%LOCALAPPDATA%\Smooth Calendar`, que outros programas leem. **Assinar uma agenda** mostra aqui, só para ver, a do Google ou a do Outlook, pelo endereço secreto dela; esse endereço fica cifrado.
+
+Com avisos marcados, fechar a janela deixa o programa perto do relógio. Para os avisos chegarem sempre, ligue **Abrir junto com o Windows** no menu.
+
+## Smooth Look e Smooth Rename
+
+O Look mostra fotos, vídeos, sons, textos, PDFs e o que há dentro de um zip sem abrir o arquivo: Espaço no Smooth Files e no Smooth Desk, Ctrl+Espaço no Smooth Find. O Rename troca trechos, numera e muda maiúsculas de vários nomes de uma vez, mostra como fica antes, e muda todos ou nenhum.
+
+## Smooth Update
+
+Busca a versão nova no GitHub, confere o arquivo, troca os programas e volta atrás se algo falhar. O Smooth Files avisa uma vez por dia quando há uma.
