@@ -160,7 +160,7 @@ Os ajustes do Windows em treze páginas. Digitar já procura. O que não é feit
 
 | Página | O que dá para mudar |
 |---|---|
-| Tela | resolução, frequência, escala, orientação, HDR e brilho de cada monitor; lado e tela principal, arrastando no desenho; placa de vídeo por programa |
+| Tela | resolução, frequência, escala, orientação, HDR, perfil de cor e brilho de cada monitor; lado e tela principal, arrastando no desenho; placa de vídeo por programa |
 | Som | saída, entrada e volume; o som de cada aviso do Windows, um por um ou o conjunto todo |
 | Rede e Bluetooth | ligar e desligar, endereço automático ou fixo, DNS (Cloudflare, Google, Quad9, AdGuard ou outro), proxy e VPN |
 | Aparência | temas (os do Windows e os que você guardar), claro ou escuro, cor de destaque, efeitos, papel de parede, a imagem da tela de bloqueio e os ícones da área de trabalho, como a Lixeira |
@@ -783,6 +783,10 @@ Ele liga o firewall, e mais nada: não há aqui como desligar proteção nenhuma
 No lugar do Monitor de Recursos e do Monitor de Desempenho. Mostra o uso do processador (o total ou cada núcleo), da memória, de cada disco, de cada placa de rede e de cada placa de vídeo, com um gráfico do último minuto, dos últimos 10 minutos ou da última hora. Passe o ponteiro no gráfico para ver quanto era em cada instante, e clique num número para copiá-lo. Fechado, ele não mede nada: o gráfico começa quando você abre.
 
 Em **Contadores** dá para acompanhar até oito das centenas de medidas do Windows, como a fila de um disco ou as falhas de um programa, com o menor valor, a média e o maior. O botão de gravar salva tudo numa planilha `.csv`, uma linha por segundo. Para saber qual programa está usando o quê, há um botão que abre o Smooth Tasks.
+
+O botão **Painel por cima de tudo** deixa os números sempre à vista, no lugar do painel de desempenho da Game Bar: processador, placa de vídeo (com a temperatura, quando a placa a informa), memória, disco, rede e hora, os que você marcar. Ele fica numa tira ou em pé, com gráficos do último minuto. Arraste para mudar de lugar: perto da borda da tela, encosta sozinho. Com **O clique passa por ele**, o painel não atrapalha o que está embaixo; para voltar a pegá-lo, desmarque no mesmo botão do Monitor. Também dá para abri-lo com o Windows. Ele não mostra os quadros por segundo e não aparece por cima de jogos em tela cheia exclusiva; em janela sem borda, aparece.
+
+`Smooth Monitor.exe --painel` abre só o painel e, se ele já estiver aberto, fecha.
 
 `Smooth Monitor.exe --memoria` já abre na memória; valem também `--processador`, `--disco`, `--video` e `--contadores`.
 

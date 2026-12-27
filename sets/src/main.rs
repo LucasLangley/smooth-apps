@@ -6,6 +6,7 @@ mod power;
 mod show;
 mod sys;
 mod time;
+mod tint;
 mod hands;
 mod looks;
 mod tunes;
@@ -100,6 +101,8 @@ enum What {
     /// Dormir ou só apagar a tela; na bateria ou na tomada.
     Idle(bool, bool),
     Scale(usize),
+    /// O perfil de cor desta tela.
+    Tint(usize),
     /// Deitada ou de pé.
     Turn(usize),
     /// Estender, duplicar ou usar uma só.
@@ -445,6 +448,7 @@ struct Sets {
     trial: Option<Trial>,
     /// A escala e o HDR de cada monitor, e o que se faz com mais de um.
     scales: Vec<Option<Scale>>,
+    tints: Vec<Option<tint::Tint>>,
     hdrs: Vec<Option<bool>>,
     show: Option<usize>,
     /// A tela que está sendo arrastada, de onde e até onde.
@@ -646,6 +650,7 @@ impl Sets {
                 self.monitors = sys::monitors();
                 self.scales = self.monitors.iter().map(|m| show::scale(&m.dev)).collect();
                 self.hdrs = self.monitors.iter().map(|m| show::hdr(&m.dev)).collect();
+                self.tints = self.monitors.iter().map(|m| tint::read(&m.dev)).collect();
                 self.show = show::way();
                 if !sys::REAL && std::env::var_os("TELAS").is_some() {
                     self.monitors[0].name = "Monitor da mesa".into();
@@ -998,6 +1003,10 @@ impl Sets {
                     v.push(line('\u{E7AD}', tr!("Orientação"), "", Ctl::Pick(turns()[m.turn as usize % 4].into(), Act::Drop(What::Turn(i)))));
                     if let Some(on) = self.hdrs.get(i).copied().flatten() {
                         v.push(line('\u{E706}', "HDR", tr!("Brancos mais claros em filmes e jogos"), Ctl::Switch(on, Act::Hdr(i))));
+                    }
+                    if let Some(t) = self.tints.get(i).and_then(Option::as_ref) {
+                        let now = t.at.map_or(tr!("O do Windows"), |i| &t.all[i].1);
+                        v.push(line('\u{E790}', tr!("Perfil de cor"), tr!("Como as cores desta tela saem, para fotos e vídeos"), Ctl::Pick(now.into(), Act::Drop(What::Tint(i)))));
                     }
                     if n > 1 && !m.main {
                         v.push(line('\u{E718}', tr!("Tela principal"), tr!("Onde os programas abrem primeiro"), Ctl::Button(tr!("Usar esta"), Act::Main(i))));
@@ -1587,6 +1596,20 @@ impl Sets {
         self.build();
         d.paint();
     }
+    /// Troca o perfil de cor de uma tela e lê de novo o que ficou valendo.
+    fn tint(&mut self, d: &mut Desk<Self>, n: usize, to: Option<String>) {
+        let (Some(m), Some(Some(t))) = (self.monitors.get(n), self.tints.get_mut(n)) else { return };
+        let was = t.at.map(|i| t.all[i].0.clone());
+        let r = tint::set(&m.dev, was.as_deref(), to.as_deref());
+        if sys::REAL {
+            if let Some(now) = tint::read(&m.dev) {
+                *t = now;
+            }
+        } else {
+            t.at = to.and_then(|f| t.all.iter().position(|x| x.0 == f));
+        }
+        self.changed(d, r);
+    }
     fn typed(&mut self, d: &mut Desk<Self>) -> Result<()> {
         self.build();
         self.point(d)?;
@@ -1678,6 +1701,7 @@ impl Program for Sets {
             idles: vec![],
             trial: None,
             scales: vec![],
+            tints: vec![],
             hdrs: vec![],
             show: None,
             pull: None,
@@ -2739,6 +2763,11 @@ impl Sets {
             }
             What::Plan => (self.plans.0.iter().map(|p| p.1.clone()).collect(), Some(self.plans.1)),
             What::Scale(i) => self.scales.get(i).and_then(Option::as_ref).map(|s| (s.all.iter().enumerate().map(|(n, p)| if n == s.best { tr!("{}% (sugerida)", p) } else { format!("{p}%") }).collect(), Some(s.at))).unwrap_or_default(),
+            What::Tint(i) => {
+                let t = self.tints.get(i).cloned().flatten().unwrap_or_default();
+                let at = t.at.map_or(0, |i| i + 1);
+                (std::iter::once(tr!("O do Windows").to_string()).chain(t.all.into_iter().map(|x| x.1)).chain([tr!("Outro arquivo…").to_string()]).collect(), Some(at))
+            }
             What::Turn(i) => (own(&turns()), Some(self.monitors[i].turn as usize)),
             What::Show => (own(&shows()), self.show),
             What::Card(i) => (own(&cards()).into_iter().chain([tr!("Tirar da lista").to_string()]).collect(), Some(self.cards[i].at)),
@@ -2866,6 +2895,22 @@ impl Sets {
                     s.at = i;
                 }
                 self.changed(d, r);
+            }
+            What::Tint(n) => {
+                let Some(t) = self.tints.get(n).cloned().flatten() else { return Ok(()) };
+                if i <= t.all.len() {
+                    self.tint(d, n, i.checked_sub(1).map(|i| t.all[i].0.clone()));
+                    return Ok(());
+                }
+                d.modal(|h| pick::open(h, &[(tr!("Perfis de cor"), "*.icc;*.icm")]), move |me, d, v: Vec<PathBuf>| {
+                    if let Some(p) = v.first() {
+                        match tint::install(p) {
+                            Ok(f) => me.tint(d, n, Some(f)),
+                            Err(e) => me.changed(d, Err(e)),
+                        }
+                    }
+                    Ok(())
+                });
             }
             What::Card(n) => {
                 let Some(c) = self.cards.get_mut(n) else { return Ok(()) };

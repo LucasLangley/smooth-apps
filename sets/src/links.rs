@@ -68,6 +68,7 @@ pub const OWN: &[(&str, Page, &str)] = &[
     ("Brilho do monitor", Screen, "claro escuro luz"),
     ("Escala da tela", Screen, "aumentar tamanho texto zoom"),
     ("Tela de pé ou deitada", Screen, "girar rotacao orientacao retrato"),
+    ("Perfil de cor da tela", Screen, "icc icm calibracao calibrar monitor cores"),
     ("HDR", Screen, "cor brilho"),
     ("Várias telas", Screen, "estender duplicar segundo monitor principal posicao projetar"),
     ("Placa de vídeo por programa", Screen, "gpu graficos desempenho jogo"),

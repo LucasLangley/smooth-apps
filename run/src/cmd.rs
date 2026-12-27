@@ -68,7 +68,7 @@ pub const TOOLS: [Tool; 48] = [
     (n!("Lixeira"), "shell:recyclebinfolder", '\u{E74D}'),
 ];
 /// O nosso que faz o mesmo que o do Windows, e com que pedido abre.
-const OURS: [(&str, &str, &str); 57] = [
+const OURS: [(&str, &str, &str); 58] = [
     ("notepad", "Notes", ""),
     ("write", "Write", ""),
     ("wordpad", "Write", ""),
@@ -111,6 +111,7 @@ const OURS: [(&str, &str, &str); 57] = [
     ("sysdm.cpl", "Settings", "sistema"),
     ("desk.cpl", "Settings", "tela"),
     ("access.cpl", "Settings", "acessibilidade"),
+    ("colorcpl", "Settings", "tela"),
     ("ms-settings:", "Settings", ""),
     ("winver", "Settings", "sistema"),
     ("windowsdefender:", "Guard", ""),

@@ -35,7 +35,7 @@ fn steps(min: i32, now: i32, max: i32) -> Option<Scale> {
     let (at, best) = (usize::try_from(now.clamp(min, max) - min).ok()?, usize::try_from(-min).ok()?);
     (best < n).then(|| Scale { all: STEPS[..n].to_vec(), at, best })
 }
-fn path(dev: &str) -> Option<DISPLAYCONFIG_PATH_INFO> {
+pub fn path(dev: &str) -> Option<DISPLAYCONFIG_PATH_INFO> {
     paths().into_iter().find(|p| device(p) == dev)
 }
 pub fn scale(dev: &str) -> Option<Scale> {

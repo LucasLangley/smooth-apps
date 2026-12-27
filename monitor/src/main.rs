@@ -2,6 +2,7 @@
 #![windows_subsystem = "windows"]
 mod fake;
 mod meter;
+mod panel;
 mod past;
 
 use meter::{num, parts, path, percent, rate, Dev, Frame, Kind, Order};
@@ -9,7 +10,8 @@ use past::{top, top_bytes, Past};
 use smooth_base::field::{Did, Field};
 use smooth_base::shell::{self, About, Desk, Program, Tone, Ui, BAR, MINE, PAD};
 use smooth_base::win::{self, Ev};
-use smooth_base::{files, lang, ops, pick, style, tr};
+use smooth_base::menu::{Item, Row};
+use smooth_base::{boot, files, lang, ops, pick, style, tr};
 use smooth_compose::{Align, Painter};
 use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
@@ -35,6 +37,13 @@ enum Act {
     Choose(usize),
     Back,
     Fact(usize),
+    /// O menu do painel que fica na tela, e o que há nele.
+    Float,
+    FloatOn,
+    FloatItem(usize),
+    FloatTall,
+    FloatThru,
+    FloatBoot,
 }
 /// A escolha de um contador: o assunto, depois o quê, depois de quem.
 #[derive(Default)]
@@ -561,6 +570,7 @@ impl Program for App {
         let mut x = r.right() - 222.0;
         ui.choice(p, rect(x, r.y, 222.0, 36.0), &[(tr!("1 min"), Act::Span(0)), (tr!("10 min"), Act::Span(1)), (tr!("1 hora"), Act::Span(2))], self.span);
         let icons = [
+            ('\u{E8A7}', false, tr!("Painel por cima de tudo"), Act::Float),
             ('\u{E9D5}', false, tr!("Ver os programas"), Act::Tasks),
             ('\u{E8C8}', false, tr!("Copiar os números"), Act::Copy),
             ('\u{E7C8}', self.log.is_some(), if self.log.is_some() { tr!("Parar de gravar a planilha") } else { tr!("Gravar numa planilha") }, Act::Record),
@@ -680,6 +690,39 @@ impl Program for App {
                     let ok = ops::put_text(d.hwnd, &f.1).is_ok();
                     d.say(if ok { tr!("Copiado: {}", f.1) } else { tr!("Não deu para copiar").into() });
                 }
+            }
+            Act::Float => {
+                let (w, on) = (panel::Wish::load(), panel::open().is_some());
+                let tick = |b: bool| if b { '\u{E73E}' } else { ' ' };
+                let r = |b: bool, text, act| Row::Item(Item { icon: tick(b), text, keys: "", on: true, red: false, act });
+                let mut v = vec![r(on, tr!("Mostrar na tela"), Act::FloatOn), Row::Line];
+                v.extend(panel::ITEMS.iter().enumerate().map(|(i, x)| r(w.items.contains(&x.0), x.0.name(), Act::FloatItem(i))));
+                v.extend([Row::Line, r(w.tall, tr!("Em pé, com gráficos"), Act::FloatTall), r(w.thru, tr!("O clique passa por ele"), Act::FloatThru), r(boot::on(Self::ABOUT.folder), tr!("Abrir com o Windows"), Act::FloatBoot)]);
+                return d.menu(d.mouse.unwrap_or_default(), &v);
+            }
+            Act::FloatOn => match panel::open() {
+                Some(h) => panel::close(h),
+                None => {
+                    if let (Ok(x), false) = (std::env::current_exe(), cfg!(debug_assertions)) {
+                        let _ = std::process::Command::new(x).arg("--painel").spawn();
+                    }
+                }
+            },
+            Act::FloatItem(_) | Act::FloatTall | Act::FloatThru => {
+                let mut w = panel::Wish::load();
+                match a {
+                    Act::FloatItem(i) => w.flip(panel::ITEMS[i].0),
+                    Act::FloatTall => w.tall = !w.tall,
+                    _ => w.thru = !w.thru,
+                }
+                w.save();
+                if let Some(h) = panel::open() {
+                    panel::tell(h);
+                }
+            }
+            Act::FloatBoot => {
+                let on = !boot::on(Self::ABOUT.folder);
+                d.say(if !boot::set(Self::ABOUT.folder, on) { tr!("O Windows não deixou mudar") } else if on { tr!("O painel abre com o Windows") } else { tr!("O painel não abre mais com o Windows") });
             }
             Act::Tasks => {
                 if let (Some(x), false) = (smooth_base::ops::sibling("Tasks"), cfg!(debug_assertions)) {
@@ -807,6 +850,13 @@ impl Program for App {
     }
 }
 fn main() {
+    // O Windows, ao ligar, chama com `--fundo`: só o painel abre.
+    if std::env::args().nth(1).is_some_and(|a| a == "--painel" || a == boot::QUIET) {
+        if let Err(e) = panel::run(std::env::args().nth(1).is_some_and(|a| a == boot::QUIET)) {
+            eprintln!("{e}");
+        }
+        return;
+    }
     shell::run::<App>();
 }
 

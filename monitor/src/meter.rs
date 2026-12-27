@@ -37,6 +37,8 @@ pub struct Dev {
     pub facts: Vec<(&'static str, String)>,
     /// Cada núcleo do processador, ou as partes da memória em bytes: em uso, modificada, em espera e livre.
     pub parts: Vec<f32>,
+    /// A temperatura, em graus, quando a peça a conta.
+    pub heat: Option<f32>,
 }
 impl Dev {
     /// Se tem duas linhas de bytes por segundo, em vez de uma de porcentagem.
@@ -220,6 +222,23 @@ fn cards() -> Vec<Card> {
         v
     }
 }
+/// A temperatura da placa, em graus, e as voltas da ventoinha: o que o programa da placa conta ao
+/// Windows, sem precisar de permissão. As que não contam dizem zero.
+fn warmth(id: u64) -> Option<(f32, u32)> {
+    use windows::Wdk::Graphics::Direct3D::*;
+    unsafe {
+        let mut o = D3DKMT_OPENADAPTERFROMLUID { AdapterLuid: windows::Win32::Foundation::LUID { LowPart: id as u32, HighPart: (id >> 32) as i32 }, hAdapter: 0 };
+        if D3DKMTOpenAdapterFromLuid(&mut o).is_err() {
+            return None;
+        }
+        let mut d = D3DKMT_ADAPTER_PERFDATA::default();
+        let mut q = D3DKMT_QUERYADAPTERINFO { hAdapter: o.hAdapter, Type: KMTQAITYPE_ADAPTERPERFDATA, pPrivateDriverData: &mut d as *mut _ as _, PrivateDriverDataSize: size_of::<D3DKMT_ADAPTER_PERFDATA>() as u32 };
+        let ok = D3DKMTQueryAdapterInfo(&mut q).is_ok();
+        let _ = D3DKMTCloseAdapter(&D3DKMT_CLOSEADAPTER { hAdapter: o.hAdapter });
+        // Em décimos de grau.
+        ok.then_some((d.Temperature as f32 / 10.0, d.FanRPM))
+    }
+}
 fn wide(p: &[u16]) -> String {
     String::from_utf16_lossy(&p[..p.iter().position(|c| *c == 0).unwrap_or(p.len())]).trim().into()
 }
@@ -300,7 +319,7 @@ impl Meter {
             let per = |a: u64, b: u64| a.saturating_sub(b) as f32 / gone;
             let now = [per(w.bytes.0, was.0), per(w.bytes.1, was.1)];
             let facts = vec![(tr!("Baixando"), rate(now[0])), (tr!("Enviando"), rate(now[1])), (tr!("Velocidade da placa"), link(w.speed)), (tr!("Baixou desde que ligou"), size(w.bytes.0)), (tr!("Enviou desde que ligou"), size(w.bytes.1)), (tr!("Pacotes com erro"), w.bad.to_string())];
-            f.devs.push(Dev { id: format!("net{}", w.id), kind: Kind::Net, name: w.name, note: w.note, now, short: format!("↓ {}   ↑ {}", rate(now[0]), rate(now[1])), facts, parts: vec![] });
+            f.devs.push(Dev { id: format!("net{}", w.id), kind: Kind::Net, name: w.name, note: w.note, now, short: format!("↓ {}   ↑ {}", rate(now[0]), rate(now[1])), facts, parts: vec![], heat: None });
         }
         if let Some(c) = &self.c {
             f.devs.extend(self.video(c));
@@ -334,7 +353,7 @@ impl Meter {
             }
         }
         facts.push((tr!("Ligado há"), since(unsafe { GetTickCount64() } / 1000)));
-        Dev { id: "cpu".into(), kind: Kind::Cpu, name: tr!("Processador").into(), note: self.chip.0.clone(), now: [total, 0.0], short: percent(total), facts, parts: v.into_iter().map(|x| x.1).collect() }
+        Dev { id: "cpu".into(), kind: Kind::Cpu, name: tr!("Processador").into(), note: self.chip.0.clone(), now: [total, 0.0], short: percent(total), facts, parts: v.into_iter().map(|x| x.1).collect(), heat: None }
     }
     fn video(&self, c: &Counters) -> Vec<Dev> {
         // Cada motor soma o que os programas usam dele; a placa está tão ocupada quanto o motor mais ocupado.
@@ -368,9 +387,17 @@ impl Meter {
                         facts.push((name, percent(x)));
                     }
                 }
+                let more = warmth(k.id);
+                let heat = more.map(|m| m.0).filter(|t| *t > 0.0);
+                if let Some(t) = heat {
+                    facts.push((tr!("Temperatura"), format!("{t:.0} °C")));
+                }
+                if let Some(f) = more.map(|m| m.1).filter(|f| *f > 0) {
+                    facts.push((tr!("Ventoinha"), format!("{f} rpm")));
+                }
                 // Com mais de uma, o número diz qual é.
                 let name = if self.cards.len() > 1 { tr!("Placa de vídeo {}", n + 1) } else { tr!("Placa de vídeo").into() };
-                Dev { id: format!("gpu{n}"), kind: Kind::Gpu, name, note: k.name.clone(), now: [busy, 0.0], short: percent(busy), facts, parts: vec![] }
+                Dev { id: format!("gpu{n}"), kind: Kind::Gpu, name, note: k.name.clone(), now: [busy, 0.0], short: percent(busy), facts, parts: vec![], heat }
             })
             .collect()
     }
@@ -396,7 +423,7 @@ fn memory(c: &Counters, i: &PERFORMANCE_INFORMATION) -> Dev {
         facts.push((tr!("Arquivo de paginação"), percent(x as f32)));
     }
     let parts = vec![used as f32, modified as f32, can.saturating_sub(free) as f32, free as f32];
-    Dev { id: "mem".into(), kind: Kind::Mem, name: tr!("Memória").into(), note: size(total), now: [share, 0.0], short: tr!("{} de {}", size(total - can), size(total)), facts, parts }
+    Dev { id: "mem".into(), kind: Kind::Mem, name: tr!("Memória").into(), note: size(total), now: [share, 0.0], short: tr!("{} de {}", size(total - can), size(total)), facts, parts, heat: None }
 }
 fn disks(c: &Counters) -> Vec<Dev> {
     let v: Vec<HashMap<String, f64>> = c.disk.iter().map(|c| array(*c).into_iter().collect()).collect();
@@ -416,7 +443,7 @@ fn disks(c: &Counters) -> Vec<Dev> {
             let letters = letters.join(" ");
             let name = if letters.is_empty() { tr!("Disco {}", n) } else { tr!("Disco {} ({})", n, letters) };
             let facts = vec![(tr!("Ocupado"), percent(busy)), (tr!("Lendo"), rate(now[0])), (tr!("Gravando"), rate(now[1])), (tr!("Demora de cada pedido"), format!("{} ms", num((at(3) * 1e5).round() / 100.0))), (tr!("Pedidos por segundo"), num(at(5).round())), (tr!("Esperando a vez"), num(at(4)))];
-            Dev { id: format!("disk{n}"), kind: Kind::Disk, name, note: String::new(), now, short: format!("{}   {}", percent(busy), rate(now[0] + now[1])), facts, parts: vec![] }
+            Dev { id: format!("disk{n}"), kind: Kind::Disk, name, note: String::new(), now, short: format!("{}   {}", percent(busy), rate(now[0] + now[1])), facts, parts: vec![], heat: None }
         })
         .collect()
 }
