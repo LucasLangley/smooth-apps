@@ -11,6 +11,7 @@ mod parts;
 mod pc;
 mod people;
 mod prints;
+mod rely;
 mod services;
 mod table;
 mod tasks;
@@ -66,6 +67,7 @@ enum Act {
     Find,
     Only,
     Log(usize),
+    Day(u64),
     More,
     Fresh,
     Copy,
@@ -95,10 +97,11 @@ macro_rules! n {
         || tr!($s)
     };
 }
-const PAGES: [Page; 17] = [
+const PAGES: [Page; 18] = [
     Page { id: "pc", icon: '\u{E977}', name: n!("Este computador"), cols: &[(n!("O quê"), 190.0, 0.3), (n!("Valor"), 200.0, 1.0)], grouped: true, live: false, gap: false },
     Page { id: "discos", icon: '\u{EDA2}', name: n!("Discos"), cols: &[(n!("Nome"), 170.0, 1.0), (n!("Formato"), 80.0, 0.1), (n!("Tamanho"), 90.0, 0.1), (n!("Livre"), 90.0, 0.1)], grouped: true, live: false, gap: false },
     Page { id: "eventos", icon: '\u{E7BA}', name: n!("Eventos"), cols: &[(n!("Tipo"), 96.0, 0.0), (n!("Quando"), 130.0, 0.0), (n!("O que aconteceu"), 180.0, 1.0), (n!("Quem"), 120.0, 0.2), (n!("Código"), 62.0, 0.0)], grouped: false, live: false, gap: false },
+    Page { id: "saude", icon: '\u{E95E}', name: n!("Confiabilidade"), cols: &[(n!("O que aconteceu"), 230.0, 1.0), (n!("Hora"), 64.0, 0.0), (n!("Quem"), 130.0, 0.3)], grouped: true, live: false, gap: false },
     Page { id: "atualizacoes", icon: '\u{E777}', name: n!("Atualizações"), cols: &[(n!("Nome"), 220.0, 1.0), (n!("Resultado"), 90.0, 0.0), (n!("Quando"), 130.0, 0.0)], grouped: false, live: false, gap: false },
     Page { id: "recursos", icon: '\u{E74C}', name: n!("Recursos do Windows"), cols: &[(n!("Nome"), 210.0, 1.0), (n!("Estado"), 110.0, 0.0), (n!("Nome interno"), 150.0, 0.5)], grouped: false, live: false, gap: false },
     Page { id: "servicos", icon: '\u{E9F5}', name: n!("Serviços"), cols: &[(n!("Nome"), 200.0, 1.0), (n!("Estado"), 100.0, 0.0), (n!("Começa"), 160.0, 0.1)], grouped: false, live: true, gap: true },
@@ -128,6 +131,7 @@ const GAP: f32 = 9.0;
 const ROW: f32 = 34.0;
 const HEAD: f32 = 34.0;
 const TOP: f32 = BAR + 48.0;
+const CHART: f32 = 148.0;
 const FIND: usize = 0;
 const NAME: usize = 1;
 const VALUE: usize = 2;
@@ -137,6 +141,8 @@ enum Back {
     /// Página, pedido e o que veio.
     Lines(usize, u64, Result<Vec<Line>>),
     Shields([bool; 3]),
+    /// Desde quando o diário do Windows guarda.
+    Since(u64),
     Done(Op, Result<()>),
 }
 /// O que está sendo escrito no painel da direita.
@@ -166,6 +172,9 @@ struct Manage {
     area: smooth_base::area::Area,
     form: Option<Form>,
     shields: Option<[bool; 3]>,
+    /// O dia escolhido no gráfico da confiabilidade, e o primeiro que se conhece.
+    day: Option<u64>,
+    since: u64,
     wrong: String,
     loading: bool,
     busy: bool,
@@ -198,6 +207,7 @@ impl Manage {
                     "pc" => pc::about(),
                     "discos" => pc::disks(),
                     "eventos" => events::load(log, only, most),
+                    "saude" => rely::load(),
                     "atualizacoes" => pc::updates(),
                     "servicos" => services::load(false),
                     "drivers" => services::load(true),
@@ -216,6 +226,9 @@ impl Manage {
                 }
             };
             let _ = tx.send(Back::Lines(at, turn, r));
+            if id == "saude" {
+                let _ = tx.send(Back::Since(if cfg!(debug_assertions) { rely::now() - 26 * rely::DAY } else { rely::since() }));
+            }
             if id == "firewall" {
                 let s = if cfg!(debug_assertions) { Some([true, true, false]) } else { net::shields() };
                 if let Some(s) = s {
@@ -233,7 +246,7 @@ impl Manage {
             "conexoes" | "firewall" | "tarefas" | "recursos" => l.on,
             _ => matches!(l.dot, Dot::Warn | Dot::Bad),
         };
-        self.seen = see(&self.lines, &self.fields[FIND].string(), self.sort, p.grouped, |l| !bad || keep(l));
+        self.seen = see(&self.lines, &self.fields[FIND].string(), self.sort, p.grouped, |l| (!bad || keep(l)) && self.day.is_none_or(|d| rely::day(l.nums[1]) == d));
     }
     /// O nome do filtro desta página, se ela tem um.
     fn filter(&self) -> Option<&'static str> {
@@ -244,13 +257,14 @@ impl Manage {
             "firewall" => tr!("Só ligadas"),
             "tarefas" => tr!("Só ativas"),
             "recursos" => tr!("Só ligados"),
-            "aparelhos" | "atualizacoes" => tr!("Só com problema"),
+            "aparelhos" | "atualizacoes" | "saude" => tr!("Só com problema"),
             _ => return None,
         })
     }
     fn go(&mut self, d: &mut Desk<Self>, i: usize) {
         (self.at, self.sort, self.pick, self.form, self.down) = (i, None, None, None, 0.0);
         self.only = page(i).id == "eventos";
+        self.day = None;
         self.wrong.clear();
         self.fields[NOTE].wipe();
         self.fields[FIND].wipe();
@@ -279,7 +293,8 @@ impl Manage {
             "hosts" => vec![if l.on { (Op::Off, tr!("Desligar"), '\u{E733}', true) } else { (Op::On, tr!("Ligar"), '\u{E73E}', true) }, (Op::Edit, tr!("Editar"), '\u{E70F}', true), (Op::Delete, tr!("Apagar"), '\u{E74D}', true)],
             "variaveis" => vec![(Op::Edit, tr!("Editar"), '\u{E70F}', true), (Op::Delete, tr!("Apagar"), '\u{E74D}', true)],
             "discos" if l.on => vec![(Op::Show, tr!("Abrir"), '\u{E8E5}', true), (Op::Analyse, tr!("Ver o que ocupa"), '\u{EB05}', ops::sibling("Disk").is_some())],
-            "conexoes" => vec![(Op::Show, tr!("Mostrar o programa"), '\u{E838}', self.file().is_some())],
+            "saude" if self.file().is_none() => vec![],
+            "conexoes" | "saude" => vec![(Op::Show, tr!("Mostrar o programa"), '\u{E838}', self.file().is_some())],
             "senhas" => vec![(Op::Delete, tr!("Apagar"), '\u{E74D}', true)],
             "certificados" => vec![(Op::Save, tr!("Salvar uma cópia"), '\u{E74E}', true)],
             "atualizacoes" => vec![(Op::Web, tr!("Mais sobre isto"), '\u{E774}', self.link().is_some())],
@@ -473,6 +488,77 @@ impl Manage {
     fn top(&self, n: usize) -> f32 {
         4.0 + self.seen[..n].iter().map(|s| if matches!(s, Seen::Head(..)) { HEAD } else { ROW }).sum::<f32>()
     }
+    /// Um traço por dia, mais alto quanto mais coisas falharam; embaixo, um ponto nos dias em que algo mudou.
+    fn draw_days(&mut self, p: &mut Painter, ui: &mut Ui<Act>, r: Rect) {
+        let pal = ui.pal;
+        let red = pal.bad;
+        let today = rely::day(rely::now());
+        let all = rely::days(&self.lines, today);
+        let bad: u32 = all.iter().map(|d| d[0]).sum();
+        let clean = all.iter().rev().take_while(|d| d[0] == 0).count();
+        let (x, w) = (r.x + 16.0, r.w - 32.0);
+        if !self.loading || !self.lines.is_empty() {
+            let s = match bad {
+                0 => tr!("Nenhum problema em 30 dias").to_string(),
+                1 => tr!("1 problema em 30 dias").to_string(),
+                _ => tr!("{} problemas em 30 dias", bad),
+            };
+            p.text(&s, rect(x, r.y + 10.0, w, 24.0), style(15.0, 650, if bad == 0 { pal.good } else { pal.text }, Align::Left));
+            let s = match clean {
+                _ if bad == 0 => String::new(),
+                0 => tr!("O último foi hoje").to_string(),
+                1 => tr!("O último foi ontem").to_string(),
+                _ => tr!("O último foi há {} dias", clean),
+            };
+            p.text(&s, rect(x, r.y + 10.0, w, 24.0), style(12.5, 500, pal.dim, Align::Right));
+        }
+        let (top, step) = (r.y + 42.0, w / rely::DAYS as f32);
+        const TALL: f32 = 62.0;
+        let most = all.iter().map(|d| d[0] + d[1]).max().unwrap_or(0).max(4) as f32;
+        for (i, d) in all.iter().enumerate() {
+            let n = today + 1 + i as u64 - rely::DAYS as u64;
+            let c = rect(x + i as f32 * step, top - 4.0, step, TALL + 16.0);
+            let known = n >= self.since;
+            if self.day == Some(n) {
+                p.fill(c.inset(0.5, 0.0), 7.0, pal.accent.alpha(0.2));
+            }
+            let bw = (step - 5.0).clamp(4.0, 16.0);
+            let b = rect(c.cx() - bw / 2.0, top, bw, TALL);
+            // O dia de que não se sabe nada fica só no contorno.
+            if known { p.fill(b, 4.0, pal.track) } else { p.stroke(b, 4.0, 1.0, pal.line) }
+            // Os avisos por cima dos problemas, os dois na mesma escala.
+            let (one, two) = (d[0] as f32 / most * TALL, d[1] as f32 / most * TALL);
+            if d[0] + d[1] > 0 {
+                p.fill(rect(b.x, b.bottom() - one - two, bw, one + two), 4.0, if d[1] > 0 { pal.warn } else { red });
+                if d[0] > 0 && d[1] > 0 {
+                    p.fill(rect(b.x, b.bottom() - one, bw, one), 4.0, red);
+                }
+            }
+            if d[2] > 0 {
+                p.circle(c.cx(), b.bottom() + 6.0, 2.2, pal.accent);
+            }
+            if known {
+                ui.round(c.inset(0.5, 0.0), 7.0, Act::Day(n));
+            }
+        }
+        let y = top + TALL + 14.0;
+        let small = |a| style(11.5, 500, pal.faint, a);
+        p.text(&rely::name(today + 1 - rely::DAYS as u64), rect(x, y, 120.0, 18.0), small(Align::Left));
+        p.text(tr!("hoje"), rect(x + w - 60.0, y, 60.0, 18.0), small(Align::Right));
+        // O que cada cor quer dizer, no meio, quando cabe.
+        let key = [(red, tr!("Problema")), (pal.warn, tr!("Aviso")), (pal.accent, tr!("Algo mudou"))];
+        let full: f32 = key.iter().map(|k| p.measure(k.1, 11.5, 500) + 28.0).sum();
+        if full < w - 200.0 {
+            let mut kx = r.cx() - full / 2.0;
+            for (c, s) in key {
+                p.circle(kx + 5.0, y + 9.5, 3.5, c);
+                let tw = p.measure(s, 11.5, 500);
+                p.text(s, rect(kx + 14.0, y, tw + 4.0, 18.0), small(Align::Left));
+                kx += tw + 28.0;
+            }
+        }
+        p.fill(rect(r.x + 1.0, r.bottom() - 1.0, r.w - 2.0, 1.0), 0.0, pal.line);
+    }
     fn draw_panel(&mut self, p: &mut Painter, ui: &mut Ui<Act>) {
         let (pal, r) = (ui.pal, self.panel(ui.size));
         ui.card(p, r);
@@ -499,6 +585,7 @@ impl Manage {
             }
             let s = match self.page().id {
                 "eventos" => tr!("Escolha um evento para ler tudo o que ele diz."),
+                "saude" => tr!("O que parou de funcionar, e o que foi instalado por perto. Quando algo começa a falhar, a causa costuma ser o que mudou pouco antes. Clique num dia para ver só ele."),
                 "hosts" => tr!("Aqui um nome leva direto a um endereço, sem perguntar à internet. É o arquivo hosts do Windows."),
                 "variaveis" => tr!("Valores que os programas consultam ao abrir, como as pastas do Path."),
                 "recursos" => tr!("Partes do Windows que vêm desligadas, ou que dá para tirar. Mudar uma pede o administrador."),
@@ -651,7 +738,7 @@ impl Program for Manage {
         let (tx, rx) = channel();
         let want = std::env::args().nth(1).or_else(|| d.saved("pagina").map(str::to_string)).unwrap_or_default();
         let at = (0..COUNT).find(|i| page(*i).id == want.trim_start_matches("--")).unwrap_or(0);
-        let mut m = Manage { at, lines: vec![], seen: vec![], pick: None, sort: None, only: false, log: 0, most: 400, fields: Default::default(), focus: FIND, left: [0.0; 4], held: false, area: Default::default(), form: None, shields: None, wrong: String::new(), loading: true, busy: false, turn: 0, down: 0.0, deep: 0.0, tx, rx };
+        let mut m = Manage { at, lines: vec![], seen: vec![], pick: None, sort: None, only: false, log: 0, most: 400, fields: Default::default(), focus: FIND, left: [0.0; 4], held: false, area: Default::default(), form: None, shields: None, day: None, since: 0, wrong: String::new(), loading: true, busy: false, turn: 0, down: 0.0, deep: 0.0, tx, rx };
         m.go(d, at);
         d.timer(LIVE, 4000);
         Ok(m)
@@ -713,6 +800,10 @@ impl Program for Manage {
             ui.choice(p, rect(l.x + 8.0, l.y + 8.0, l.w - 16.0, 34.0), &[(tr!("Sistema"), Act::Log(0)), (tr!("Programas"), Act::Log(1)), (tr!("Instalação"), Act::Log(2)), (tr!("Segurança"), Act::Log(3))], self.log);
             under += 44.0;
         }
+        if g.id == "saude" {
+            self.draw_days(p, ui, rect(l.x, l.y, l.w, CHART));
+            under += CHART;
+        }
         if g.id != "pc" {
             for (i, (x, w)) in self.cols(l.w).into_iter().enumerate() {
                 let s = (g.cols[i].0)();
@@ -741,6 +832,7 @@ impl Program for Manage {
         let up = match self.page().id {
             "pc" => 1.0,
             "eventos" => HEAD + 44.0,
+            "saude" => HEAD + CHART,
             _ => HEAD,
         };
         Some((rect(l.x + 1.0, l.y + up, l.w - 2.0, l.h - up - 1.0), self.tall()))
@@ -837,6 +929,14 @@ impl Program for Manage {
                 self.only = !self.only;
                 d.jump(0.0);
                 if self.page().id == "eventos" { self.load(d, false) } else { self.look() }
+            }
+            Act::Day(n) => {
+                self.day = if self.day == Some(n) { None } else { Some(n) };
+                self.look();
+                if self.day.is_some() && self.one().is_some_and(|l| Some(rely::day(l.nums[1])) != self.day) {
+                    self.pick = None;
+                }
+                d.jump(0.0);
             }
             Act::Log(i) => {
                 (self.log, self.pick, self.most) = (i, None, 400);
@@ -1118,12 +1218,13 @@ impl Manage {
                 }
                 let bad = self.lines.iter().filter(|l| matches!(l.dot, Dot::Warn | Dot::Bad)).count();
                 d.sub = format!("{}, {}", (self.page().name)(), if self.lines.len() == 1 { tr!("1 item").to_string() } else { tr!("{} itens", self.lines.len()) });
-                if bad > 0 && matches!(self.page().id, "aparelhos" | "servicos" | "discos" | "variaveis") {
+                if bad > 0 && matches!(self.page().id, "aparelhos" | "servicos" | "discos" | "variaveis" | "saude") {
                     d.sub += &format!(", {}", if bad == 1 { tr!("1 com problema").to_string() } else { tr!("{} com problema", bad) });
                 }
             }
             Back::Lines(..) => {}
             Back::Shields(s) => self.shields = Some(s),
+            Back::Since(t) => self.since = rely::day(t),
             Back::Done(op, r) => {
                 self.busy = false;
                 self.wrong.clear();

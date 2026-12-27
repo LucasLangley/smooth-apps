@@ -73,7 +73,10 @@ pub fn see(all: &[Line], query: &str, sort: Option<(usize, bool)>, grouped: bool
         return v.into_iter().map(Seen::Row).collect();
     }
     let mut names: Vec<&str> = vec![];
-    for i in &v {
+    // Os grupos ficam no lugar de sempre; a ordem escolhida vale dentro de cada um.
+    let mut in_place = v.clone();
+    in_place.sort_unstable();
+    for i in &in_place {
         if !names.contains(&all[*i].group.as_str()) {
             names.push(&all[*i].group);
         }
@@ -113,6 +116,7 @@ mod tests {
         assert_eq!(r(see(&all, "", Some((1, true)), false, |_| true)), "alfa Beta Áustria");
         assert_eq!(r(see(&all, "aust", None, false, |_| true)), "Áustria");
         assert_eq!(r(see(&all, "x", None, true, |_| true)), "[x 2] Beta Áustria");
+        assert_eq!(r(see(&all, "", Some((0, false)), true, |_| true)), "[x 2] Áustria Beta [y 1] alfa");
         assert_eq!(r(see(&all, "", None, true, |l| l.group == "y")), "[y 1] alfa");
         assert_eq!(export(&["Nome", "Tamanho"], &all, &[Seen::Head("x".into(), 1), Seen::Row(0)]), "Nome\tTamanho\r\nx\r\nBeta\t20 MB\r\n");
     }

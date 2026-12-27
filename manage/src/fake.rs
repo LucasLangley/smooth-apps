@@ -6,7 +6,7 @@ use windows::Win32::System::Services::{SERVICE_AUTO_START, SERVICE_DEMAND_START,
 
 const DAY: u64 = 864_000_000_000;
 fn at(back: u64) -> u64 {
-    // 24/12/2026 14:03 em Greenwich.
+    // 25/12/2025 14:03 em Greenwich.
     134_111_449_800_000_000 - back
 }
 fn when(t: u64) -> String {
@@ -71,6 +71,31 @@ pub fn load(page: &str) -> Vec<Line> {
                     l
                 })
                 .collect()
+        }
+        "saude" => {
+            let v = |s: &[(&str, &str)]| s.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+            let app = v(&[("AppName", "exemplo.exe"), ("AppVersion", "2.4.1"), ("ModuleName", "complemento.dll"), ("ExceptionCode", "c0000005"), ("AppPath", r"C:\Program Files\Exemplo\exemplo.exe")]);
+            let hang = v(&[("", "desenho.exe"), ("", "7.0"), ("", ""), ("", ""), ("", ""), ("", r"C:\Program Files\Desenho\desenho.exe")]);
+            let msi = |n, c| v(&[("", n), ("", "2.4.1"), ("", "1046"), ("", c), ("", "Contoso")]);
+            let up = |n| v(&[("errorCode", "0x80070002"), ("updateTitle", n)]);
+            // Horas atrás, quem escreveu, qual registro e o que veio nele.
+            let all = [
+                (3, "Application Error", 1000, app.clone()),
+                (5, "Application Error", 1000, app.clone()),
+                (27, "Application Error", 1000, app.clone()),
+                (30, "MsiInstaller", 1033, msi("Complemento do Exemplo", "0")),
+                (52, "Microsoft-Windows-WindowsUpdateClient", 19, up("Atualização cumulativa de exemplo (KB0000001)")),
+                (122, "Application Hang", 1002, hang.clone()),
+                (170, "Microsoft-Windows-WindowsUpdateClient", 20, up("Driver de exemplo 10.0.1.24")),
+                (290, "Microsoft-Windows-WER-SystemErrorReporting", 1001, v(&[("param1", "0x00000116 (0x0, 0x1)"), ("param2", r"C:\Windows\MEMORY.DMP")])),
+                (291, "Display", 4101, v(&[("", "exvideo")])),
+                (296, "Microsoft-Windows-WindowsUpdateClient", 19, up("Vídeo de exemplo 31.0")),
+                (410, "Microsoft-Windows-Kernel-Power", 41, v(&[("BugcheckCode", "0")])),
+                (560, "Service Control Manager", 7034, v(&[("param1", "Atualizador do Exemplo")])),
+                (590, "MsiInstaller", 1034, msi("Programa antigo", "0")),
+            ];
+            let now = crate::rely::now();
+            crate::rely::lines(all.iter().filter_map(|(h, from, id, v)| crate::rely::read(from, *id, now - h * DAY / 24, v)).collect())
         }
         "aparelhos" => [
             ("Adaptadores de rede", "Placa de rede Exemplo", 0),
