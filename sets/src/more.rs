@@ -243,6 +243,12 @@ fn apply(op: &[String]) -> Result<()> {
         ["hora", "ligar"] => set_type("NTP").and_then(|_| sync()),
         ["hora", "desligar"] => set_type("NoSync").and_then(|_| tool("w32tm.exe", &["/config", "/update"]).or(Ok(()))),
         ["hora", "acertar"] => sync(),
+        ["hora", "por", t] => crate::time::set_clock(t),
+        // O que abre com o Windows para todo mundo: só um que já está na lista.
+        ["inicio", how @ ("ligar" | "desligar"), key, value] => {
+            let s = crate::sys::startups().into_iter().find(|s| s.admin && s.key == key && s.value == value).ok_or_else(|| Error::from(E_INVALIDARG))?;
+            crate::sys::set_startup(&s, how == "ligar")
+        }
         _ => Err(E_INVALIDARG.into()),
     }
 }

@@ -2,6 +2,7 @@
 //! Smooth Settings: os ajustes do Windows que mais se usam, e um caminho direto para os outros.
 mod links;
 mod more;
+mod power;
 mod show;
 mod sys;
 mod time;
@@ -17,7 +18,7 @@ use smooth_base::field::{Did, Field};
 use smooth_base::menu::{Item, Row};
 use smooth_base::shell::{self, About, Desk, Program, Reply, Tone, Ui, BAR, MINE, PAD};
 use smooth_base::win::{self, Ev};
-use smooth_base::{boss, files, ops, pic, pick, style};
+use smooth_base::{boss, files, moment, ops, pic, pick, style};
 use smooth_compose::painter::Bitmap;
 use smooth_compose::parts::Frame;
 use smooth_compose::{Align, Gfx, Painter};
@@ -116,6 +117,8 @@ enum What {
     Tune(usize),
     /// Como a VPN nova chega ao servidor.
     Way,
+    /// Uma opção avançada de energia, na tomada ou na bateria.
+    Opt(usize, bool),
 }
 /// Uma lista que abre dentro da página, com o caminho de volta.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -129,6 +132,8 @@ enum Sub {
     /// Uma VPN da lista, e a que se está criando.
     Vpn(usize),
     NewVpn,
+    /// As opções avançadas do plano de energia.
+    Power,
 }
 impl Sub {
     fn page(self) -> Page {
@@ -137,6 +142,7 @@ impl Sub {
             Sub::Zone | Sub::Country | Sub::Board => Page::Time,
             Sub::Tunes => Page::Sound,
             Sub::Vpn(_) | Sub::NewVpn => Page::Network,
+            Sub::Power => Page::Power,
         }
     }
 }
@@ -162,6 +168,7 @@ enum Slot {
     Gate(usize),
     Name,
     Hex,
+    When,
     VpnName,
     VpnServer,
     VpnKey,
@@ -176,6 +183,7 @@ enum Group {
     Ip(usize),
     Name,
     Hex,
+    When,
     /// Criar uma VPN, e entrar nela.
     Vpn,
     Login,
@@ -192,6 +200,7 @@ impl Slot {
             Slot::Ip(i) | Slot::Mask(i) | Slot::Gate(i) => Group::Ip(i),
             Slot::Name => Group::Name,
             Slot::Hex => Group::Hex,
+            Slot::When => Group::When,
             Slot::VpnName | Slot::VpnServer | Slot::VpnKey => Group::Vpn,
             Slot::VpnUser | Slot::VpnPass => Group::Login,
         }
@@ -205,6 +214,7 @@ impl Group {
             Group::Ip(i) => vec![Slot::Ip(i), Slot::Mask(i), Slot::Gate(i)],
             Group::Name => vec![Slot::Name],
             Group::Hex => vec![Slot::Hex],
+            Group::When => vec![Slot::When],
             Group::Vpn => vec![Slot::VpnName, Slot::VpnServer, Slot::VpnKey],
             Group::Login => vec![Slot::VpnUser, Slot::VpnPass],
         }
@@ -218,6 +228,7 @@ enum Fake {
     Form(time::Way),
     Press(Button, bool),
     Look,
+    Online,
 }
 /// A mudança de tela que ainda espera confirmação, e como desfazer.
 enum Trial {
@@ -243,7 +254,8 @@ enum Act {
     Remove(usize),
     RemoveNow(usize),
     Start(usize),
-    Admin,
+    /// Um que abre para todos os usuários: o Windows pede a permissão.
+    Admin(usize),
     KeepMode,
     UndoMode,
     Open(Sub),
@@ -319,6 +331,9 @@ enum Got {
     Tellers(Vec<who::Who>),
     Rows(Sub, Vec<time::Row>),
     Tunes(Vec<tunes::Tune>),
+    Opts(Vec<power::Opt>),
+    /// Os da Loja que abrem com o Windows.
+    Starts(Vec<sys::Startup>),
     Vpns(Vec<vpn::Vpn>),
     /// Uma VPN foi criada ou apagada: volta para a página.
     Home(&'static str),
@@ -384,6 +399,7 @@ struct Sets {
     online: bool,
     helps: Vec<(Aid, (bool, bool))>,
     tunes: Option<Vec<tunes::Tune>>,
+    opts: Option<Vec<power::Opt>>,
     schemes: Vec<(String, String)>,
     scheme: Option<String>,
     vpns: Vec<vpn::Vpn>,
@@ -576,7 +592,11 @@ impl Sets {
                 });
             }
             Page::Apps => self.list(d),
-            Page::Startup => self.starts = if sys::REAL { sys::startups() } else { sample::starts() },
+            Page::Startup => {
+                self.starts = if sys::REAL { sys::startups() } else { sample::starts() };
+                // O nome dos da Loja demora mais a sair.
+                self.work(d, || Got::Starts(if sys::REAL { sys::store_starts() } else { vec![] }));
+            }
             Page::Power => {
                 self.plans = sys::plans();
                 self.buttons = if sys::REAL { more::buttons() } else { (vec![Button::Power, Button::Lid], vec![0, 1, 2, 3]) };
@@ -591,7 +611,7 @@ impl Sets {
             Page::Toasts => self.work(d, || Got::Tellers(if sys::REAL { who::tellers() } else { who::sample::tellers() })),
             Page::Time => {
                 self.boards = time::boards();
-                self.online = time::online();
+                self.online = self.fake(Fake::Online).map_or_else(time::online, |n| n == 1);
                 d.timer(POLL, 1000);
             }
             Page::Access => self.helps = [Aid::Sticky, Aid::Filter, Aid::Toggle, Aid::Mouse].into_iter().map(|a| (a, more::helps(a))).collect(),
@@ -610,6 +630,7 @@ impl Sets {
         }
         self.work(d, move || match s {
             Sub::Tunes | Sub::Vpn(_) | Sub::NewVpn => Got::Tunes(tunes::all()),
+            Sub::Power => Got::Opts(power::all()),
             Sub::Perm(i) => Got::Rule(i, if sys::REAL { who::rule(who::KINDS[i].id) } else { who::sample::rule(who::KINDS[i].id) }),
             Sub::Zone => Got::Rows(s, time::zones()),
             Sub::Country => Got::Rows(s, time::countries()),
@@ -643,7 +664,7 @@ impl Sets {
             Slot::Name => self.machine.name.clone(),
             Slot::Hex => self.accent.map(|c| format!("#{c:06X}")).unwrap_or_default(),
             Slot::VpnUser => self.tunnel().map(|v| v.user.clone()).unwrap_or_default(),
-            Slot::VpnName | Slot::VpnServer | Slot::VpnKey | Slot::VpnPass => String::new(),
+            Slot::VpnName | Slot::VpnServer | Slot::VpnKey | Slot::VpnPass | Slot::When => String::new(),
         }
     }
     fn written(&self, s: Slot) -> String {
@@ -728,6 +749,10 @@ impl Sets {
             Group::Hex => match more::hex(&w(Slot::Hex)) {
                 Some(c) => return self.act(d, Act::Accent(c)),
                 None => d.say(tr!("Escreva assim: #0078D4")),
+            },
+            Group::When => match moment::parse(&w(Slot::When), time::month_first()) {
+                Some(t) => self.boss(d, vec!["hora".into(), "por".into(), moment::plain(&t)], tr!("Relógio acertado")),
+                None => d.say(tr!("Escreva assim: {}", time::written())),
             },
             Group::Vpn => {
                 let (name, to, key, way) = (w(Slot::VpnName), w(Slot::VpnServer), w(Slot::VpnKey), self.way);
@@ -962,8 +987,8 @@ impl Sets {
                 }));
                 for (i, s) in self.starts.iter().enumerate() {
                     let exe = PathBuf::from(sys::split(&s.line).0);
-                    let sub = if s.admin { tr!("Vale para todos os usuários").into() } else { exe.to_string_lossy().into_owned() };
-                    v.push(Piece::Line(Line { icon: '\u{E71D}', art: Some(exe).filter(|e| e.exists()), name: s.name.clone(), sub, ctl: Ctl::Switch(s.on, if s.admin { Act::Admin } else { Act::Start(i) }) }));
+                    let sub = if s.admin { tr!("Vale para todos os usuários").into() } else if s.key == sys::STORE { tr!("Da Microsoft Store").into() } else { exe.to_string_lossy().into_owned() };
+                    v.push(Piece::Line(Line { icon: '\u{E71D}', art: Some(exe).filter(|e| s.key == sys::STORE || e.exists()), name: s.name.clone(), sub, ctl: Ctl::Switch(s.on, if s.admin { Act::Admin(i) } else { Act::Start(i) }) }));
                 }
             }
             Page::Power => {
@@ -1001,6 +1026,7 @@ impl Sets {
                 if let Some(p) = self.plans.0.get(self.plans.1) {
                     v.push(Piece::Head(tr!("Desempenho").into()));
                     v.push(line('\u{E9F5}', tr!("Plano de energia"), "", if self.plans.0.len() > 1 { Ctl::Pick(p.1.clone(), Act::Drop(What::Plan)) } else { Ctl::Text(p.1.clone()) }));
+                    v.push(line('\u{E713}', tr!("Opções avançadas"), tr!("Disco, USB, processador, placa e o que mais o plano controla"), Ctl::Go(Act::Open(Sub::Power))));
                 }
             }
             Page::Input => {
@@ -1057,6 +1083,9 @@ impl Sets {
                 v.push(line('\u{E774}', tr!("Acertar pela internet"), tr!("O relógio se corrige sozinho"), Ctl::Switch(self.online, Act::Online)));
                 if self.online {
                     v.push(line('\u{E895}', tr!("O relógio está errado?"), "", Ctl::Button(tr!("Acertar agora"), Act::Sync)));
+                } else {
+                    v.push(line('\u{E823}', tr!("Acertar à mão"), tr!("A data e a hora certas"), Ctl::Write(Slot::When, if time::month_first() { "12/27/2026 14:30" } else { "27/12/2026 14:30" })));
+                    save(&mut v, Group::When, tr!("Acertar agora"));
                 }
                 v.push(Piece::Head(tr!("Região").into()));
                 v.push(line('\u{E909}', tr!("País"), tr!("Notícias, preços e lojas usam este"), Ctl::Into(time::country(), Act::Open(Sub::Country))));
@@ -1151,6 +1180,25 @@ impl Sets {
             v.push(line('\0', t.name.clone(), "", Ctl::Tune(if f.is_empty() { tr!("Nenhum").into() } else { f }, i)));
         }
     }
+    fn make_power(&self, v: &mut Vec<Piece>) {
+        let Some(all) = &self.opts else { return v.push(Piece::Note(tr!("Lendo a lista…").into())) };
+        if let Some(p) = self.plans.0.get(self.plans.1) {
+            v.push(Piece::Note(tr!("Estas mudanças valem só para o plano {}.", p.1)));
+        }
+        let bat = sys::battery().is_some();
+        let mut head = "";
+        for (i, o) in all.iter().enumerate() {
+            if head != o.group {
+                head = &o.group;
+                v.push(Piece::Head(o.group.clone()));
+            }
+            for (b, sub) in [(false, tr!("Na tomada")), (true, tr!("Na bateria"))] {
+                if bat || !b {
+                    v.push(line('\0', o.name.clone(), if bat { sub } else { "" }, Ctl::Pick(power::say(&o.kind, o.now[b as usize]), Act::Drop(What::Opt(i, b)))));
+                }
+            }
+        }
+    }
     fn make_vpn(&self, new: bool, v: &mut Vec<Piece>) {
         if new {
             v.push(line('\u{E8AC}', tr!("Nome"), tr!("Como você quer ver na lista"), Ctl::Write(Slot::VpnName, "")));
@@ -1182,6 +1230,7 @@ impl Sets {
     fn make_sub(&self, s: Sub, v: &mut Vec<Piece>) {
         match s {
             Sub::Tunes => return self.make_tunes(v),
+            Sub::Power => return self.make_power(v),
             Sub::Vpn(_) | Sub::NewVpn => return self.make_vpn(s == Sub::NewVpn, v),
             _ => {}
         }
@@ -1405,6 +1454,7 @@ impl Program for Sets {
             online: false,
             helps: vec![],
             tunes: None,
+            opts: None,
             schemes: vec![],
             scheme: None,
             vpns: vec![],
@@ -1496,6 +1546,7 @@ impl Program for Sets {
             Some(Sub::Country) => (tr!("País"), tr!("Onde este computador está")),
             Some(Sub::Board) => (tr!("Teclados"), tr!("O desenho das teclas, em cada idioma")),
             Some(Sub::Tunes) => (tr!("Sons do Windows"), tr!("O que toca em cada coisa")),
+            Some(Sub::Power) => (tr!("Opções avançadas de energia"), self.plans.0.get(self.plans.1).map_or("", |p| &p.1)),
             Some(Sub::NewVpn) => (tr!("VPN nova"), tr!("Um caminho cifrado até outra rede")),
             Some(Sub::Vpn(_)) => (self.tunnel().map_or("VPN", |v| &v.name), "VPN"),
             None if self.query.is_empty() => (name, sub),
@@ -1684,8 +1735,10 @@ impl Program for Sets {
                 self.changed(d, r);
                 Ok(())
             }
-            Act::Admin => {
-                d.say(tr!("Esse vale para todos: mude em Inicialização no Windows"));
+            Act::Admin(i) => {
+                let Some(s) = self.starts.get(i) else { return Ok(()) };
+                let op = vec!["inicio".into(), if s.on { "desligar" } else { "ligar" }.into(), s.key.into(), s.value.clone()];
+                self.boss(d, op, if s.on { tr!("Não abre mais com o Windows") } else { tr!("Agora abre com o Windows") });
                 Ok(())
             }
             Act::KeepMode => {
@@ -1836,6 +1889,7 @@ impl Program for Sets {
                 Ok(())
             }
             Act::Online => {
+                self.feign(Fake::Online, (!self.online).into());
                 self.boss(d, vec!["hora".into(), if self.online { "desligar" } else { "ligar" }.into()], if self.online { tr!("Agora você acerta o relógio") } else { tr!("Relógio acertado") });
                 Ok(())
             }
@@ -2003,6 +2057,12 @@ impl Program for Sets {
                         Got::Tunes(t) => {
                             (self.schemes, self.scheme) = (tunes::schemes(), tunes::scheme(&t));
                             self.tunes = Some(t);
+                        }
+                        Got::Opts(o) => self.opts = Some(o),
+                        Got::Starts(v) => {
+                            self.starts.retain(|s| s.key != sys::STORE);
+                            self.starts.extend(v);
+                            self.starts.sort_by_key(|s| s.name.to_lowercase());
                         }
                         Got::Vpns(v) => {
                             // Mudou a lista por fora: a que estava aberta pode ser outra.
@@ -2280,6 +2340,10 @@ impl Sets {
                 (own(&[tr!("Nenhum"), tr!("O do Windows"), tr!("Outro arquivo…")]), Some(at))
             }
             What::Way => (own(&vpn::ways()), Some(self.way)),
+            What::Opt(i, b) => self.opts.as_ref().and_then(|o| o.get(i)).map(|o| {
+                let (all, now) = (power::steps(&o.kind, o.now[b as usize]), o.now[b as usize]);
+                (all.iter().map(|n| power::say(&o.kind, *n)).collect(), all.iter().position(|n| *n == now))
+            }).unwrap_or_default(),
             What::Idle(s, b) => (IDLES.iter().map(|n| minutes(*n)).collect(), self.idle(s, b).and_then(|n| IDLES.iter().position(|i| *i == n))),
         }
     }
@@ -2448,6 +2512,15 @@ impl Sets {
             What::Tune(n) => {
                 let own = self.tunes.as_ref().and_then(|t| t.get(n)).map(|t| t.own.clone()).unwrap_or_default();
                 self.tune(d, n, if i == 0 { String::new() } else { own });
+            }
+            What::Opt(n, b) => {
+                let Some(o) = self.opts.as_mut().and_then(|o| o.get_mut(n)) else { return Ok(()) };
+                let Some(to) = power::steps(&o.kind, o.now[b as usize]).get(i).copied() else { return Ok(()) };
+                let r = power::set(o, b, to);
+                if r.is_ok() {
+                    o.now[b as usize] = to;
+                }
+                self.changed(d, r);
             }
             What::Way => {
                 self.way = i;

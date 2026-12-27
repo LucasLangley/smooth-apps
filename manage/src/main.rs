@@ -24,7 +24,7 @@ use smooth_base::field::{Did, Field};
 use smooth_base::menu::{Item, Row};
 use smooth_base::shell::{self, About, Desk, Program, Reply, Tone, Ui, BAR, MINE, PAD};
 use smooth_base::win::{self, Ev};
-use smooth_base::{ops, pick, style, tr};
+use smooth_base::{moment, ops, pick, style, tr};
 use smooth_compose::{Align, Painter, TextStyle};
 use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
@@ -88,6 +88,10 @@ enum Act {
     Do(Op),
     Sure(Op),
     Field(usize),
+    /// Quando a tarefa roda, e em que dias da semana.
+    When(usize),
+    Weekday(u8),
+    Browse,
     Keep,
     Leave,
 }
@@ -175,7 +179,11 @@ struct Form {
     id: String,
     /// Uma pasta por linha.
     list: bool,
+    /// De uma tarefa: a posição em `HOWS`, e um bit por dia da semana a partir do domingo.
+    how: usize,
+    days: u8,
 }
+const HOWS: [&str; 4] = ["uma", "dia", "semana", "entrar"];
 struct Manage {
     at: usize,
     lines: Vec<Line>,
@@ -332,7 +340,11 @@ impl Manage {
             "servicos" => vec![(Op::Start, tr!("Iniciar"), '\u{E768}', !l.on), (Op::Stop, tr!("Parar"), '\u{E71A}', l.on), (Op::Restart, tr!("Reiniciar"), '\u{E72C}', l.on)],
             "tarefas" => {
                 let run = is("rodando");
-                vec![if run { (Op::End, tr!("Parar"), '\u{E71A}', true) } else { (Op::Run, tr!("Rodar agora"), '\u{E768}', l.on) }, if l.on { (Op::Off, tr!("Desativar"), '\u{E733}', true) } else { (Op::On, tr!("Ativar"), '\u{E73E}', true) }]
+                let mut v = vec![if run { (Op::End, tr!("Parar"), '\u{E71A}', true) } else { (Op::Run, tr!("Rodar agora"), '\u{E768}', l.on) }, if l.on { (Op::Off, tr!("Desativar"), '\u{E733}', true) } else { (Op::On, tr!("Ativar"), '\u{E73E}', true) }];
+                if tasks::own(&l.id) {
+                    v.push((Op::Delete, tr!("Apagar"), '\u{E74D}', !run));
+                }
+                v
             }
             "aparelhos" => vec![if l.on { (Op::Off, tr!("Desativar"), '\u{E733}', !is("fixo")) } else { (Op::On, tr!("Ativar"), '\u{E73E}', true) }],
             "impressoras" if l.id.starts_with("doc:") => vec![(Op::CancelDoc, tr!("Cancelar"), '\u{E711}', true)],
@@ -385,6 +397,7 @@ impl Manage {
             ("tarefas", Op::End) => v(&["tarefa", "parar"]),
             ("tarefas", Op::On) => v(&["tarefa", "ligar"]),
             ("tarefas", Op::Off) => v(&["tarefa", "desligar"]),
+            ("tarefas", Op::Delete) => v(&["tarefa", "apagar"]),
             ("energia", Op::On) => Some(vec!["despertar".into(), "ligar".into(), name]),
             ("energia", Op::Off) => Some(vec!["despertar".into(), "desligar".into(), name]),
             ("aparelhos", Op::On) => v(&["aparelho", "ligar"]),
@@ -451,6 +464,7 @@ impl Manage {
             ("variaveis", Op::Delete) => (tr!("Apagar {}?", n), tr!("Programas que usam esta variável podem parar de funcionar. O valor de agora: {}", l.cells[1].chars().take(200).collect::<String>()), tr!("Apagar")),
             ("recursos", Op::On) => (tr!("Ligar {}?", n), tr!("O Windows instala esta parte, e às vezes baixa arquivos da Microsoft. Pode ser preciso reiniciar o computador.").into(), tr!("Ligar")),
             ("recursos", Op::Off) => (tr!("Desligar {}?", n), tr!("Os programas que usam esta parte param de funcionar. Dá para ligar de novo aqui mesmo. Pode ser preciso reiniciar o computador.").into(), tr!("Desligar")),
+            ("tarefas", Op::Delete) => (tr!("Apagar {}?", n), tr!("Ela não roda mais, e não dá para desfazer. Se foi um programa que criou, ele pode sentir falta.").into(), tr!("Apagar")),
             ("senhas", Op::Delete) => (tr!("Apagar a senha de {}?", n), tr!("Quem usa esta senha vai pedir para você entrar de novo. Não dá para desfazer.").into(), tr!("Apagar")),
             ("hosts", Op::Delete) => (tr!("Apagar esta linha?").into(), l.id.clone(), tr!("Apagar")),
             _ => return None,
@@ -465,7 +479,7 @@ impl Manage {
             self.fields[VALUE] = Field::new(&values[1].split(';').filter(|s| !s.trim().is_empty()).collect::<Vec<_>>().join("\n"));
         }
         self.focus = if fixed { VALUE } else { NAME };
-        self.form = Some(Form { title, fixed, id, list });
+        self.form = Some(Form { title, fixed, id, list, how: 1, days: 0 });
         self.area = Default::default();
         self.wrong.clear();
     }
@@ -473,10 +487,51 @@ impl Manage {
     fn order_fields(&self) -> Vec<usize> {
         match &self.form {
             Some(f) if f.fixed => vec![VALUE],
+            // Ao entrar na conta não tem hora.
+            Some(f) if self.page().id == "tarefas" && f.how != 3 => vec![NAME, VALUE, NOTE],
             Some(_) if matches!(self.page().id, "hosts" | "senhas") => vec![NAME, VALUE, NOTE],
             Some(_) => vec![NAME, VALUE],
             None => vec![FIND],
         }
+    }
+    /// O pedido de uma tarefa nova, ou o que falta.
+    fn task(&self, f: &Form) -> std::result::Result<Vec<String>, String> {
+        let s = |i: usize| self.fields[i].string().trim().to_string();
+        if !tasks::named(&s(NAME)) {
+            return Err(tr!("O nome não pode ficar vazio nem ter sinais como / : * ?").into());
+        }
+        if self.lines.iter().any(|l| l.id.to_lowercase() == format!("\\{}", s(NAME)).to_lowercase()) {
+            return Err(tr!("Já existe uma tarefa com esse nome.").into());
+        }
+        if tasks::command(&s(VALUE)).is_none() {
+            return Err(tr!("Escolha um programa que exista. O caminho vai inteiro, e o que passar a ele vem depois.").into());
+        }
+        let now = moment::now();
+        let at = match f.how {
+            0 => moment::parse(&s(NOTE), false).ok_or_else(|| tr!("Escreva o dia e a hora assim: {}", self.sooner(true)))?,
+            3 => now,
+            _ => {
+                let c = moment::clock(&s(NOTE)).ok_or_else(|| tr!("Escreva a hora assim: 14:30").to_string())?;
+                let t = windows::Win32::Foundation::SYSTEMTIME { wHour: c.wHour, wMinute: c.wMinute, wSecond: c.wSecond, wMilliseconds: 0, ..now };
+                // A hora de hoje já passou: começa amanhã, em vez de rodar agora.
+                if moment::before(&now, &t) { t } else { moment::tomorrow(&t) }
+            }
+        };
+        if f.how == 0 && !moment::before(&now, &at) {
+            return Err(tr!("Essa hora já passou.").into());
+        }
+        if f.how == 2 && f.days == 0 {
+            return Err(tr!("Escolha pelo menos um dia da semana.").into());
+        }
+        Ok(vec!["tarefa".into(), "criar".into(), s(NAME), s(VALUE), HOWS[f.how].into(), moment::plain(&at), f.days.to_string()])
+    }
+    /// Um exemplo de quando: a próxima hora cheia.
+    fn sooner(&self, day: bool) -> String {
+        let n = moment::now();
+        let t = windows::Win32::Foundation::SYSTEMTIME { wHour: (n.wHour + 1) % 24, wMinute: 0, wSecond: 0, wMilliseconds: 0, ..n };
+        let t = if n.wHour == 23 { moment::tomorrow(&t) } else { t };
+        let at = format!("{:02}:{:02}", t.wHour, t.wMinute);
+        if day { tr!("{}/{}/{} {}", format_args!("{:02}", t.wDay), format_args!("{:02}", t.wMonth), t.wYear, at) } else { at }
     }
     fn keep_form(&mut self, d: &mut Desk<Self>) {
         let Some(f) = &self.form else { return };
@@ -492,6 +547,15 @@ impl Manage {
             // Uma linha desligada continua desligada depois de editada.
             let line = if f.id.starts_with('#') { format!("# {line}") } else { line };
             vec!["host".to_string(), f.id.clone(), line]
+        } else if self.page().id == "tarefas" {
+            match self.task(f) {
+                Ok(v) => v,
+                Err(s) => {
+                    self.wrong = s;
+                    d.paint();
+                    return;
+                }
+            }
         } else if self.page().id == "senhas" {
             let Some(to) = keys::address(&s(NAME)).filter(|_| !s(VALUE).trim().is_empty() && !s(NOTE).is_empty()) else {
                 self.wrong = tr!("Preencha os três. O endereço é o nome ou o IP do outro computador, sem espaços.").into();
@@ -857,6 +921,9 @@ impl Manage {
         let pal = ui.pal;
         let (x, w) = (r.x + 16.0, r.w - 32.0);
         let Some(f) = &self.form else { return };
+        if self.page().id == "tarefas" {
+            return self.draw_task(p, ui, r, f.how, f.days);
+        }
         let (host, list, key) = (self.page().id == "hosts", f.list, self.page().id == "senhas");
         p.text(f.title, rect(x, r.y + 14.0, w, 24.0), style(16.0, 650, pal.text, Align::Left));
         let mut y = r.y + 50.0;
@@ -895,6 +962,47 @@ impl Manage {
         let (bw, y) = ((w - 8.0) / 2.0, r.bottom() - 52.0);
         ui.button(p, rect(x, y, bw, 38.0), tr!("Cancelar"), Tone::Plain, Act::Leave);
         ui.button(p, rect(x + bw + 8.0, y, bw, 38.0), if self.busy { tr!("Guardando…") } else { tr!("Guardar") }, Tone::Accent, Act::Keep);
+    }
+    fn draw_task(&mut self, p: &mut Painter, ui: &mut Ui<Act>, r: Rect, how: usize, days: u8) {
+        let pal = ui.pal;
+        let (x, w) = (r.x + 16.0, r.w - 32.0);
+        let label = |p: &Painter, s: &str, y: f32| p.text(s, rect(x + 2.0, y, w, 16.0), style(11.5, 600, pal.faint, Align::Left));
+        p.text(tr!("Nova tarefa"), rect(x, r.y + 14.0, w, 24.0), style(16.0, 650, pal.text, Align::Left));
+        let mut y = r.y + 50.0;
+        label(p, tr!("Nome"), y);
+        self.left[NAME] = ui.field(p, rect(x, y + 20.0, w, 38.0), '\0', tr!("Backup das fotos"), &self.fields[NAME], self.focus == NAME, Act::Field(NAME));
+        y += 70.0;
+        label(p, tr!("Programa, e o que passar a ele"), y);
+        self.left[VALUE] = ui.field(p, rect(x, y + 20.0, w - 44.0, 38.0), '\0', r"C:\…\programa.exe", &self.fields[VALUE], self.focus == VALUE, Act::Field(VALUE));
+        ui.icon(p, rect(x + w - 38.0, y + 20.0, 38.0, 38.0), '\u{E8E5}', false, tr!("Escolher o programa"), Act::Browse);
+        y += 70.0;
+        label(p, tr!("Quando"), y);
+        ui.choice(p, rect(x, y + 20.0, w, 36.0), &[(tr!("Uma vez"), Act::When(0)), (tr!("Todo dia"), Act::When(1))], how);
+        ui.choice(p, rect(x, y + 62.0, w, 36.0), &[(tr!("Toda semana"), Act::When(2)), (tr!("Ao entrar"), Act::When(3))], how.wrapping_sub(2));
+        y += 110.0;
+        if how == 2 {
+            let g = (w - 6.0 * 5.0) / 7.0;
+            // As iniciais, do domingo ao sábado.
+            for (i, s) in tr!("D S T Q Q S S").split(' ').take(7).enumerate() {
+                let (b, on) = (rect(x + i as f32 * (g + 5.0), y, g, 32.0), days >> i & 1 == 1);
+                p.fill(b, 10.0, if on { pal.accent } else { pal.track });
+                p.text(s, b, style(12.5, 600, if on { pal.on_accent } else { pal.dim }, Align::Center));
+                ui.round(b, 10.0, Act::Weekday(i as u8));
+            }
+            y += 44.0;
+        }
+        if how != 3 {
+            label(p, if how == 0 { tr!("Dia e hora") } else { tr!("Hora") }, y);
+            let hint = self.sooner(how == 0);
+            self.left[NOTE] = ui.field(p, rect(x, y + 20.0, w, 38.0), '\0', &hint, &self.fields[NOTE], self.focus == NOTE, Act::Field(NOTE));
+            y += 70.0;
+        }
+        let (s, c) = if self.wrong.is_empty() { (tr!("Roda com a sua conta, enquanto você estiver dentro dela. Se o computador estava desligado na hora, roda assim que der."), pal.dim) } else { (self.wrong.as_str(), pal.warn) };
+        let t = p.height(s, 12.5, 500, w);
+        p.text(s, rect(x, y + 2.0, w, t + 2.0), TextStyle { wrap: true, ..style(12.5, 500, c, Align::Left) });
+        let (bw, y) = ((w - 8.0) / 2.0, r.bottom() - 52.0);
+        ui.button(p, rect(x, y, bw, 38.0), tr!("Cancelar"), Tone::Plain, Act::Leave);
+        ui.button(p, rect(x + bw + 8.0, y, bw, 38.0), if self.busy { tr!("Criando…") } else { tr!("Criar") }, Tone::Accent, Act::Keep);
     }
     fn step(&mut self, d: &mut Desk<Self>, by: isize) -> Result<()> {
         let rows: Vec<usize> = (0..self.seen.len()).filter(|i| matches!(self.seen[*i], Seen::Row(_))).collect();
@@ -962,7 +1070,7 @@ impl Program for Manage {
         ui.icon(p, rect(x, BAR + 3.0, 36.0, 36.0), '\u{E712}', false, tr!("Mais"), Act::Menu);
         x -= 40.0;
         ui.icon(p, rect(x, BAR + 3.0, 36.0, 36.0), '\u{E72C}', self.loading, if g.id == "atualizacoes" { tr!("Procurar atualizações (F5)") } else { tr!("Ler de novo (F5)") }, Act::Fresh);
-        if matches!(g.id, "hosts" | "variaveis" | "senhas") {
+        if matches!(g.id, "hosts" | "variaveis" | "senhas" | "tarefas") {
             x -= 40.0;
             ui.icon(p, rect(x, BAR + 3.0, 36.0, 36.0), '\u{E710}', false, tr!("Nova (Ctrl+N)"), Act::Do(Op::NewMine));
         }
@@ -1202,6 +1310,32 @@ impl Program for Manage {
                 return d.menu((l.right() - 20.0, BAR + 42.0), &v);
             }
             Act::Do(op) => return self.want(d, op),
+            Act::When(i) => {
+                if let Some(f) = &mut self.form {
+                    // De um dia e hora para só hora, o que estava escrito não serve mais.
+                    if (f.how == 0) != (i == 0) {
+                        self.fields[NOTE] = Field::default();
+                    }
+                    f.how = i;
+                    self.focus = if i == 3 { NAME } else { NOTE };
+                    self.wrong.clear();
+                }
+            }
+            Act::Weekday(i) => {
+                if let Some(f) = &mut self.form {
+                    f.days ^= 1 << i;
+                    self.wrong.clear();
+                }
+            }
+            Act::Browse => d.modal(|h| pick::open(h, &[(tr!("Programas"), "*.exe;*.bat;*.cmd;*.com")]), |me, d, v: Vec<std::path::PathBuf>| {
+                if let (Some(p), Some(_)) = (v.first(), &me.form) {
+                    me.fields[VALUE] = Field::new(&format!("\"{}\"", p.display()));
+                    me.focus = VALUE;
+                    me.wrong.clear();
+                    d.paint();
+                }
+                Ok(())
+            }),
             Act::Sure(op) => {
                 if let Some(v) = self.order(op) {
                     self.send(d, op, v);
@@ -1284,7 +1418,7 @@ impl Program for Manage {
                         self.focus = FIND;
                         self.fields[FIND].mark_all();
                     }
-                    VK_N if ctrl && matches!(self.page().id, "hosts" | "variaveis" | "senhas") => return self.want(d, Op::NewMine),
+                    VK_N if ctrl && matches!(self.page().id, "hosts" | "variaveis" | "senhas" | "tarefas") => return self.want(d, Op::NewMine),
                     VK_S if ctrl && self.form.is_some() => return self.act(d, Act::Keep),
                     VK_S if ctrl => return self.act(d, Act::Export),
                     VK_C if ctrl && shift => return self.act(d, Act::CopyAll),
@@ -1371,6 +1505,7 @@ impl Manage {
                 self.open(id, tr!("Editar o nome"), [&n, &ip, &note], false);
             }
             ("senhas", Op::NewMine) => self.open(String::new(), tr!("Nova senha guardada"), ["", "", ""], false),
+            ("tarefas", Op::NewMine) => self.open(String::new(), tr!("Nova tarefa"), ["", "", ""], false),
             ("variaveis", Op::NewMine) => self.open("u:".into(), tr!("Nova variável sua"), ["", "", ""], false),
             ("variaveis", Op::NewAll) => self.open("s:".into(), tr!("Nova variável do computador"), ["", "", ""], false),
             ("variaveis", Op::Edit) => {

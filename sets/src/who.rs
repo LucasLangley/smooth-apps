@@ -156,7 +156,7 @@ fn face(id: &str) -> PathBuf {
     PathBuf::from(format!(r"shell:AppsFolder\{id}"))
 }
 /// Um programa da Loja pela família dele.
-fn family(f: &str) -> Option<(String, PathBuf)> {
+pub fn family(f: &str) -> Option<(String, PathBuf)> {
     let start = format!("{}!", f.to_lowercase());
     known().iter().filter(|x| x.0.starts_with(&start)).map(|x| x.1).min_by_key(|x| x.0.clone()).map(|(id, name)| (name.clone(), face(id)))
 }

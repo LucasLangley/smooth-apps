@@ -805,8 +805,25 @@ pub struct Startup {
     pub on: bool,
     /// Vale para todos os usuários: só um administrador muda.
     pub admin: bool,
-    key: &'static str,
-    value: String,
+    pub key: &'static str,
+    pub value: String,
+}
+/// Os da Microsoft Store ficam noutro lugar, só desta conta: família e tarefa.
+pub const STORE: &str = "Store";
+const TASKS: &str = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData";
+/// Demora: chamar de outra thread.
+pub fn store_starts() -> Vec<Startup> {
+    let mut v = vec![];
+    for f in subkeys(HKEY_CURRENT_USER, TASKS) {
+        for t in subkeys(HKEY_CURRENT_USER, &format!(r"{TASKS}\{f}")) {
+            // 2 é ligado; 0, nunca ligou; 1, a pessoa desligou; daí para cima, quem manda é a empresa.
+            let Some(n @ 0..=2) = num(HKEY_CURRENT_USER, &format!(r"{TASKS}\{f}\{t}"), "State") else { continue };
+            if let Some((name, icon)) = crate::who::family(&f) {
+                v.push(Startup { name, line: format!("\"{}\"", icon.display()), on: n == 2, admin: false, key: STORE, value: format!(r"{f}\{t}") });
+            }
+        }
+    }
+    v
 }
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\";
@@ -824,16 +841,19 @@ pub fn startups() -> Vec<Startup> {
             v.push(Startup { name: value.clone(), line: text(&b), on, admin: root == HKEY_LOCAL_MACHINE, key: list, value });
         }
     }
-    let marks = values(HKEY_CURRENT_USER, &format!("{APPROVED}StartupFolder"));
-    let dir = std::env::var_os("APPDATA").map(|d| Path::new(&d).join(r"Microsoft\Windows\Start Menu\Programs\Startup")).unwrap_or_default();
-    for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-        let value = e.file_name().to_string_lossy().into_owned();
-        if value.eq_ignore_ascii_case("desktop.ini") {
-            continue;
+    // A pasta Inicializar: a da pessoa e a de todos.
+    for (root, home) in [(HKEY_CURRENT_USER, "APPDATA"), (HKEY_LOCAL_MACHINE, "ProgramData")] {
+        let marks = values(root, &format!("{APPROVED}StartupFolder"));
+        let Some(dir) = std::env::var_os(home).map(|d| Path::new(&d).join(r"Microsoft\Windows\Start Menu\Programs\Startup")) else { continue };
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let value = e.file_name().to_string_lossy().into_owned();
+            if value.eq_ignore_ascii_case("desktop.ini") {
+                continue;
+            }
+            let on = marks.iter().find(|m| m.0 == value).is_none_or(|m| m.1.first().is_none_or(|b| b & 1 == 0));
+            let name = Path::new(&value).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            v.push(Startup { name, line: e.path().to_string_lossy().into_owned(), on, admin: root == HKEY_LOCAL_MACHINE, key: "StartupFolder", value });
         }
-        let on = marks.iter().find(|m| m.0 == value).is_none_or(|m| m.1.first().is_none_or(|b| b & 1 == 0));
-        let name = Path::new(&value).file_stem().unwrap_or_default().to_string_lossy().into_owned();
-        v.push(Startup { name, line: e.path().to_string_lossy().into_owned(), on, admin: false, key: "StartupFolder", value });
     }
     v.sort_by_key(|s| s.name.to_lowercase());
     v
@@ -844,6 +864,13 @@ pub fn sample() -> Vec<Startup> {
     vec![a(tr!("Bloco de notas"), r"C:\Windows\notepad.exe", true, false), a(tr!("Nuvem"), r"C:\Programas\Nuvem\nuvem.exe /fundo", false, false), a(tr!("Painel de som"), r"C:\Programas\Som\som.exe", true, true)]
 }
 pub fn set_startup(s: &Startup, on: bool) -> Result<()> {
+    if s.key == STORE {
+        let key = format!(r"{TASKS}\{}", s.value);
+        if on {
+            write(HKEY_CURRENT_USER, &key, "UserEnabledStartupOnce", REG_DWORD, &1u32.to_le_bytes())?;
+        }
+        return write(HKEY_CURRENT_USER, &key, "State", REG_DWORD, &if on { 2u32 } else { 1 }.to_le_bytes());
+    }
     let mut b = [0u8; 12];
     b[0] = if on { 2 } else { 3 };
     if !on {
@@ -851,7 +878,7 @@ pub fn set_startup(s: &Startup, on: bool) -> Result<()> {
         b[4..8].copy_from_slice(&t.dwLowDateTime.to_le_bytes());
         b[8..].copy_from_slice(&t.dwHighDateTime.to_le_bytes());
     }
-    write(HKEY_CURRENT_USER, &format!("{APPROVED}{}", s.key), &s.value, REG_BINARY, &b)
+    write(if s.admin { HKEY_LOCAL_MACHINE } else { HKEY_CURRENT_USER }, &format!("{APPROVED}{}", s.key), &s.value, REG_BINARY, &b)
 }
 
 // O computador.
@@ -944,6 +971,7 @@ mod tests {
         assert!(s.all.is_empty() || s.at < s.all.len());
         assert!(apps().len() > 3 && apps().iter().all(|a| !a.name.is_empty() && !a.remove.is_empty()));
         startups();
+        store_starts();
         radios();
         assert!(nets().iter().all(|n| !n.name.is_empty()));
     }

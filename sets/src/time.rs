@@ -1,13 +1,13 @@
 //! Fuso horário, hora pela internet, país, o jeito de escrever datas e números, e os teclados.
 use crate::sys::{announce, string, subkeys, REAL};
-use smooth_base::tr;
+use smooth_base::{moment, tr};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Globalization::*;
 use windows::Win32::Security::*;
 use windows::Win32::System::LibraryLoader::*;
 use windows::Win32::System::Registry::*;
-use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::SystemInformation::{GetLocalTime, SetLocalTime};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows::Win32::System::Time::*;
 
@@ -87,6 +87,25 @@ pub fn set_zone(id: &str) -> Result<()> {
 /// A hora vem da internet.
 pub fn online() -> bool {
     string(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Services\W32Time\Parameters", "Type").is_some_and(|t| t != "NoSync")
+}
+/// Se quem usa este computador escreve o mês primeiro.
+pub fn month_first() -> bool {
+    info(LOCALE_SSHORTDATE).trim_start_matches(['\'', ' ']).starts_with('M')
+}
+/// A hora de agora, do jeito que `moment::parse` entende.
+pub fn written() -> String {
+    let t = unsafe { GetLocalTime() };
+    let (a, b) = if month_first() { (t.wMonth, t.wDay) } else { (t.wDay, t.wMonth) };
+    format!("{a:02}/{b:02}/{} {:02}:{:02}", t.wYear, t.wHour, t.wMinute)
+}
+/// Só como administrador.
+pub fn set_clock(s: &str) -> Result<()> {
+    let t = moment::parse(s, false).ok_or_else(|| Error::from(E_INVALIDARG))?;
+    unsafe {
+        SetLocalTime(&t)?;
+        // Na segunda vez o Windows já sabe se vale o horário de verão da data nova.
+        SetLocalTime(&t)
+    }
 }
 
 // O país.

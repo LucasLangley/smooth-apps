@@ -2,7 +2,8 @@
 use crate::table::{Dot, Line};
 use crate::util::from_days;
 use smooth_base::files::when;
-use smooth_base::tr;
+use smooth_base::{moment, tr};
+use std::path::PathBuf;
 use windows::core::*;
 use windows::Win32::Foundation::VARIANT_BOOL;
 use windows::Win32::System::Com::*;
@@ -136,8 +137,86 @@ pub fn load() -> Result<Vec<Line>> {
         Ok(v)
     }
 }
+/// As do próprio Windows não se apagam daqui.
+pub fn own(path: &str) -> bool {
+    !path.to_ascii_lowercase().starts_with("\\microsoft\\")
+}
+/// O programa e o que passar a ele, de uma linha só. O programa tem de existir.
+pub fn command(line: &str) -> Option<(PathBuf, String)> {
+    let l = line.trim();
+    let (exe, rest) = match l.strip_prefix('"') {
+        Some(r) => r.split_once('"')?,
+        None => {
+            let low = l.to_ascii_lowercase();
+            let end = [".exe", ".bat", ".cmd", ".com"].iter().filter_map(|e| low.match_indices(e).map(|m| m.0 + 4).find(|i| l[*i..].is_empty() || l[*i..].starts_with(' '))).min()?;
+            l.split_at(end)
+        }
+    };
+    let exe = PathBuf::from(exe);
+    let kind = exe.extension()?.to_string_lossy().to_lowercase();
+    (matches!(kind.as_str(), "exe" | "bat" | "cmd" | "com") && exe.is_absolute() && exe.is_file()).then(|| (exe, rest.trim().to_string()))
+}
+/// Se o Agendador aceita este nome.
+pub fn named(s: &str) -> bool {
+    let s = s.trim();
+    !s.is_empty() && s.chars().count() <= 100 && !s.ends_with('.') && !s.chars().any(|c| c.is_control() || r#"\/:*?"<>|"#.contains(c))
+}
+/// `how`: "uma", "dia", "semana" ou "entrar". `at`: quando começa, como `moment::plain` escreve.
+/// `days`: um bit por dia da semana, a partir do domingo. Roda só com esta conta aberta.
+pub fn make(name: &str, line: &str, how: &str, at: &str, days: &str) -> Result<()> {
+    let bad = || Error::from(windows::Win32::Foundation::E_INVALIDARG);
+    let (exe, args) = command(line).filter(|_| named(name)).ok_or_else(bad)?;
+    let days: i16 = days.parse().map_err(|_| bad())?;
+    unsafe {
+        let s = service()?;
+        let d = s.NewTask(0)?;
+        d.RegistrationInfo()?.SetAuthor(&"Smooth Manage".into())?;
+        let set = d.Settings()?;
+        // Se o computador estava desligado na hora, roda assim que der. E não para na bateria.
+        set.SetStartWhenAvailable(true.into())?;
+        set.SetDisallowStartIfOnBatteries(false.into())?;
+        set.SetStopIfGoingOnBatteries(false.into())?;
+        set.SetExecutionTimeLimit(&"PT0S".into())?;
+        let all = d.Triggers()?;
+        let t = all.Create(match how {
+            "uma" => TASK_TRIGGER_TIME,
+            "dia" => TASK_TRIGGER_DAILY,
+            "semana" if (1..128).contains(&days) => TASK_TRIGGER_WEEKLY,
+            "entrar" => TASK_TRIGGER_LOGON,
+            _ => return Err(bad()),
+        })?;
+        if how == "entrar" {
+            // Sem dizer de quem, valeria para todos, e só o administrador pode.
+            let v = |n: &str| std::env::var(n).unwrap_or_default();
+            t.cast::<ILogonTrigger>()?.SetUserId(&format!(r"{}\{}", v("USERDOMAIN"), v("USERNAME")).into())?;
+        } else {
+            moment::parse(at, false).ok_or_else(bad)?;
+            t.SetStartBoundary(&at.into())?;
+        }
+        if how == "semana" {
+            let w: IWeeklyTrigger = t.cast()?;
+            w.SetDaysOfWeek(days)?;
+            w.SetWeeksInterval(1)?;
+        }
+        let a: IExecAction = d.Actions()?.Create(TASK_ACTION_EXEC)?.cast()?;
+        // O Agendador entende %nomes%, e um caminho com espaços vai entre aspas.
+        a.SetPath(&format!("\"{}\"", exe.display()).into())?;
+        a.SetArguments(&args.as_str().into())?;
+        if let Some(p) = exe.parent() {
+            a.SetWorkingDirectory(&p.to_string_lossy().as_ref().into())?;
+        }
+        let none = VARIANT::default();
+        s.GetFolder(&"\\".into())?.RegisterTaskDefinition(&name.trim().into(), &d, TASK_CREATE.0, &none, &none, TASK_LOGON_INTERACTIVE_TOKEN, &none).map(|_| ())
+    }
+}
 pub fn act(path: &str, what: &str) -> Result<()> {
     unsafe {
+        if what == "apagar" {
+            if !own(path) {
+                return Err(windows::Win32::Foundation::E_INVALIDARG.into());
+            }
+            return service()?.GetFolder(&"\\".into())?.DeleteTask(&path.into(), 0);
+        }
         let t = service()?.GetFolder(&"\\".into())?.GetTask(&path.into())?;
         match what {
             "rodar" => t.Run(&VARIANT::default()).map(|_| ()),
@@ -158,6 +237,43 @@ mod tests {
         assert_eq!(trigger(TASK_TRIGGER_TIME, "2026-05-12T14:30:00"), tr!("Uma vez, {}", tr!("{}/{}/{} {}", "12", "05", "2026", "14:30")));
         assert_eq!(trigger(TASK_TRIGGER_TIME, ""), tr!("Uma vez"));
         assert_eq!((result(0), result(3)), (tr!("Deu certo").to_string(), tr!("Terminou com o código {}", 3)));
+    }
+    #[test]
+    fn o_que_a_pessoa_escreve() {
+        let exe = std::env::current_exe().unwrap().display().to_string();
+        assert_eq!(command(&format!("\"{exe}\"  --a b ")).unwrap(), (PathBuf::from(&exe), "--a b".into()));
+        assert_eq!(command(&exe).unwrap().1, "");
+        assert_eq!(command(&format!("{exe} x.exe")).unwrap(), (PathBuf::from(&exe), "x.exe".into()));
+        for s in ["", "nada", "notepad.exe", r"C:\nao existe\x.exe", r"C:\Windows\win.ini", "\"aberto"] {
+            assert!(command(s).is_none(), "{s}");
+        }
+        assert!(named("Backup das fotos") && !named(" ") && !named(r"a\b") && !named("a?") && !named("a."));
+        assert!(own(r"\Minha") && !own(r"\Microsoft\Windows\x"));
+    }
+    #[test]
+    #[ignore = "cria e apaga tarefas de exemplo no Agendador, que nunca chegam a rodar"]
+    fn cria_e_apaga() {
+        let exe = r#""C:\Windows\System32\cmd.exe" /c exit"#;
+        for (how, at, days, says) in [
+            ("uma", "2099-01-02T03:04:00", "0", tr!("Uma vez, {}", tr!("{}/{}/{} {}", "02", "01", "2099", "03:04"))),
+            ("dia", "2099-01-02T03:04:00", "0", tr!("Todo dia, {}", "03:04")),
+            ("semana", "2099-01-02T03:04:00", "34", tr!("Toda semana, {}", "03:04")),
+            ("entrar", "", "0", tr!("Ao entrar na conta").to_string()),
+        ] {
+            let name = format!("Smooth exemplo {} {how}", std::process::id());
+            let path = format!(r"\{name}");
+            make(&name, exe, how, at, days).unwrap_or_else(|e| panic!("{how}: {e:?}"));
+            assert!(make(&name, exe, how, at, days).is_err(), "por cima de outra");
+            let find = || load().unwrap().into_iter().find(|l| l.id == path);
+            let l = find();
+            act(&path, "desligar").unwrap();
+            act(&path, "apagar").unwrap();
+            let l = l.expect("não apareceu na lista");
+            assert!(l.more.iter().any(|m| m.1 == says), "{:?}", l.more);
+            assert!(l.more.iter().any(|m| m.1 == exe), "{:?}", l.more);
+            assert!(find().is_none());
+        }
+        assert!(act(r"\Microsoft\Windows\x", "apagar").is_err() && make("x", exe, "semana", "2099-01-02T03:04:00", "0").is_err());
     }
     #[test]
     #[ignore = "lê as tarefas deste computador e só diz quantas são"]

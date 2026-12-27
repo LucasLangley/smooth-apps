@@ -29,6 +29,7 @@ fn apply(op: &[String]) -> Result<()> {
             "procurar" => devices::scan(),
             _ => Err(E_INVALIDARG.into()),
         },
+        "tarefa" if op.len() == 7 && a(1) == "criar" => tasks::make(a(2), a(3), a(4), a(5), a(6)),
         "tarefa" => tasks::act(a(2), a(1)),
         "impressora" => match a(1) {
             "preferir" => prints::favor(a(2)),
@@ -56,8 +57,9 @@ pub fn run(op: &[String]) -> Result<()> {
     // Do Agendador, o que é da própria pessoa não precisa de administrador.
     if free(op) || op[0] == "tarefa" {
         match apply(op) {
-            // Uma senha nunca vai para a linha de comando de outro programa.
-            Err(e) if e.code() == E_ACCESSDENIED && op[0] != "senha" => {}
+            // Uma senha nunca vai para a linha de comando de outro programa. E uma tarefa nova é
+            // desta conta, que pode não ser a do administrador.
+            Err(e) if e.code() == E_ACCESSDENIED && op[0] != "senha" && op.get(1).is_none_or(|a| a != "criar") => {}
             r => return r,
         }
     }

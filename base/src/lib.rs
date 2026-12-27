@@ -14,6 +14,7 @@ pub mod lang;
 pub mod halo;
 pub mod lock;
 pub mod menu;
+pub mod moment;
 pub mod native;
 pub mod net;
 pub mod news;
