@@ -181,6 +181,7 @@ pub enum Do {
     CopyPath,
     Rename,
     Recycle,
+    Send,
     Properties,
     More,
     NewFolder,
@@ -1918,6 +1919,12 @@ impl App {
                     self.start(Op::Recycle(v), None);
                 }
             }
+            Do::Send => {
+                // O Enviar recebe a lista toda de uma vez, aberto ou não.
+                if let Some(x) = ops::sibling("Send") {
+                    let _ = std::process::Command::new(x).args(v).spawn();
+                }
+            }
             Do::Properties => self.job = Some(Job::Properties(v)),
             Do::More => self.job = Some(Job::More(v)),
             Do::NewFolder => {
@@ -2025,11 +2032,16 @@ impl App {
                 may(item('\u{E8AC}', "Renomear", "F2", Do::Rename), n == 1),
                 item('\u{E74D}', "Mover para a Lixeira", "Del", Do::Recycle),
                 Row::Line,
+                item('\u{E8EA}', "Enviar para o celular", "", Do::Send),
                 item('\u{E946}', "Propriedades", "Alt+Enter", Do::Properties),
                 item('\u{E712}', "Mais opções do Windows", "", Do::More),
             ]);
             v
         };
+        // Pastas não vão pelo Wi-Fi, e sem o programa não há para onde mandar.
+        if ops::sibling("Send").is_none() || self.subject.len() > 50 || !self.subject.iter().all(|p| p.is_file()) {
+            rows.retain(|r| !matches!(r, Row::Item(i) if i.act == Do::Send));
+        }
         if self.pick.is_some() {
             rows.retain(|r| !matches!(r, Row::Item(i) if i.act == Do::OpenTab));
         }
@@ -2490,7 +2502,7 @@ impl App {
                 self.commit()
             }
             // Só os outros programas usam.
-            Ev::Alt(_) | Ev::Drop | Ev::Tray(_) => Ok(()),
+            Ev::Alt(_) | Ev::Drop | Ev::Tray(_) | Ev::Scrolled | Ev::Hot(_) => Ok(()),
             Ev::Settings => {
                 let t = theme::read();
                 let same = t.pal == self.theme.pal && t.motion == self.theme.motion && t.glass == self.theme.glass && t.font == self.theme.font;

@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>Enviar</title>
+<style nonce="NONCE">
+:root{--bg:#0b0c0f;--card:#17191e;--line:#ffffff14;--text:#f2f3f5;--dim:#9aa0aa;--accent:#7aa2f7;--on:#0b1020;--track:#ffffff14;--bad:#ff7b7b;--good:#7fd6a2}
+@media(prefers-color-scheme:light){:root{--bg:#eceef2;--card:#fff;--line:#0000000f;--text:#15171b;--dim:#626975;--accent:#3d68c9;--on:#fff;--track:#0000000d;--bad:#c4373c;--good:#1f8a53}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;padding:max(20px,env(safe-area-inset-top)) 16px max(28px,env(safe-area-inset-bottom))}
+main{max-width:520px;margin:0 auto;display:grid;gap:14px}
+h1{font-size:22px;font-weight:650;margin:6px 4px 2px}
+h2{font-size:14px;font-weight:600;color:var(--dim);margin:12px 4px 0}
+[hidden]{display:none!important}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px}
+button,.pick{font-family:inherit;font-size:16px;font-weight:600;line-height:1;border:0;border-radius:14px;min-height:50px;padding:0 18px;display:flex;align-items:center;justify-content:center;width:100%;background:var(--accent);color:var(--on);cursor:pointer;transition:transform .18s cubic-bezier(.2,1.4,.4,1),opacity .2s}
+button:active,.pick:active{transform:scale(.97)}
+button:disabled{opacity:.4}
+.soft{background:var(--track);color:var(--text)}
+.pick:focus-within,button:focus-visible,textarea:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.pick input{position:absolute;opacity:0;width:1px;height:1px}
+textarea{width:100%;min-height:52px;max-height:200px;resize:none;border:1px solid var(--line);border-radius:14px;background:var(--track);color:var(--text);font-family:inherit;font-size:16px;line-height:1.4;padding:13px 14px;margin-bottom:10px;display:block}
+textarea::placeholder{color:var(--dim)}
+.row{display:flex;gap:12px;align-items:center;min-width:0;animation:in .32s cubic-bezier(.2,1.1,.3,1)}
+.row+.row{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+@keyframes in{from{opacity:0;transform:translateY(8px)}}
+.grow{flex:1;min-width:0}
+.name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:550}
+.long{white-space:pre-wrap;overflow-wrap:anywhere;max-height:9em;overflow:auto;user-select:text;-webkit-user-select:text}
+.sub{color:var(--dim);font-size:13px}
+.bad{color:var(--bad)}.good{color:var(--good)}
+.bar{height:5px;border-radius:3px;background:var(--track);overflow:hidden;margin-top:7px}
+.bar i{display:block;height:100%;width:100%;background:var(--accent);transform:scaleX(0);transform-origin:left;transition:transform .15s linear}
+.act{flex:none;width:auto;min-height:42px;padding:0 15px;border-radius:12px;font-size:14px;text-decoration:none}
+.wait{text-align:center;padding:36px 18px}
+.dot{width:46px;height:46px;border-radius:50%;margin:0 auto 18px;border:4px solid var(--track);border-top-color:var(--accent);animation:turn 1s linear infinite}
+@keyframes turn{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){*{animation-duration:.01s!important;transition:none!important}.dot{animation:none}}
+</style>
+<main>
+  <h1>Enviar</h1>
+  <section id="wait" class="card wait" role="status"><div class="dot" id="dot"></div><div class="name" id="why">Toque em Permitir no computador</div><div class="sub" id="more">Assim só você entra.</div></section>
+  <div id="in" hidden>
+    <main>
+      <label class="pick">Mandar fotos ou arquivos<input id="files" type="file" multiple></label>
+      <section id="ups" class="card" hidden aria-live="polite"></section>
+      <section class="card"><textarea id="text" rows="1" placeholder="Um texto ou um link" aria-label="Texto para mandar" maxlength="60000"></textarea><button id="say" class="soft" disabled>Mandar texto</button></section>
+      <h2 id="head">Do computador</h2>
+      <section id="downs" class="card"><div class="sub">O que você soltar no programa do computador aparece aqui.</div></section>
+    </main>
+  </div>
+</main>
+<script nonce="NONCE">
+'use strict';
+const $=i=>document.getElementById(i),make=(t,c,s)=>{const e=document.createElement(t);if(c)e.className=c;if(s!=null)e.textContent=s;return e};
+const size=n=>{const u=['bytes','KB','MB','GB'];let i=0;while(n>=1000&&i<3){n/=1024;i++}return n.toLocaleString('pt-BR',{maximumFractionDigits:i?1:0})+' '+u[i]};
+let last='',on=false,busy=false;const queue=[];
+function stop(a,b){$('wait').hidden=false;$('in').hidden=true;$('dot').hidden=true;$('why').textContent=a;$('more').textContent=b;on=false}
+async function look(){
+  let next=1300;
+  try{
+    const r=await fetch('/a/state',{cache:'no-store'});
+    if(r.status===401){stop('Este código não vale mais','Leia de novo o que está na tela do computador.');return}
+    const s=await r.json();
+    if(s.ok===2){stop('O computador não permitiu','Leia o código de novo para pedir outra vez.');return}
+    if(s.ok===1){
+      if(!on){on=true;$('wait').hidden=true;$('in').hidden=false}
+      const t=JSON.stringify(s.items);
+      if(t!==last){last=t;show(s.items)}
+    }
+  }catch(e){
+    if(!busy&&on||!on){$('why').textContent='Sem contato com o computador';$('more').textContent='Veja se o programa está aberto e se os dois estão no mesmo Wi-Fi.';$('wait').hidden=false;$('in').hidden=true;$('dot').hidden=false;on=false}
+    next=2500
+  }
+  setTimeout(look,document.hidden?4000:next)
+}
+function show(v){
+  const d=$('downs');d.replaceChildren();
+  if(!v.length)d.append(make('div','sub','O que você soltar no programa do computador aparece aqui.'));
+  for(const i of v){
+    const r=make('div','row'),g=make('div','grow');
+    if(i.text!=null){
+      g.append(make('div','long',i.text));r.append(g);
+      const b=make('button','act soft','Copiar');b.onclick=()=>copy(g.firstChild,b);r.append(b)
+    }else{
+      g.append(make('div','name',i.name),make('div','sub',size(i.size)));r.append(g);
+      const a=make('a','act pick','Baixar');a.href='/a/get/'+i.id;a.setAttribute('download',i.name);a.setAttribute('aria-label','Baixar '+i.name);r.append(a)
+    }
+    d.append(r)
+  }
+}
+function copy(e,b){
+  // Sem https o navegador não deixa usar a área de transferência direto.
+  const s=getSelection(),r=document.createRange();r.selectNodeContents(e);s.removeAllRanges();s.addRange(r);
+  let ok=false;try{ok=document.execCommand('copy')}catch(x){}
+  if(ok)s.removeAllRanges();
+  b.textContent=ok?'Copiado':'Segure e copie';setTimeout(()=>b.textContent='Copiar',1800)
+}
+$('files').onchange=e=>{
+  for(const f of e.target.files){
+    const r=make('div','row'),g=make('div','grow'),s=make('div','sub','Na fila · '+size(f.size)),b=make('div','bar'),i=make('i');
+    b.append(i);g.append(make('div','name',f.name),s,b);r.append(g);$('ups').prepend(r);$('ups').hidden=false;queue.push({f,s,b,i,r})
+  }
+  e.target.value='';send()
+};
+function send(){
+  if(busy)return;const q=queue.shift();if(!q)return;busy=true;
+  const x=new XMLHttpRequest(),end=(t,ok)=>{
+    q.s.textContent=t;q.s.className='sub '+(ok?'good':'bad');q.b.remove();
+    if(!ok){const a=make('button','act soft','De novo');a.onclick=()=>{a.remove();q.s.className='sub';q.s.textContent='Na fila · '+size(q.f.size);q.i.style.transform='';q.r.firstChild.append(q.b);queue.push(q);send()};q.r.append(a)}
+    busy=false;send()
+  };
+  x.open('POST','/a/file?name='+encodeURIComponent(q.f.name));x.setRequestHeader('X-Smooth','1');
+  x.upload.onprogress=e=>{q.i.style.transform='scaleX('+e.loaded/Math.max(1,e.total)+')';q.s.textContent=size(e.loaded)+' de '+size(q.f.size)};
+  x.onload=()=>x.status===200?end('Chegou · '+size(q.f.size),true):end(x.responseText||'Não chegou',false);
+  x.onerror=()=>end('A conexão caiu',false);x.send(q.f)
+}
+const t=$('text'),b=$('say');
+t.oninput=()=>{b.disabled=!t.value.trim();t.style.height='auto';t.style.height=Math.min(200,t.scrollHeight+2)+'px'};
+b.onclick=async()=>{
+  b.disabled=true;
+  try{const r=await fetch('/a/text',{method:'POST',headers:{'X-Smooth':'1'},body:t.value});if(!r.ok)throw 0;t.value='';t.style.height='auto';b.textContent='Chegou'}
+  catch(e){b.disabled=false;b.textContent='Não foi; tente de novo'}
+  setTimeout(()=>b.textContent='Mandar texto',1800)
+};
+look()
+</script>
+</html>

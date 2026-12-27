@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = [".", "base", "ask", "dialog", "photos", "tasks", "calc", "notes", "clock", "snip", "play", "voice", "paint", "term", "sets", "disk", "zip", "emoji", "find", "zones", "pdf", "vendor/*"]
+members = [".", "base", "ask", "dialog", "photos", "tasks", "calc", "notes", "clock", "snip", "play", "voice", "paint", "term", "sets", "disk", "zip", "emoji", "find", "zones", "pdf", "send", "vendor/*"]
 
 [workspace.package]
 version = "0.6.0"
