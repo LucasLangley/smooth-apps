@@ -175,6 +175,29 @@ mod tests {
             assert_eq!(drop_on(h, &[here.join("b.txt")], "c.txt", MK_LBUTTON), DROPEFFECT_NONE);
             assert!(there(&here.join("destino/a.txt")) && there(&here.join("b.txt")));
 
+            // Lado a lado: o que cai no outro lado vai para a pasta de lá, e os dois percebem.
+            let key = |k: u16| with(|a| a.handle(win::Ev::Key(k))).unwrap().unwrap();
+            let paths = || with(|a| a.sides()).unwrap();
+            with(|a| a.lado(here.join("destino"))).unwrap().unwrap();
+            until("abrir ao lado", || paths() == (here.join("destino"), Some(here.clone())) && with(|a| a.spot_of("a.txt")).flatten().is_some());
+            let far = with(|a| a.far_spot()).unwrap();
+            let mut p = POINT { x: far.0, y: far.1 };
+            let _ = ClientToScreen(h, &mut p);
+            let (t, o) = (target::Target::new(h), ops::package(&[here.join("destino").join("a.txt")], None).unwrap());
+            let mut e = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+            t.DragEnter(&o, MK_LBUTTON, POINTL { x: p.x, y: p.y }, &mut e).unwrap();
+            e = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+            t.Drop(&o, MK_LBUTTON, POINTL { x: p.x, y: p.y }, &mut e).unwrap();
+            until("cair do outro lado", || there(&here.join("a.txt")) && !there(&here.join("destino/a.txt")));
+            until("sumir deste", || with(|a| a.spot_of("a.txt")).flatten().is_none());
+            // Tab passa para o outro lado, que já mostra o que chegou.
+            key(9);
+            assert_eq!(paths(), (here.clone(), Some(here.join("destino"))));
+            until("aparecer lá", || with(|a| a.spot_of("a.txt")).flatten().is_some());
+            // F3 volta a um lado só, o ativo.
+            key(0x72);
+            assert_eq!(paths(), (here.clone(), None));
+
             APP.with(|a| a.borrow_mut().take());
             let _ = DestroyWindow(h);
         }

@@ -302,7 +302,11 @@ impl App {
             return self.say(if again { "Nada para refazer" } else { "Nada para desfazer" });
         };
         let mut w = self.wish(&Op::Recycle(vec![]));
-        w.after = p.steps.iter().filter_map(|s| if let Step::Place(_, to) = s { Some(to.clone()) } else { None }).collect();
+        w.after = p.steps.iter().flat_map(|s| match s {
+            Step::Place(_, to) => vec![to.clone()],
+            Step::Names(v) => v.iter().map(|(p, n)| p.with_file_name(n)).collect(),
+            Step::Throw(_) => vec![],
+        }).collect();
         let (tx, h) = (self.tx.clone(), self.hwnd.0 as isize);
         std::thread::spawn(move || unsafe {
             use windows::Win32::System::Com::*;
@@ -339,6 +343,7 @@ impl App {
             Op::Copy(..) => "a cópia",
             Op::Move(..) => "a mudança de lugar",
             Op::Rename(..) => "a troca de nome",
+            Op::Names(_) => "a troca dos nomes",
             Op::Recycle(_) => "a exclusão",
         }
     }

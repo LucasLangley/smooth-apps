@@ -36,9 +36,11 @@ use windows_numerics::{Vector2, Vector3};
 
 mod choose;
 mod more;
+mod pair;
 mod way;
 mod work;
 use choose::Pick;
+use pair::{Pair, Side};
 use work::{Fruit, Past, Then, Told, Work, DONE};
 
 const SIDE: f32 = 212.0;
@@ -67,6 +69,8 @@ enum Msg {
     Done(Wish, Option<u32>, &'static str, Result<Told>),
     /// Um trabalho nosso acabou.
     Fruit(Wish, std::io::Result<Fruit>),
+    /// Os nomes novos que a pessoa escolheu para vários.
+    Names(Vec<(PathBuf, String)>),
     Rewound(Wish, &'static str, bool, Result<Told>),
     /// Quem pediu um arquivo respondeu.
     Heard,
@@ -99,6 +103,10 @@ enum Act {
     /// Parar o trabalho em andamento.
     Halt,
     Update,
+    /// Um lado só, ou dois.
+    Split,
+    /// Escolher a ordem numa lista, quando não cabem os três botões.
+    Sorts,
 }
 #[derive(Clone)]
 struct Hit {
@@ -178,6 +186,10 @@ pub struct Wish {
 pub enum Do {
     Open,
     OpenTab,
+    /// Do outro lado da janela.
+    Beside,
+    CopyOver,
+    MoveOver,
     Cut,
     Copy,
     Paste,
@@ -253,6 +265,8 @@ struct Chrome {
     clip: RectangleClip,
     thumb: Halo,
     caret: Caret,
+    /// O lado que não está ativo.
+    other: Side,
 }
 
 pub struct App {
@@ -309,6 +323,9 @@ pub struct App {
     nudged: Instant,
     trip: Option<Trip>,
     page: Option<Page>,
+    /// Com duas pastas lado a lado, a que não está ativa, e se a ativa é a da direita.
+    pair: Option<Pair>,
+    right: bool,
     leaving: Vec<(Page, Instant)>,
     list: bool,
     sort: (Sort, bool),
@@ -372,14 +389,18 @@ impl Chrome {
             thumb: halo(3.0, p.dim.alpha(0.45), none)?,
             caret: Caret::new(gfx, p.accent)?,
             clip,
+            other: Side { card: halo(16.0, p.card.alpha(p.card.a * 0.62), p.line)?, head: gfx.layer()?, stage: c.CreateContainerVisual()?, clip: c.CreateRectangleClip()?, thumb: halo(3.0, p.dim.alpha(0.45), none)? },
         };
         ch.stage.SetClip(&ch.clip)?;
+        ch.other.stage.SetClip(&ch.other.clip)?;
         let kids = root.Children()?;
-        for v in [&ch.card.visual, &ch.tab.visual, &ch.place.visual, &ch.sort.visual, &ch.list.visual, &ch.hover.visual, &ch.danger.visual, &ch.drop.visual, &ch.side.visual, &ch.tabs.visual, &ch.bar.visual, &ch.head.visual] {
+        for v in [&ch.card.visual, &ch.other.card.visual, &ch.tab.visual, &ch.place.visual, &ch.sort.visual, &ch.list.visual, &ch.hover.visual, &ch.danger.visual, &ch.drop.visual, &ch.side.visual, &ch.tabs.visual, &ch.bar.visual, &ch.head.visual, &ch.other.head.visual] {
             kids.InsertAtTop(v)?;
         }
+        kids.InsertAtTop(&ch.other.stage)?;
         kids.InsertAtTop(&ch.stage)?;
         kids.InsertAtTop(&ch.foot.visual)?;
+        kids.InsertAtTop(&ch.other.thumb.visual)?;
         kids.InsertAtTop(&ch.thumb.visual)?;
         kids.InsertAtTop(&ch.caret.visual)?;
         kids.InsertAtTop(&ch.pill.visual)?;
@@ -470,6 +491,8 @@ impl App {
             nudged: Instant::now(),
             trip: None,
             page: None,
+            pair: None,
+            right: false,
             leaving: vec![],
             list: get("vista").as_deref() == Some("lista"),
             sort: (sort, get("inverso").as_deref() == Some("sim")),
@@ -548,8 +571,7 @@ impl App {
     // ---- medidas -------------------------------------------------------------------------
 
     fn card(&self) -> Rect {
-        let t = if self.tabs.len() > 1 { TABS } else { 0.0 };
-        rect(SIDE, BAR + t, self.size.0 - SIDE - PAD, self.size.1 - BAR - t - PAD)
+        self.half(false)
     }
     fn stage(&self) -> Rect {
         let c = self.card();
@@ -589,6 +611,16 @@ impl App {
             self.ch.stage.Children()?.InsertAtTop(&p.root)?;
             self.page = Some(p);
         }
+        if let (Some(s), Some(o)) = (self.far_stage(), self.pair.as_ref().and_then(|o| o.page.as_ref())) {
+            let mut p = Page::new(&self.gfx, &self.theme.pal, self.k, (s.w, s.h), self.list, o.items.clone())?;
+            p.message = o.message.clone();
+            p.pick(o.picked.clone(), o.chosen, &self.theme.motion)?;
+            p.scroll_to(o.target(), None, Instant::now())?;
+            self.ch.other.stage.Children()?.InsertAtTop(&p.root)?;
+            if let Some(o) = &mut self.pair {
+                o.page = Some(p);
+            }
+        }
         self.bind()?;
         self.fill()
     }
@@ -612,6 +644,7 @@ impl App {
         if let Some(p) = &mut self.page {
             p.set(None, list, view)?;
         }
+        self.far_layout(on)?;
         self.chrome(on)?;
         self.bind()?;
         self.fill()
@@ -753,6 +786,7 @@ impl App {
         // Barra de cima.
         let crumbs = self.crumbs();
         let up = self.path.parent().is_some();
+        let two = self.pair.is_some();
         let mut way_at = 0.0;
         let (mut caret_at, mut text_at, find) = (0.0, 0.0, (w * 0.22).clamp(140.0, 260.0) - (900.0 - w).max(0.0) * 0.3);
         let at = SIDE;
@@ -766,6 +800,12 @@ impl App {
                 if on {
                     hit(r.offset(at, 0.0), act);
                 }
+                x += 36.0;
+            }
+            if !picking {
+                let r = rect(x, y, 34.0, 34.0);
+                p.icon('\u{E89F}', r, 14.0, if two { pal.accent } else { pal.text });
+                hit(r.offset(at, 0.0), Act::Split);
                 x += 36.0;
             }
             // Botões da janela.
@@ -834,6 +874,7 @@ impl App {
             }
         })?;
 
+        self.far_head()?;
         // Cabeçalho das pastas.
         let card = self.card();
         let shown = self.page.as_ref().map_or(0, |p| p.items.len());
@@ -873,7 +914,11 @@ impl App {
             }
             x = g.x - 10.0;
             let names = [("Nome", Sort::Name, 72.0), ("Data", Sort::Time, 66.0), ("Tamanho", Sort::Size, 90.0)];
-            let g = rect(x - 232.0, y, 232.0, 32.0);
+            let slim = card.w < 520.0;
+            // Num lado estreito cabe só o que está valendo, que abre a lista.
+            let names: Vec<_> = names.into_iter().filter(|n| !slim || n.1 == self.sort.0).collect();
+            let wide = names.iter().map(|n| n.2).sum::<f32>() + 4.0;
+            let g = rect(x - wide, y, wide, 32.0);
             p.fill(g, 11.0, pal.well);
             let mut sx = g.x + 2.0;
             for (name, by, sw) in names {
@@ -884,11 +929,11 @@ impl App {
                     let tw = p.measure(name, 12.5, 600);
                     p.text(name, rect(r.x, r.y, r.w - 12.0, r.h), t);
                     p.icon(if self.sort.1 { '\u{E70D}' } else { '\u{E70E}' }, rect(r.x + (r.w - 12.0 + tw) / 2.0 + 3.0, r.y, 12.0, r.h), 8.0, pal.dim);
-                    on_sort = Some(r.offset(card.x, card.y));
+                    on_sort = Some(r.offset(card.x, card.y)).filter(|_| !slim);
                 } else {
                     p.text(name, r, t);
                 }
-                hit(r.offset(card.x, card.y), Act::Sort(by));
+                hit(r.offset(card.x, card.y), if slim { Act::Sorts } else { Act::Sort(by) });
                 sx += sw;
             }
             let room = g.x - 12.0 - 20.0;
@@ -896,8 +941,9 @@ impl App {
             p.text(&count, rect(20.0, 33.0, room, 18.0), style(12.0, 400, pal.dim, Align::Left));
         })?;
         for (halo, r) in [(&self.ch.sort, on_sort), (&self.ch.list, on_list)] {
-            if let Some(r) = r {
-                halo.go(r.scale(k), glide, now)?;
+            match r {
+                Some(r) => halo.go(r.scale(k), glide, now)?,
+                None => halo.hide(now)?,
             }
         }
 
@@ -957,11 +1003,11 @@ impl App {
     /// Pinta o que falta e pede as imagens que ainda não há.
     fn fill(&mut self) -> Result<()> {
         let now = Instant::now();
-        let Some(p) = &mut self.page else { return Ok(()) };
         self.clock += 1;
         let ask = (192.0 * self.k) as i32;
         let mut jobs: Vec<art::Job> = vec![];
-        for e in &p.items[p.visible(now)] {
+        let both = [self.page.as_ref(), self.pair.as_ref().and_then(|o| o.page.as_ref())];
+        for e in both.into_iter().flatten().flat_map(|p| &p.items[p.visible(now)]) {
             let Some(j) = art::job(e, ask) else { continue };
             match self.art.get_mut(&j.key) {
                 Some(a) => {
@@ -976,19 +1022,29 @@ impl App {
             }
         }
         self.studio.want(jobs);
-        let look = Look { pal: &self.theme.pal, art: &self.art, places: &self.places, root: (!self.query.is_empty()).then_some(self.path.as_path()), cut: &self.cut };
-        p.paint(&look, now)
+        let mut look = Look { pal: &self.theme.pal, art: &self.art, places: &self.places, root: None, cut: &self.cut };
+        if let Some(p) = self.pair.as_mut().and_then(|o| o.page.as_mut()) {
+            p.paint(&look, now)?;
+        }
+        look.root = (!self.query.is_empty()).then_some(self.path.as_path());
+        match &mut self.page {
+            Some(p) => p.paint(&look, now),
+            None => Ok(()),
+        }
     }
     /// Liga a barra de rolagem à página de agora.
     fn bind(&mut self) -> Result<()> {
-        let (k, s) = (self.k, self.stage());
-        let Some(p) = &self.page else { return self.ch.thumb.hide(Duration::ZERO) };
-        let (max, v) = (p.max(), &self.ch.thumb.visual);
-        if max <= 0.5 {
-            return self.ch.thumb.hide(Duration::ZERO);
+        if let (Some(s), Some(o)) = (self.far_stage(), &self.pair) {
+            self.tie(&self.ch.other.thumb, o.page.as_ref(), s)?;
         }
-        let (top, tall) = self.rail();
-        self.ch.thumb.go(rect((s.right() - 9.0) * k, top * k, 5.0 * k, tall * k), None, Duration::ZERO)?;
+        self.tie(&self.ch.thumb, self.page.as_ref(), self.stage())
+    }
+    fn tie(&self, thumb: &Halo, p: Option<&Page>, s: Rect) -> Result<()> {
+        let k = self.k;
+        let Some(p) = p.filter(|p| p.max() > 0.5) else { return thumb.hide(Duration::ZERO) };
+        let (max, v) = (p.max(), &thumb.visual);
+        let (top, tall) = Self::rail_of(p, s);
+        thumb.go(rect((s.right() - 9.0) * k, top * k, 5.0 * k, tall * k), None, Duration::ZERO)?;
         let x = self.gfx.compositor.CreateExpressionAnimationWithExpression(&HSTRING::from(format!("{} + Clamp(-s.Offset.Y / {}, 0, 1) * {}", (s.y + 4.0) * k, max * k, (s.h - 12.0 - tall) * k)))?;
         x.SetReferenceParameter(h!("s"), &p.scroller)?;
         v.StartAnimation(h!("Offset.Y"), &x)
@@ -996,7 +1052,9 @@ impl App {
     /// Topo e altura da barra de rolagem.
     fn rail(&self) -> (f32, f32) {
         let s = self.stage();
-        let Some(p) = &self.page else { return (s.y, 0.0) };
+        self.page.as_ref().map_or((s.y, 0.0), |p| Self::rail_of(p, s))
+    }
+    fn rail_of(p: &Page, s: Rect) -> (f32, f32) {
         let tall = ((s.h - 12.0) * s.h / p.grid.total()).max(34.0);
         let at = if p.max() > 0.0 { p.target() / p.max() } else { 0.0 };
         (s.y + 4.0 + at * (s.h - 12.0 - tall), tall)
@@ -1229,10 +1287,13 @@ impl App {
                 files::sort(&mut self.found, self.sort.0, self.sort.1);
                 let v = if self.query.is_empty() { self.all.clone() } else { self.found.clone() };
                 self.swap_same(v)?;
+                self.far_sort()?;
             }
             Act::List(on) => {
                 if self.list != on {
                     self.list = on;
+                    self.far_layout(None)?;
+                    self.bind()?;
                     if self.query.is_empty() {
                         self.swap_same(self.all.clone())?;
                     } else {
@@ -1250,6 +1311,13 @@ impl App {
             Act::Update => {
                 if let Some(x) = std::env::current_exe().ok().map(|e| e.with_file_name("Smooth Update.exe")).filter(|x| x.is_file()) {
                     let _ = std::process::Command::new(x).spawn();
+                }
+            }
+            Act::Split if self.pair.is_some() => self.alone()?,
+            Act::Split => self.beside(self.path.clone())?,
+            Act::Sorts => {
+                if let Some(r) = self.hits.iter().find(|h| h.act == Act::Sorts).map(|h| h.r) {
+                    self.lay_sorts(r)?;
                 }
             }
             Act::NewFolder => self.act_on(Do::NewFolder, vec![])?,
@@ -1348,10 +1416,13 @@ impl App {
         if self.trip.is_some() || p.as_os_str().is_empty() {
             return;
         }
+        let far = self.pair.as_ref().map(|o| o.path.clone()).filter(|o| *o != p);
         std::thread::spawn(move || {
-            if let Ok(v) = files::list(&p) {
-                let _ = tx.send(Msg::Again(p, v));
-                post(h);
+            for p in [Some(p), far].into_iter().flatten() {
+                if let Ok(v) = files::list(&p) {
+                    let _ = tx.send(Msg::Again(p, v));
+                    post(h);
+                }
             }
         });
     }
@@ -1365,7 +1436,9 @@ impl App {
             match m {
                 Msg::Listed(g, r) if g == id => self.arrive(r)?,
                 Msg::Heard => self.heard(),
-                Msg::Again(p, mut v) if p == self.path => {
+                Msg::Again(p, v) if p != self.path => self.far_again(&p, &v)?,
+                Msg::Again(p, mut v) => {
+                    self.far_again(&p, &v)?;
                     self.sift(&mut v);
                     files::sort(&mut v, self.sort.0, self.sort.1);
                     let new = v != self.all;
@@ -1403,10 +1476,11 @@ impl App {
                 }
                 Msg::Done(w, turn, name, r) => self.finish(w, turn, name, r),
                 Msg::Fruit(w, r) => self.fruit(w, r)?,
+                Msg::Names(v) => self.start(Op::Names(v), None),
                 Msg::Rewound(w, name, again, r) => self.rewound(w, name, again, r),
                 Msg::Art(p) => {
                     let image = p.image.map(|(w, h, px)| Bitmap::new(w, h, px));
-                    if let Some(page) = &mut self.page {
+                    for page in [self.page.as_mut(), self.pair.as_mut().and_then(|o| o.page.as_mut())].into_iter().flatten() {
                         page.touch(&p.key, now);
                     }
                     let tries = self.art.get(&p.key).map_or(0, |a| a.tries) + 1;
@@ -1467,6 +1541,10 @@ impl App {
         }
         if let Some(p) = &self.page {
             let i = self.mouse.filter(|_| act.is_none() && self.hold.is_none() && !name).and_then(|(x, y)| p.at(x - s.x, y - s.y, now));
+            p.over(i, &m, now)?;
+        }
+        if let (Some(s), Some(p)) = (self.far_stage(), self.pair.as_ref().and_then(|o| o.page.as_ref())) {
+            let i = self.mouse.filter(|_| act.is_none() && self.hold.is_none()).and_then(|(x, y)| p.at(x - s.x, y - s.y, now));
             p.over(i, &m, now)?;
         }
         Ok(())
@@ -1575,6 +1653,9 @@ impl App {
                 None if sheet.r.contains(x, y) => Ok(()),
                 None => self.unmenu(),
             };
+        }
+        if !self.cross_at(x, y)? {
+            return Ok(());
         }
         let s = self.stage();
         if let Some(p) = &mut self.page {
@@ -1866,6 +1947,29 @@ impl App {
         self.fill()?;
         self.chrome(None)
     }
+    /// Quem pergunta os nomes é o Smooth Rename; a troca, e o voltar atrás, são daqui.
+    fn many_names(&mut self, v: Vec<PathBuf>) {
+        let Some(x) = ops::sibling("Rename") else { return };
+        let (tx, h) = (self.tx.clone(), self.hwnd.0 as isize);
+        std::thread::spawn(move || {
+            use std::io::Write;
+            use std::process::{Command, Stdio};
+            let Ok(mut c) = Command::new(x).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn() else { return };
+            let all: Vec<_> = v.iter().map(|p| p.to_string_lossy()).collect();
+            if let Some(mut i) = c.stdin.take() {
+                let _ = i.write_all(all.join("\n").as_bytes());
+            }
+            let Ok(o) = c.wait_with_output() else { return };
+            let said = String::from_utf8_lossy(&o.stdout);
+            // Um nome por linha, na mesma ordem; nada é desistir.
+            let new: Vec<&str> = said.lines().collect();
+            if new.len() == v.len() && new.iter().all(|n| !n.is_empty() && n.chars().all(ops::allowed)) {
+                let pairs = v.into_iter().zip(new.iter().map(|n| n.to_string())).collect();
+                let _ = tx.send(Msg::Names(pairs));
+                post(h);
+            }
+        });
+    }
     fn copy(&mut self, v: Vec<PathBuf>, cut: bool) -> Result<()> {
         if v.is_empty() {
             return Ok(());
@@ -1932,6 +2036,16 @@ impl App {
                     self.open_tab(p, false)?;
                 }
             }
+            Do::Beside => {
+                if let Some(p) = v.into_iter().next() {
+                    self.beside(p)?;
+                }
+            }
+            Do::CopyOver | Do::MoveOver => {
+                if let Some(to) = self.far_path().filter(|_| !v.is_empty()) {
+                    self.start(if d == Do::CopyOver { Op::Copy(v, to) } else { Op::Move(v, to) }, None);
+                }
+            }
             Do::Cut => self.copy(v, true)?,
             Do::Copy => self.copy(v, false)?,
             Do::Paste => match ops::held() {
@@ -1944,6 +2058,7 @@ impl App {
                 let said = if ops::put_text(self.hwnd, &t.join("\r\n")).is_ok() { "Caminho copiado" } else { "Outro programa está usando a área de transferência" };
                 self.say(said);
             }
+            Do::Rename if v.len() > 1 => self.many_names(v),
             Do::Rename => {
                 if let Some(p) = &mut self.page {
                     if let Some(i) = p.items.iter().position(|e| Some(&e.path) == v.first()) {
@@ -2015,7 +2130,7 @@ impl App {
         });
         let mut rows = if let Some(p) = side {
             self.subject = vec![p];
-            vec![item('\u{E8A7}', "Abrir em nova aba", "", Do::OpenTab), item('\u{E8C8}', "Copiar caminho", "", Do::CopyPath), Row::Line, item('\u{E946}', "Propriedades", "", Do::Properties), item('\u{E712}', "Mais opções do Windows", "", Do::More)]
+            vec![item('\u{E8A7}', "Abrir em nova aba", "", Do::OpenTab), item('\u{E89F}', "Abrir ao lado", "", Do::Beside), item('\u{E8C8}', "Copiar caminho", "", Do::CopyPath), Row::Line, item('\u{E946}', "Propriedades", "", Do::Properties), item('\u{E712}', "Mais opções do Windows", "", Do::More)]
         } else if !s.contains(x, y) {
             return Ok(());
         } else if self.picks().is_empty() {
@@ -2061,6 +2176,12 @@ impl App {
             let mut v = vec![may(item('\u{E8E5}', "Abrir", "Enter", Do::Open), n <= 15)];
             if dirs {
                 v.push(may(item('\u{E8A7}', "Abrir em nova aba", "", Do::OpenTab), n <= 15));
+                v.push(may(item('\u{E89F}', "Abrir ao lado", "", Do::Beside), n == 1));
+            }
+            if self.far_path().is_some() {
+                v.push(Row::Line);
+                v.push(item('\u{E8C8}', "Copiar para o outro lado", "", Do::CopyOver));
+                v.push(item('\u{E8DE}', "Mover para o outro lado", "", Do::MoveOver));
             }
             let zip = n == 1 && !dirs && smooth_zip::known(&self.subject[0]);
             v.extend([
@@ -2071,7 +2192,7 @@ impl App {
                 item('\u{E8C8}', "Copiar", "Ctrl+C", Do::Copy),
                 item('\u{E71B}', if n > 1 { "Copiar caminhos" } else { "Copiar caminho" }, "Ctrl+Shift+C", Do::CopyPath),
                 Row::Line,
-                may(item('\u{E8AC}', "Renomear", "F2", Do::Rename), n == 1),
+                may(item('\u{E8AC}', if n > 1 { "Renomear vários" } else { "Renomear" }, "F2", Do::Rename), n == 1 || ops::sibling("Rename").is_some()),
                 item('\u{E74D}', "Mover para a Lixeira", "Del", Do::Recycle),
                 Row::Line,
                 item('\u{E8EA}', "Enviar para o celular", "", Do::Send),
@@ -2085,7 +2206,7 @@ impl App {
             rows.retain(|r| !matches!(r, Row::Item(i) if i.act == Do::Send));
         }
         if self.pick.is_some() {
-            rows.retain(|r| !matches!(r, Row::Item(i) if i.act == Do::OpenTab));
+            rows.retain(|r| !matches!(r, Row::Item(i) if [Do::OpenTab, Do::Beside].contains(&i.act)));
         }
         let m = self.theme.motion;
         let menu = Menu::new(&self.gfx, &self.theme.pal, &m, self.theme.glass, self.k, self.size, (x, y), &rows)?;
@@ -2127,7 +2248,7 @@ impl App {
         let (x, y) = (x as f32 / self.k, y as f32 / self.k);
         let ok = |p: &Path| files::zipped(p).is_none() && ok(p);
         let (m, now, s) = (self.theme.motion, Instant::now(), self.stage());
-        let (mut to, mut spot, mut item) = (None, None, None);
+        let (mut to, mut spot, mut item, mut far) = (None, None, None, None);
         if let Some(h) = self.find(x, y) {
             let p = match &h.act {
                 Act::Go(p) => Some(p),
@@ -2138,6 +2259,8 @@ impl App {
             if let Some(p) = p.filter(|p| ok(p)) {
                 (to, spot) = (Some(p.clone()), Some(h.r));
             }
+        } else if let Some((p, i)) = self.far_drop(x, y).filter(|d| ok(&d.0)) {
+            (to, far) = (Some(p), i);
         } else if s.contains(x, y) {
             let i = self.page.as_ref().and_then(|p| p.at(x - s.x, y - s.y, now));
             let dir = i.and_then(|i| self.page.as_ref()?.items.get(i)).filter(|e| e.dir).map(|e| e.path.clone());
@@ -2162,6 +2285,9 @@ impl App {
         if let Some(p) = &self.page {
             let _ = p.aim(item, &m);
         }
+        if let Some(p) = self.pair.as_ref().and_then(|o| o.page.as_ref()) {
+            let _ = p.aim(far, &m);
+        }
         to
     }
     /// O meio de um item na tela, em pixels da janela.
@@ -2175,6 +2301,9 @@ impl App {
         let m = self.theme.motion;
         let _ = self.ch.drop.hide(m.content_out());
         if let Some(p) = &self.page {
+            let _ = p.aim(None, &m);
+        }
+        if let Some(p) = self.pair.as_ref().and_then(|o| o.page.as_ref()) {
             let _ = p.aim(None, &m);
         }
     }
@@ -2296,6 +2425,8 @@ impl App {
                 let n = self.tabs.len();
                 return self.turn_to((self.tab + if shift { n - 1 } else { 1 }) % n);
             }
+            VK_F3 if self.pick.is_none() => return self.act(Act::Split),
+            VK_TAB if !ctrl && self.pair.is_some() => return self.cross(),
             VK_N if ctrl && shift => {
                 if self.query.is_empty() && self.failed.is_none() {
                     return self.act_on(Do::NewFolder, vec![]);
@@ -2344,6 +2475,7 @@ impl App {
             VK_X if ctrl => return self.act_on(Do::Cut, picks),
             VK_V if ctrl && self.query.is_empty() && self.failed.is_none() => return self.act_on(Do::Paste, vec![]),
             VK_DELETE => return self.act_on(Do::Recycle, picks),
+            VK_F2 if picks.len() > 1 && ops::sibling("Rename").is_some() => return self.act_on(Do::Rename, picks),
             VK_F2 if any => return self.act_on(Do::Rename, self.page.as_ref().and_then(|p| Some(p.items.get(p.chosen?)?.path.clone())).into_iter().collect()),
             VK_RETURN if alt => return self.act_on(Do::Properties, if any { picks } else { vec![self.path.clone()] }),
             VK_RETURN if picks.len() > 1 => return self.act_on(Do::Open, picks),
@@ -2436,6 +2568,7 @@ impl App {
                 if let Some(p) = &self.page {
                     p.band.hide(self.theme.motion.content_out())?;
                 }
+                self.cross_at(x, y)?;
                 let (s, now) = (self.stage(), Instant::now());
                 if s.contains(x, y) && self.find(x, y).is_none() {
                     if let Some(p) = &mut self.page {
@@ -2462,6 +2595,7 @@ impl App {
                     Some(_) => return Ok(()),
                     None => {}
                 }
+                self.cross_at(x, y)?;
                 let s = self.stage();
                 let dir = self.page.as_ref().and_then(|p| p.items.get(p.at(x - s.x, y - s.y, Instant::now())?)).filter(|e| e.dir).map(|e| e.path.clone());
                 match dir {
@@ -2495,6 +2629,11 @@ impl App {
                     return self.point();
                 }
                 self.unmenu()?;
+                if let Some((x, y)) = self.mouse {
+                    if self.far_scroll(x, y, -d as f32 / 120.0 * 132.0)? {
+                        return Ok(());
+                    }
+                }
                 let y = self.page.as_ref().map_or(0.0, |p| p.target());
                 self.scroll(y - d as f32 / 120.0 * 132.0, true)
             }

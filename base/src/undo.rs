@@ -21,6 +21,8 @@ pub enum Step {
     Place(At, PathBuf),
     /// Para a Lixeira: não existia antes.
     Throw(PathBuf),
+    /// Vários nomes de uma vez.
+    Names(Vec<(PathBuf, String)>),
 }
 
 type Log = Rc<RefCell<Vec<Step>>>;
@@ -155,6 +157,9 @@ fn neat(v: Vec<Step>) -> Vec<Step> {
 
 /// Faz os passos, do último para o primeiro. Devolve se foi até o fim e como desfazer isto.
 pub fn back(steps: &[Step], owner: isize, quiet: bool) -> Result<(bool, Vec<Step>)> {
+    if let [Step::Names(v)] = steps {
+        return Ok((true, vec![Step::Names(ops::names(v)?)]));
+    }
     unsafe {
         let f: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
         let mut flags = FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | FOFX_SHOWELEVATIONPROMPT;
@@ -171,6 +176,8 @@ pub fn back(steps: &[Step], owner: isize, quiet: bool) -> Result<(bool, Vec<Step
             let r = (|| -> Result<()> {
                 match s {
                     Step::Throw(p) => f.DeleteItem(&ops::item(p)?, None),
+                    // Sempre vem sozinho.
+                    Step::Names(_) => Ok(()),
                     Step::Place(from, to) => {
                         let i: IShellItem = match from {
                             At::Path(p) => ops::item(p)?,

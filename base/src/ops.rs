@@ -17,6 +17,8 @@ pub enum Op {
     Copy(Vec<PathBuf>, PathBuf),
     Move(Vec<PathBuf>, PathBuf),
     Rename(PathBuf, String),
+    /// Vários de uma vez: ou todos trocam, ou nenhum.
+    Names(Vec<(PathBuf, String)>),
     Recycle(Vec<PathBuf>),
 }
 
@@ -26,6 +28,7 @@ impl Op {
         match self {
             Op::Copy(v, to) | Op::Move(v, to) => v.iter().filter_map(|p| Some(to.join(p.file_name()?))).collect(),
             Op::Rename(p, n) => vec![p.with_file_name(n)],
+            Op::Names(v) => v.iter().map(|(p, n)| p.with_file_name(n)).collect(),
             Op::Recycle(_) => vec![],
         }
     }
@@ -49,6 +52,9 @@ pub fn run(op: &Op, owner: isize, quiet: bool) -> Result<bool> {
 }
 /// O mesmo, e conta como desfazer.
 pub fn run_noted(op: &Op, owner: isize, quiet: bool) -> Result<(bool, Vec<Step>)> {
+    if let Op::Names(v) = op {
+        return Ok((true, vec![Step::Names(names(v)?)]));
+    }
     unsafe {
         let f: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
         let mut flags = FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | FOFX_ADDUNDORECORD | FOFX_SHOWELEVATIONPROMPT;
@@ -74,6 +80,7 @@ pub fn run_noted(op: &Op, owner: isize, quiet: bool) -> Result<(bool, Vec<Step>)
                 }
             }
             Op::Rename(p, n) => f.RenameItem(&item(p)?, &HSTRING::from(n), None)?,
+            Op::Names(_) => {}
             Op::Recycle(v) => {
                 // Sem confirmar, porque dá para voltar atrás; mas se algo não couber na Lixeira
                 // o Windows avisa antes de apagar de vez.
@@ -95,6 +102,42 @@ pub fn run_noted(op: &Op, owner: isize, quiet: bool) -> Result<(bool, Vec<Step>)
         }
         Ok((done, notes.take()))
     }
+}
+
+/// Muda o lugar sem nunca passar por cima de nada.
+fn shift(a: &Path, b: &Path) -> Result<()> {
+    unsafe { windows::Win32::Storage::FileSystem::MoveFileExW(&HSTRING::from(a), &HSTRING::from(b), windows::Win32::Storage::FileSystem::MOVE_FILE_FLAGS(0)) }
+}
+/// Troca vários nomes. Um pode ficar com o nome que era de outro: nesse caso todos passam antes
+/// por um nome provisório. Se um falhar, os que já mudaram voltam. Devolve o contrário.
+pub fn names(v: &[(PathBuf, String)]) -> Result<Vec<(PathBuf, String)>> {
+    let low = |p: &Path| p.to_string_lossy().to_lowercase();
+    let v: Vec<(&Path, PathBuf)> = v.iter().map(|(p, n)| (p.as_path(), p.with_file_name(n))).filter(|(a, b)| a != b).collect();
+    let from: std::collections::HashSet<String> = v.iter().map(|x| low(x.0)).collect();
+    let mut to = std::collections::HashSet::new();
+    let taken = |b: &Path| !from.contains(&low(b)) && exists(b);
+    if from.len() < v.len() || v.iter().any(|(_, b)| !to.insert(low(b)) || taken(b)) {
+        return Err(ERROR_ALREADY_EXISTS.to_hresult().into());
+    }
+    let crossed = v.iter().any(|(a, b)| low(a) != low(b) && from.contains(&low(b)));
+    let mut plan: Vec<(PathBuf, PathBuf)> = vec![];
+    if crossed {
+        let id = std::process::id();
+        let mid: Vec<PathBuf> = v.iter().enumerate().map(|(i, (a, _))| free(a.parent().unwrap_or(a), &format!("~trocando-{id}-{i}"), "")).collect();
+        plan.extend(v.iter().zip(&mid).map(|((a, _), m)| (a.to_path_buf(), m.clone())));
+        plan.extend(v.iter().zip(mid).map(|((_, b), m)| (m, b.clone())));
+    } else {
+        plan.extend(v.iter().map(|(a, b)| (a.to_path_buf(), b.clone())));
+    }
+    for (i, (a, b)) in plan.iter().enumerate() {
+        if let Err(e) = shift(a, b) {
+            for (a, b) in plan[..i].iter().rev() {
+                let _ = shift(b, a);
+            }
+            return Err(e);
+        }
+    }
+    Ok(v.into_iter().map(|(a, b)| (b, a.file_name().unwrap_or_default().to_string_lossy().into_owned())).collect())
 }
 
 fn numbered(stem: &str, ext: &str, n: usize) -> String {
@@ -377,6 +420,37 @@ mod tests {
     use super::*;
     fn p(s: &str) -> PathBuf {
         s.into()
+    }
+    #[test]
+    fn varios_nomes_ou_nenhum() {
+        let d = std::env::temp_dir().join(format!("smooth-nomes-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("pasta")).unwrap();
+        for n in ["1", "2", "3", "fica"] {
+            std::fs::write(d.join(n), n).unwrap();
+        }
+        let read = || ["1", "2", "3", "4", "fica", "FICA"].map(|n| std::fs::read_to_string(d.join(n)).unwrap_or_default()).concat();
+        let v = |a: &[(&str, &str)]| a.iter().map(|(a, b)| (d.join(a), b.to_string())).collect::<Vec<_>>();
+        // Em cadeia e em círculo: cada um pega o nome que era do outro.
+        let back = names(&v(&[("1", "2"), ("2", "3"), ("3", "1")])).unwrap();
+        assert_eq!(read(), "312ficafica");
+        names(&back).unwrap();
+        assert_eq!(read(), "123ficafica");
+        // Só a caixa das letras, e uma pasta junto.
+        names(&v(&[("fica", "FICA"), ("pasta", "Outra")])).unwrap();
+        let mut all: Vec<_> = std::fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        all.sort();
+        assert_eq!(all, ["1", "2", "3", "FICA", "Outra"]);
+        // Nada é apagado: ocupado, repetido ou preso, tudo continua como estava.
+        assert!(names(&v(&[("1", "fica")])).is_err());
+        assert!(names(&v(&[("1", "x"), ("2", "X")])).is_err());
+        use std::os::windows::fs::OpenOptionsExt;
+        let held = std::fs::File::options().read(true).share_mode(1).open(d.join("3")).unwrap();
+        assert!(names(&v(&[("1", "2"), ("2", "4"), ("3", "1")])).is_err());
+        assert!(names(&v(&[("1", "a"), ("2", "b"), ("3", "c")])).is_err());
+        drop(held);
+        assert_eq!(read(), "123ficafica");
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 5);
+        std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]
     fn soltar_faz_o_que_se_espera() {

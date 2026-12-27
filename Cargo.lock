@@ -313,6 +313,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-rename"
+version = "0.1.0"
+dependencies = [
+ "smooth-base",
+ "smooth-compose",
+ "smooth-motion",
+ "smooth-shapes",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
 name = "smooth-send"
 version = "0.1.0"
 dependencies = [

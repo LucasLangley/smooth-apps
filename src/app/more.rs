@@ -3,10 +3,13 @@ use super::*;
 use smooth_base::native::{self, Shell};
 use smooth_base::sheet::{Row as Line, Sheet};
 
+const SORTS: [(&str, Sort); 3] = [("Nome", Sort::Name), ("Data", Sort::Time), ("Tamanho", Sort::Size)];
+
 pub(super) enum Deck {
     /// Cada nível é um menu do Windows; o de fora não tem nome.
     Shell(Rc<Shell>, Vec<(String, Vec<native::Entry>)>),
     Kinds,
+    Sorts,
 }
 
 impl App {
@@ -60,6 +63,10 @@ impl App {
         let rows: Vec<Line> = p.req.types.iter().enumerate().map(|(i, t)| Line { text: choose::short(&t.0), on: true, check: i == p.at, bold: i == p.at, ..Default::default() }).collect();
         self.lay(&rows, (r.x, r.y), Deck::Kinds)
     }
+    pub(super) fn lay_sorts(&mut self, r: Rect) -> Result<()> {
+        let rows: Vec<Line> = SORTS.iter().map(|(t, s)| Line { text: t.to_string(), on: true, check: self.sort.0 == *s, bold: self.sort.0 == *s, ..Default::default() }).collect();
+        self.lay(&rows, (r.x, r.bottom() + 4.0), Deck::Sorts)
+    }
     pub(super) fn choose_sheet(&mut self, i: usize) -> Result<()> {
         let Some((s, deck)) = &self.sheet else { return Ok(()) };
         let mut i = s.row(i);
@@ -67,6 +74,13 @@ impl App {
             Deck::Kinds => {
                 self.unmenu()?;
                 self.set_kind(i)
+            }
+            Deck::Sorts => {
+                self.unmenu()?;
+                match SORTS.get(i) {
+                    Some(s) => self.act(Act::Sort(s.1)),
+                    None => Ok(()),
+                }
             }
             Deck::Shell(shell, stack) => {
                 if stack.len() > 1 {
