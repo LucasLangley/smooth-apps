@@ -113,9 +113,9 @@ fn lines(c: &Care) -> Vec<Line> {
             add('\u{E895}', tr!("Lista de vírus"), &tr!("Não é atualizada há {} dias", a.age), Mood::Warn, Where::List);
         }
         if a.firm {
-            add('\u{E72E}', tr!("Proteção contra adulteração"), tr!("Nenhum programa consegue desligar o antivírus"), Mood::Good, Where::Nowhere);
+            add('\u{E72E}', tr!("Proteção contra violações"), tr!("Nenhum programa consegue desligar o antivírus"), Mood::Good, Where::Nowhere);
         } else {
-            add('\u{E72E}', tr!("Proteção contra adulteração"), tr!("Desligada: um programa pode desligar o antivírus sem você ver"), Mood::Warn, Where::Windows(page));
+            add('\u{E72E}', tr!("Proteção contra violações"), tr!("Desligada: um programa pode desligar o antivírus sem você ver"), Mood::Warn, Where::Windows(page));
         }
     } else if let Some((n, _)) = other {
         add('\u{EA18}', tr!("Antivírus"), &tr!("Quem cuida é o {}", n), Mood::Good, Where::Nowhere);

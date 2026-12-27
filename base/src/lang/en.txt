@@ -4892,7 +4892,7 @@
 "Desligada: um vírus só é visto quando você verifica" = "Off: a virus is only seen when you scan"
 "Lista de vírus" = "Virus list"
 "Não é atualizada há {} dias" = "Not updated for {} days"
-"Proteção contra adulteração" = "Tamper protection"
+"Proteção contra violações" = "Tamper protection"
 "Nenhum programa consegue desligar o antivírus" = "No program can turn the antivirus off"
 "Desligada: um programa pode desligar o antivírus sem você ver" = "Off: a program could turn the antivirus off without you noticing"
 "Antivírus" = "Antivirus"
