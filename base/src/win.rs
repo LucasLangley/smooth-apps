@@ -12,7 +12,7 @@ use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
-use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, Shell_NotifyIconW, HDROP, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW};
+use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, Shell_NotifyIconW, HDROP, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_USER, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIN_BALLOONUSERCLICK, NOTIFYICONDATAW};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Pontos em pixels da área da janela.
@@ -423,7 +423,7 @@ unsafe fn message(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             WM_POWERBROADCAST if w.0 as u32 == PBT_APMSUSPEND => push(Ev::Locked),
             WM_TIMER => push(Ev::Timer(w.0)),
             WAKE => push(Ev::Wake),
-            TRAY if [WM_LBUTTONUP, WM_RBUTTONUP].contains(&(l.0 as u32)) => push(Ev::Tray(l.0 as u32 == WM_RBUTTONUP)),
+            TRAY if [WM_LBUTTONUP, WM_RBUTTONUP, NIN_BALLOONUSERCLICK].contains(&(l.0 as u32)) => push(Ev::Tray(l.0 as u32 == WM_RBUTTONUP)),
             WM_ERASEBKGND => return LRESULT(1),
             WM_DROPFILES => {
                 let d = HDROP(w.0 as _);
@@ -556,6 +556,21 @@ pub fn tray(h: HWND, tip: Option<&str>) {
             let _ = Shell_NotifyIconW(NIM_ADD, &n);
         }
     }
+}
+/// Uma notificação do Windows. O desenho perto do relógio precisa já estar lá, e clicar nela chega
+/// como um clique nele.
+pub fn note(h: HWND, title: &str, text: &str) {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let mut n = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: h, uID: 1, uFlags: NIF_INFO, dwInfoFlags: NIIF_USER, ..Default::default() };
+    for (i, u) in title.encode_utf16().take(63).enumerate() {
+        n.szInfoTitle[i] = u;
+    }
+    for (i, u) in text.encode_utf16().take(255).enumerate() {
+        n.szInfo[i] = u;
+    }
+    let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &n) };
 }
 /// O menu do desenho perto do relógio. Tem um laço só dele: chamar por `Desk::modal`.
 pub fn tray_menu(h: HWND, all: &[&str]) -> Option<usize> {
