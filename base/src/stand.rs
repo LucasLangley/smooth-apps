@@ -94,6 +94,8 @@ pub fn swap(verb: &str, v: &[PathBuf]) -> Swap {
         "{bfe0e2a4-c70c-4ad7-ac3d-10d1ecebb5b4}" if v.len() == 1 && all(&DRAWN) && sibling("Paint").is_some() => Swap::Drop,
         "{8ab635f8-9a67-4698-ab99-784ad929f3b4}" if all(&FILMS) => to("Clip", true),
         "{9f156763-7844-4dc4-b2b1-901f640f5155}" if v.len() == 1 => to("Terminal", true),
+        "openas" if v.iter().all(|p| p.is_file()) && sibling("Info").is_some() => Swap::To("Abrir com", false),
+        "properties" if v.iter().all(|p| p.is_absolute()) && sibling("Info").is_some() => Swap::To("Propriedades", false),
         "open" => same("open").map_or(Swap::Keep, |n| to(n, false)),
         "edit" => same("edit").map_or(Swap::Keep, |n| to(n, true)),
         "play" if same("open") == Some("Play") => to("Play", true),
@@ -110,7 +112,12 @@ pub fn says(name: &str) -> String {
     }
 }
 pub fn run(name: &str, v: &[PathBuf]) -> bool {
-    start(name, v)
+    match name {
+        "Abrir com" => crate::ops::open_with(Default::default(), v),
+        "Propriedades" => return crate::ops::properties(Default::default(), v).is_ok(),
+        n => return start(n, v),
+    }
+    true
 }
 #[cfg(test)]
 mod tests {

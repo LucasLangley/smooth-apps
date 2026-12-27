@@ -201,6 +201,7 @@ pub enum Do {
     Rename,
     Clip,
     Edit,
+    With,
     Terminal,
     Recycle,
     Send,
@@ -2099,6 +2100,7 @@ impl App {
                     stand::run(n, &v);
                 }
             }
+            Do::With => ops::open_with(self.hwnd, &v),
             Do::Terminal => {
                 stand::run("Terminal", &v);
             }
@@ -2199,8 +2201,11 @@ impl App {
                 v.push(may(item('\u{E8A7}', tr!("Abrir em nova aba"), "", Do::OpenTab), n <= 15));
                 v.push(may(item('\u{E89F}', tr!("Abrir ao lado"), "", Do::Beside), n == 1));
                 v.push(may(item('\u{E756}', tr!("Abrir o terminal aqui"), "", Do::Terminal), n == 1));
-            } else if n == 1 && stand::editor(&self.subject[0]).is_some() {
-                v.push(item('\u{E70F}', tr!("Editar"), "", Do::Edit));
+            } else {
+                if n == 1 && stand::editor(&self.subject[0]).is_some() {
+                    v.push(item('\u{E70F}', tr!("Editar"), "", Do::Edit));
+                }
+                v.push(item('\u{E7AC}', tr!("Abrir com…"), "", Do::With));
             }
             if self.far_path().is_some() {
                 v.push(Row::Line);

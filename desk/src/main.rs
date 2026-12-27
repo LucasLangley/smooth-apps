@@ -75,6 +75,7 @@ enum Act {
     Sort(usize),
     Refresh,
     Edit,
+    With,
     Terminal,
     Screen,
     Personal,
@@ -723,6 +724,9 @@ impl Ground {
             if one && real.first().is_some_and(|p| stand::editor(p).is_some()) {
                 v.push(i('\u{E70F}', tr!("Editar"), "", true, Act::Edit));
             }
+            if !real.is_empty() && real.iter().all(|p| p.is_file()) {
+                v.push(i('\u{E7AC}', tr!("Abrir com…"), "", true, Act::With));
+            }
             v.extend([
                 Row::Line,
                 i('\u{E8C6}', tr!("Recortar"), "Ctrl+X", !real.is_empty(), Act::Cut),
@@ -1021,6 +1025,7 @@ impl Program for Ground {
                 self.things.iter_mut().for_each(|t| t.dirty = true);
                 self.load(d, false)?;
             }
+            Act::With => ops::open_with(d.hwnd, &self.real()),
             Act::Edit => {
                 let v = self.real();
                 if let Some(n) = v.first().and_then(|p| stand::editor(p)) {

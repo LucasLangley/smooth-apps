@@ -391,7 +391,44 @@ pub fn text() -> Option<String> {
     }
 }
 
+/// Abre a nossa janela de propriedades ou de escolher o programa. Muitos arquivos vão numa lista.
+fn info(how: &[&str], v: &[PathBuf]) -> bool {
+    let Some(x) = sibling("Info") else { return false };
+    let mut c = std::process::Command::new(x);
+    c.args(how);
+    if v.iter().map(|p| p.as_os_str().len() + 3).sum::<usize>() > 20_000 {
+        static TURN: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let n = TURN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let p = std::env::temp_dir().join(format!("smooth-info-{}-{n}.txt", std::process::id()));
+        let s: Vec<_> = v.iter().map(|p| p.to_string_lossy()).collect();
+        if std::fs::write(&p, s.join("\n")).is_err() {
+            return false;
+        }
+        c.arg("--lista").arg(p);
+    } else {
+        c.args(v);
+    }
+    c.spawn().is_ok()
+}
+/// Escolher o programa que abre estes arquivos.
+pub fn open_with(h: HWND, v: &[PathBuf]) {
+    let Some(p) = v.first() else { return };
+    if !info(&["--abrir"], v) {
+        let f = HSTRING::from(p.as_os_str());
+        let i = OPENASINFO { pcszFile: PCWSTR(f.as_ptr()), pcszClass: PCWSTR::null(), oaifInFlags: OAIF_ALLOW_REGISTRATION | OAIF_EXEC };
+        unsafe {
+            let _ = SHOpenWithDialog(Some(h), &i);
+        }
+    }
+}
 pub fn properties(h: HWND, v: &[PathBuf]) -> Result<()> {
+    // Lixeira, Rede e afins não são arquivos: só o Windows sabe falar deles.
+    if v.iter().all(|p| p.is_absolute() && std::fs::symlink_metadata(p).is_ok()) && info(&[], v) {
+        return Ok(());
+    }
+    properties_of_windows(h, v)
+}
+pub fn properties_of_windows(h: HWND, v: &[PathBuf]) -> Result<()> {
     unsafe {
         match v {
             [one] => {

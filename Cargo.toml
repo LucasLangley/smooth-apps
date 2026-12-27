@@ -25,7 +25,7 @@ features = [
   "Foundation", "Foundation_Collections", "Foundation_Numerics",
   "Graphics", "Graphics_DirectX", "Graphics_DirectX_Direct3D11", "Graphics_Effects",
   "System", "UI", "UI_Composition", "UI_Composition_Desktop",
-  "Data", "Data_Json", "Data_Pdf", "Win32_Networking_WinHttp", "Win32_Security_Cryptography", "Graphics_Capture", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture", "Win32_System_WinRT_Pdf", "Win32_System_Ioctl", "Win32_UI_Input_Ime",
+  "Data", "Data_Json", "Data_Pdf", "Win32_Networking_WinHttp", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Media_Capture", "Media_Capture_Frames", "Media_Devices", "Graphics_Capture", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture", "Win32_System_WinRT_Pdf", "Win32_System_Ioctl", "Win32_UI_Input_Ime",
   "Devices", "Devices_Bluetooth", "Devices_Enumeration", "Devices_Radios", "Globalization", "Graphics_Imaging", "Media", "Media_Core", "Media_Editing", "Media_MediaProperties", "Media_Transcoding", "Media_Ocr", "Media_Playback", "Storage", "Storage_FileProperties", "Storage_Streams",
   "Win32_Devices", "Win32_Devices_Display", "Win32_Devices_FunctionDiscovery", "Win32_Media", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_Media_KernelStreaming", "Win32_Media_MediaFoundation", "Win32_Media_Multimedia",
   "Win32_NetworkManagement_WiFi", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Power", "Win32_UI_Accessibility",
