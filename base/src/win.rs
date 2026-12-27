@@ -468,6 +468,11 @@ pub fn show(h: HWND) {
         let _ = SetForegroundWindow(h);
     }
 }
+pub fn hide(h: HWND) {
+    unsafe {
+        let _ = ShowWindow(h, SW_HIDE);
+    }
+}
 /// Some e volta sem animação, e não sai em capturas de tela.
 pub fn unseen(h: HWND, on: bool) {
     unsafe {
@@ -513,6 +518,38 @@ pub fn tray_menu(h: HWND, all: &[&str]) -> Option<usize> {
         let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, None, h, None);
         let _ = DestroyMenu(m);
         (r.0 as usize).checked_sub(1)
+    }
+}
+
+/// Faz da janela um painel: por cima das outras, fora da barra de tarefas, sem mudar de tamanho.
+/// `at` é o canto de cima, em pixels da tela; ele é puxado para caber na tela em que cai.
+pub fn panel(h: HWND, at: (i32, i32), size: (f32, f32)) {
+    unsafe {
+        SetWindowLongPtrW(h, GWL_STYLE, GetWindowLongPtrW(h, GWL_STYLE) & !((WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX).0 as isize));
+        SetWindowLongPtrW(h, GWL_EXSTYLE, GetWindowLongPtrW(h, GWL_EXSTYLE) | (WS_EX_TOOLWINDOW | WS_EX_TOPMOST).0 as isize);
+        let mon = MonitorFromPoint(POINT { x: at.0, y: at.1 }, MONITOR_DEFAULTTONEAREST);
+        let (a, k) = area_of(mon);
+        let (w, hh) = ((size.0 * k) as i32, (size.1 * k) as i32);
+        let x = at.0.clamp(a.left + 8, (a.right - w - 8).max(a.left + 8));
+        let y = at.1.clamp(a.top + 8, (a.bottom - hh - 8).max(a.top + 8));
+        let _ = SetWindowPos(h, Some(HWND_TOPMOST), x, y, w, hh, SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    }
+}
+fn area_of(mon: HMONITOR) -> (RECT, f32) {
+    unsafe {
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(mon, &mut i);
+        let (mut dx, mut dy) = (96, 96);
+        let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+        (i.rcWork, dx as f32 / 96.0)
+    }
+}
+/// A área livre da tela onde está o ponteiro, e a escala dela.
+pub fn work_area() -> (RECT, f32) {
+    unsafe {
+        let mut p = POINT::default();
+        let _ = GetCursorPos(&mut p);
+        area_of(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST))
     }
 }
 

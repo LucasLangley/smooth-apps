@@ -37,6 +37,8 @@ pub struct TextStyle {
 type Key = (u32, u16, Align, bool, bool);
 
 /// Fonts; the same for every device.
+const EMOJI: windows::core::PCWSTR = windows::core::w!("Segoe UI Emoji");
+
 pub struct Shared {
     dwrite: IDWriteFactory,
     formats: RefCell<HashMap<Key, IDWriteTextFormat>>,
@@ -90,6 +92,34 @@ impl Shared {
             *self.locale.borrow_mut() = tag.into();
             self.formats.borrow_mut().clear();
             self.widths.borrow_mut().clear();
+        }
+    }
+    /// Whether this Windows can draw an emoji as a single picture.
+    pub fn draws(&self, s: &str) -> bool {
+        unsafe {
+            let known = || -> Result<bool> {
+                let mut c = None;
+                self.dwrite.GetSystemFontCollection(&mut c, false)?;
+                let c = c.ok_or_else(windows::core::Error::empty)?;
+                let (mut i, mut ok) = (0, BOOL(0));
+                c.FindFamilyName(EMOJI, &mut i, &mut ok)?;
+                let f = c.GetFontFamily(i)?.GetFirstMatchingFont(DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL)?;
+                if !f.HasCharacter(s.chars().next().unwrap_or(' ') as u32)?.as_bool() {
+                    return Ok(false);
+                }
+                // A joined one that is not known comes out as its pieces, side by side.
+                if !s.contains('\u{200d}') {
+                    return Ok(true);
+                }
+                let f = self.format(20.0, 400, Align::Left, false, false)?;
+                let utf: Vec<u16> = s.encode_utf16().collect();
+                let l = self.dwrite.CreateTextLayout(&utf, &f, 1e4, 1e4)?;
+                l.SetFontFamilyName(EMOJI, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 })?;
+                let mut m = DWRITE_TEXT_METRICS::default();
+                l.GetMetrics(&mut m)?;
+                Ok(m.width < 40.0)
+            };
+            known().unwrap_or(true)
         }
     }
     pub fn has_family(&self, name: &str) -> bool {

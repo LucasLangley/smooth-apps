@@ -37,7 +37,7 @@ fn stamp(t: u64) -> (u16, u16) {
     if !ok || !(1980..2108).contains(&l.wYear) {
         return (0x21, 0);
     }
-    ((l.wYear - 1980) << 9 | l.wMonth << 5 | l.wDay, l.wHour << 11 | l.wMinute << 5 | l.wSecond / 2)
+    ((l.wYear - 1980) << 9 | l.wMonth << 5 | l.wDay, l.wHour << 11 | l.wMinute << 5 | (l.wSecond / 2))
 }
 fn low(n: u64) -> [u8; 4] {
     (n.min(BIG) as u32).to_le_bytes()

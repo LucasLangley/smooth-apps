@@ -346,6 +346,8 @@ pub struct Desk<P: Program> {
     quit: bool,
     /// A janela começa escondida; quem a mostra é o programa.
     pub late: bool,
+    /// Um painel que aparece por cima e some quando se clica fora: sem nome nem botões de janela.
+    pub panel: bool,
     store: bool,
     saved: BTreeMap<String, String>,
 }
@@ -475,6 +477,7 @@ impl<P: Program> Desk<P> {
             slice: (0.0, 0.0),
             quit: false,
             late: false,
+            panel: false,
             store: false,
             saved,
         };
@@ -492,6 +495,9 @@ impl<P: Program> Desk<P> {
         let mut c = RECT::default();
         unsafe { GetClientRect(self.hwnd, &mut c)? };
         self.size = (c.right as f32 / self.k, c.bottom as f32 / self.k);
+        if self.panel {
+            win::spots(vec![], RECT::default());
+        }
         self.max = unsafe { IsZoomed(self.hwnd).as_bool() };
         Ok(())
     }
@@ -583,7 +589,9 @@ impl<P: Program> Desk<P> {
         let mut ui = Ui { pal, size: self.size, bar: rect(0.0, 0.0, 0.0, 0.0), caret: None, hits: vec![] };
         let full = win::is_full();
         self.face.layer.paint(w, h, k, |p| {
-            if !full {
+            if self.panel {
+                ui.bar = rect(PAD, 11.0, w - PAD * 2.0, 34.0);
+            } else if !full {
                 let mut x = w - PAD - 34.0;
                 for (icon, what) in [('\u{E8BB}', What::Quit), (if self.max { '\u{E923}' } else { '\u{E922}' }, What::Max), ('\u{E921}', What::Min)] {
                     let r = rect(x, 11.0, 34.0, 34.0);
