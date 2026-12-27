@@ -314,7 +314,7 @@ impl Program for Emoji {
             let mut c = name.chars();
             let name: String = c.next().into_iter().flat_map(char::to_uppercase).chain(c).collect();
             p.text(&name, rect(48.0, y + 6.0, w - 210.0, 28.0), style(12.5, 500, pal.text, Align::Left));
-            p.text(tr!("Shift: escrever vários"), rect(w - 160.0, y + 6.0, 146.0, 28.0), style(11.5, 400, pal.faint, Align::Right));
+            p.text(ui.said.as_deref().unwrap_or(tr!("Shift: escrever vários")), rect(w - 160.0, y + 6.0, 146.0, 28.0), style(11.5, 400, pal.faint, Align::Right));
         }
     }
     fn body(&mut self, _: (f32, f32)) -> Option<(Rect, f32)> {

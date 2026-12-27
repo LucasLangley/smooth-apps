@@ -355,7 +355,7 @@ unsafe fn message(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             WM_KEYDOWN => push(Ev::Key(w.0 as u16)),
             WM_SYSKEYDOWN => {
                 // Alt com as setas ou Enter é nosso, e Shift+F10; o resto (Alt+F4, Alt+Espaço) é do Windows.
-                if [VK_LEFT, VK_RIGHT, VK_UP, VK_RETURN].iter().any(|k| k.0 as usize == w.0) || w.0 == VK_F10.0 as usize && (held(VK_SHIFT) || ALT.get()) {
+                if [VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_RETURN].iter().any(|k| k.0 as usize == w.0) || w.0 == VK_F10.0 as usize && (held(VK_SHIFT) || ALT.get()) {
                     push(Ev::Key(w.0 as u16));
                 } else {
                     return DefWindowProcW(h, m, w, l);

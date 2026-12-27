@@ -129,6 +129,8 @@ pub struct Ui<A> {
     pub bar: Rect,
     /// Onde pisca o cursor de texto.
     pub caret: Option<Rect>,
+    /// O aviso de agora (`say`), para quem não tem a barra em que ele aparece.
+    pub said: Option<String>,
     hits: Vec<Hit<A>>,
 }
 impl<A: Copy> Ui<A> {
@@ -617,7 +619,7 @@ impl<P: Program> Desk<P> {
     fn redraw(&mut self, app: &mut P) -> Result<()> {
         self.dirty = false;
         let (k, pal, (w, h)) = (self.k, self.theme.pal, self.size);
-        let mut ui = Ui { pal, size: self.size, bar: rect(0.0, 0.0, 0.0, 0.0), caret: None, hits: vec![] };
+        let mut ui = Ui { pal, size: self.size, bar: rect(0.0, 0.0, 0.0, 0.0), caret: None, said: self.note.clone(), hits: vec![] };
         let full = win::is_full();
         let room = self.room();
         // Sem nada para mostrar, uma janela do tamanho das telas não gasta memória com uma figura vazia.
@@ -670,7 +672,7 @@ impl<P: Program> Desk<P> {
             self.clip.SetRight(c.right())?;
             self.clip.SetBottom(c.bottom())?;
             put(&self.scroller, h!("Offset.X"), c.x.round())?;
-            let mut ui = Ui { pal, size: (v.w, tall), bar: ui.bar, caret: None, hits: vec![] };
+            let mut ui = Ui { pal, size: (v.w, tall), bar: ui.bar, caret: None, said: None, hits: vec![] };
             let (from, long) = slice(self.scroll.target().clamp(0.0, (tall - v.h).max(0.0)), self.unrolled(), v.h, tall, k);
             self.slice = (from, long);
             self.inner.layer.paint(v.w, long, k, |p| p.inner(rect(0.0, -from, v.w, tall), |p| app.draw_body(p, &mut ui)))?;

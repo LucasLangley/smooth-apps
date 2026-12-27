@@ -388,8 +388,8 @@ pub fn monitors() -> Vec<Monitor> {
         let Some(now) = mode(&h, ENUM_CURRENT_SETTINGS) else { continue };
         let at = unsafe { now.Anonymous1.Anonymous2.dmPosition };
         let mut modes: Vec<((u32, u32), Vec<u32>)> = vec![];
-        for n in 0.. {
-            let Some(m) = mode(&h, ENUM_DISPLAY_SETTINGS_MODE(n)) else { break };
+        // O modo de agora entra sempre: com a tela desligada, o Windows deixa de listá-lo.
+        for m in std::iter::once(now).chain((0..).map_while(|n| mode(&h, ENUM_DISPLAY_SETTINGS_MODE(n)))) {
             if m.dmBitsPerPel != now.dmBitsPerPel || m.dmPelsWidth.min(m.dmPelsHeight) < 600 {
                 continue;
             }

@@ -247,7 +247,8 @@ mod tests {
         std::fs::write(d.join("nada.rar"), "não sou um rar").unwrap();
         assert!(Archive::open(&d.join("nada.rar")).is_err());
         assert_eq!(Archive::open(&d.join("sumiu.7z")).err().unwrap().kind(), ErrorKind::NotFound);
-        std::fs::remove_dir_all(d).unwrap();
+        // O antivírus ainda pode estar olhando algum deles.
+        let _ = std::fs::remove_dir_all(d);
     }
     /// Precisa do WinRAR instalado: ninguém mais faz .rar.
     #[test]
