@@ -65,13 +65,16 @@ pub const TOOLS: [Tool; 45] = [
     (n!("Lixeira"), "shell:recyclebinfolder", '\u{E74D}'),
 ];
 /// O nosso que faz o mesmo que o do Windows, e com que pedido abre.
-const OURS: [(&str, &str, &str); 25] = [
+const OURS: [(&str, &str, &str); 28] = [
     ("notepad", "Notes", ""),
     ("write", "Write", ""),
     ("wordpad", "Write", ""),
     ("sndvol", "Mixer", ""),
     ("wab", "People", ""),
     ("fc", "Compare", ""),
+    ("ping", "Net", "--resposta"),
+    ("tracert", "Net", "--caminho"),
+    ("nslookup", "Net", "--nomes"),
     ("calc", "Calc", ""),
     ("mspaint", "Paint", ""),
     ("pbrush", "Paint", ""),
@@ -151,7 +154,7 @@ pub fn run(h: HWND, s: &str, boss: bool) -> std::result::Result<(), String> {
     let (mut file, mut args) = (w.file.clone(), w.args.clone());
     if let Some((n, more)) = ours(&w.file) {
         // O pedido de um programa nosso não é igual ao do Windows, salvo o arquivo a abrir.
-        if let Some(x) = sibling(n).filter(|_| w.args.is_empty() || matches!(n, "Notes" | "Paint" | "Files")) {
+        if let Some(x) = sibling(n).filter(|_| w.args.is_empty() || matches!(n, "Notes" | "Write" | "Paint" | "Files")) {
             file = x.to_string_lossy().into_owned();
             args = if more.is_empty() { args } else { more.into() };
             verb = if boss && n != "Files" { verb } else { PCWSTR::null() };

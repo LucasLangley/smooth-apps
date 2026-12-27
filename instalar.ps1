@@ -271,7 +271,7 @@ $open = @(Get-Process -Name 'Smooth *' -ErrorAction SilentlyContinue | Where-Obj
 if ($open -and $Atualizar) { throw "$(Say 'Ainda estão abertos' 'Still open'): $((($open | ForEach-Object Name) | Sort-Object -Unique) -join ', ')" }
 if ($open) {
     Write-Host "$(Say 'Feche antes' 'Close first'): $((($open | ForEach-Object Name) | Sort-Object -Unique) -join ', ')"
-    if ($open | Where-Object Name -eq 'Smooth Zones') { Write-Host (Say 'O Smooth Zones sai pelo botão direito no ícone dele, perto do relógio.' 'Smooth Zones quits from the right-click menu of its icon, near the clock.') }
+    foreach ($n in 'Smooth Zones', 'Smooth Remap') { if ($open | Where-Object Name -eq $n) { Write-Host (Say "O $n sai pelo botão direito no ícone dele, perto do relógio." "$n quits from the right-click menu of its icon, near the clock.") } }
     if ($open | Where-Object Name -eq 'Smooth Desk') { Write-Host (Say 'O Smooth Desk sai pelo botão direito num espaço vazio da área de trabalho, em "Voltar para a área do Windows".' 'Smooth Desk quits from the right-click menu on an empty spot of the desktop, "Back to the Windows desktop".') }
     exit 1
 }
