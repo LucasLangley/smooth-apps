@@ -1,8 +1,8 @@
-//! Buscar um arquivo na internet, sempre por HTTPS. Só o atualizador usa.
+//! Buscar um arquivo na internet, sempre por HTTPS. Usam o atualizador e as capas do tocador.
 use crate::tr;
 use std::ffi::c_void;
 use windows::core::*;
-use windows::Win32::Foundation::{ERROR_FILE_TOO_LARGE, E_INVALIDARG};
+use windows::Win32::Foundation::{ERROR_FILE_TOO_LARGE, E_FAIL, E_INVALIDARG};
 use windows::Win32::Networking::WinHttp::*;
 use windows::Win32::Security::Cryptography::*;
 
@@ -19,6 +19,23 @@ impl Drop for Handle {
         }
     }
 }
+/// Uma sessão só para o programa todo: cada uma custa memória, e a mesma aproveita a ligação já feita.
+fn session() -> Result<*mut c_void> {
+    static ONE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    if let Some(s) = ONE.get() {
+        return Ok(*s as _);
+    }
+    let s = unsafe {
+        let s = Handle::new(WinHttpOpen(w!("Smooth Apps"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
+        WinHttpSetTimeouts(s.0, 8000, 8000, 8000, 20000)?;
+        s
+    };
+    // Se duas linhas chegaram juntas, a que sobrou se fecha sozinha.
+    if ONE.set(s.0 as usize).is_ok() {
+        std::mem::forget(s);
+    }
+    ONE.get().map(|s| *s as _).ok_or(E_FAIL.into())
+}
 
 /// Até `limit` bytes; mais do que isso é erro. `so_far` ouve quantos já vieram e diz se continua.
 pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize) -> bool) -> Result<Vec<u8>> {
@@ -30,9 +47,7 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize) -> bool) -> 
         return Err(E_INVALIDARG.into());
     }
     unsafe {
-        let s = Handle::new(WinHttpOpen(w!("Smooth Apps"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
-        WinHttpSetTimeouts(s.0, 8000, 8000, 8000, 20000)?;
-        let c = Handle::new(WinHttpConnect(s.0, &HSTRING::from(host), 443, 0))?;
+        let c = Handle::new(WinHttpConnect(session()?, &HSTRING::from(host), 443, 0))?;
         // O padrão do Windows não deixa um endereço seguro mandar para um que não é.
         let r = Handle::new(WinHttpOpenRequest(c.0, w!("GET"), &HSTRING::from(path), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
         WinHttpSendRequest(r.0, None, None, 0, 0, 0)?;

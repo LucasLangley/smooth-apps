@@ -778,6 +778,30 @@ Ele liga o firewall, e mais nada: não há aqui como desligar proteção nenhuma
 | F5 | ler tudo de novo |
 | Esc | parar a verificação, ou fechar |
 
+## Smooth Music
+
+O YouTube Music com as telas do Smooth: busca, as suas playlists, curtidas, álbuns e artistas, a fila e um tocador embaixo, com o fundo na cor da capa. As teclas de música do teclado funcionam, e a música aparece na barra do Smooth.
+
+Quem toca é a página oficial do YouTube Music, com a sua conta, numa janela que nunca aparece e sem carregar as imagens dela. Por isso o que você ouve entra no seu histórico, e sem o Premium os anúncios tocam como na página. Precisa do WebView2, que já vem no Windows 11.
+
+- Para entrar, use **Entrar com o Google**: a senha é digitada na janela do próprio Google, e o programa não a vê. A entrada fica em `%LOCALAPPDATA%\Smooth Music`. **Sair da conta**, no menu de três pontos, apaga ela dali.
+- Clique com o botão direito numa música para tocar a seguir, pôr na fila, começar uma rádio, curtir ou abrir o álbum e o artista.
+- Clique na capa, embaixo, para ver a fila.
+- Enquanto você digita aparecem só sugestões; a busca é feita com Enter.
+- Fechar a janela para a música.
+
+O Google pode mudar a página sem avisar, e aí alguma parte pode parar até uma versão nova. Não há letras nem músicas baixadas. O programa não é do Google nem do YouTube.
+
+| Tecla | O que faz |
+|---|---|
+| Espaço | toca e pausa |
+| Ctrl+←, Ctrl+→ | anterior, próxima |
+| ←, → | 5 segundos para trás, para a frente |
+| M | sem som |
+| Ctrl+F | busca |
+| Alt+←, Esc | volta |
+| F5 | atualiza a página |
+
 ## Smooth Monitor
 
 No lugar do Monitor de Recursos e do Monitor de Desempenho. Mostra o uso do processador (o total ou cada núcleo), da memória, de cada disco, de cada placa de rede e de cada placa de vídeo, com um gráfico do último minuto, dos últimos 10 minutos ou da última hora. Passe o ponteiro no gráfico para ver quanto era em cada instante, e clique num número para copiá-lo. Fechado, ele não mede nada: o gráfico começa quando você abre.
