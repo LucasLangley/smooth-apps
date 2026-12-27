@@ -58,6 +58,21 @@ $apps = @(
     @{ Name = 'Smooth Mail'; About = (Say 'E-mail' 'Mail') }
     @{ Name = 'Smooth Calendar'; About = (Say 'Calendário' 'Calendar'); Types = 'ics' }
     @{ Name = 'Smooth Desk'; About = (Say 'Área de trabalho' 'Desktop') }
+    @{ Name = 'Smooth Camera'; About = (Say 'Câmera' 'Camera') }
+    @{ Name = 'Smooth Weather'; About = (Say 'Clima' 'Weather') }
+    @{ Name = 'Smooth Sticky'; About = (Say 'Notas adesivas' 'Sticky notes') }
+    @{ Name = 'Smooth Todo'; About = (Say 'Lista de tarefas' 'To-do list') }
+    @{ Name = 'Smooth Speak'; About = (Say 'Lê textos em voz alta' 'Reads texts aloud') }
+    @{ Name = 'Smooth Color'; About = (Say 'Conta-gotas' 'Color picker') }
+    @{ Name = 'Smooth Fonts'; About = (Say 'Fontes e mapa de caracteres' 'Fonts and character map'); Types = 'ttf otf ttc' }
+    @{ Name = 'Smooth Backup'; About = (Say 'Cópias das pastas, com versões' 'Folder backups, with versions') }
+    @{ Name = 'Smooth Clean'; About = (Say 'Limpeza do disco' 'Disk cleanup') }
+    @{ Name = 'Smooth Lens'; About = (Say 'Lupa' 'Magnifier') }
+    @{ Name = 'Smooth Keys'; About = (Say 'Teclado na tela' 'On-screen keyboard') }
+    @{ Name = 'Smooth Run'; About = (Say 'Executar programas, pastas e endereços' 'Runs programs, folders and addresses') }
+    @{ Name = 'Smooth Manage'; About = (Say 'Gerenciador do computador' 'Computer management') }
+    @{ Name = 'Smooth Registry'; About = (Say 'Editor do Registro' 'Registry editor'); Types = 'reg' }
+    @{ Name = 'Smooth Info'; About = (Say 'Propriedades e Abrir com' 'Properties and Open with'); Quiet = $true }
     @{ Name = 'Smooth Rename'; About = (Say 'Renomear vários de uma vez' 'Renames many at once'); Quiet = $true }
     @{ Name = 'Smooth Look'; About = (Say 'Prévia com a barra de espaço' 'Preview with the space bar'); Quiet = $true }
     @{ Name = 'Smooth Update'; About = (Say 'Atualiza os programas Smooth' 'Updates the Smooth programs') }
@@ -139,7 +154,7 @@ $menus = @(
 )
 # Tipos em que "Editar" ou "Abrir" ainda chama o Bloco de Notas antigo.
 $texts = 'SystemFileAssociations\text', 'batfile', 'cmdfile', 'regfile', 'VBSFile', 'VBEFile', 'JSFile', 'JSEFile', 'WSFFile', 'inifile', 'inffile', 'txtfile', 'txtfilelegacy'
-$runs = @{ 'notepad.exe' = 'Smooth Notes'; 'mspaint.exe' = 'Smooth Paint'; 'SnippingTool.exe' = 'Smooth Snip' }
+$runs = @{ 'notepad.exe' = 'Smooth Notes'; 'mspaint.exe' = 'Smooth Paint'; 'SnippingTool.exe' = 'Smooth Snip'; 'regedit.exe' = 'Smooth Registry'; 'osk.exe' = 'Smooth Keys'; 'magnify.exe' = 'Smooth Lens'; 'cleanmgr.exe' = 'Smooth Clean' }
 function Test-Ours([string]$command) { $command -like '*\Smooth Apps\Smooth *.exe*' -or $command -like "*$Destino\*" }
 function Restore-Menus {
     foreach ($m in $menus) { $user.DeleteSubKeyTree("$classes\$($m.At)\shell\$($m.App -replace ' ', '.')", $false) }

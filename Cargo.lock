@@ -453,20 +453,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "smooth-paste"
-version = "1.4.0"
-dependencies = [
- "smooth-base",
- "smooth-compose",
- "smooth-motion",
- "smooth-shapes",
- "windows",
- "windows-core",
- "windows-numerics",
- "winresource",
-]
-
-[[package]]
 name = "smooth-pdf"
 version = "1.4.0"
 dependencies = [
@@ -588,6 +574,20 @@ dependencies = [
 
 [[package]]
 name = "smooth-snip"
+version = "1.4.0"
+dependencies = [
+ "smooth-base",
+ "smooth-compose",
+ "smooth-motion",
+ "smooth-shapes",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
+name = "smooth-speak"
 version = "1.4.0"
 dependencies = [
  "smooth-base",

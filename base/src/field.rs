@@ -77,7 +77,8 @@ impl Field {
             VK_BACK | VK_DELETE => {
                 if a == b {
                     match k {
-                        VK_BACK if ctrl => self.anchor = 0,
+                        VK_BACK if ctrl => self.anchor = word(&self.text, a, false),
+                        VK_DELETE if ctrl => self.anchor = word(&self.text, a, true),
                         VK_BACK => self.anchor = a.saturating_sub(1),
                         _ => self.anchor = (a + 1).min(n),
                     }
@@ -91,6 +92,8 @@ impl Field {
             // Com um trecho marcado, a seta vai para a ponta dele.
             VK_LEFT if a != b && !shift => a,
             VK_RIGHT if a != b && !shift => b,
+            VK_LEFT if ctrl => word(&self.text, self.caret, false),
+            VK_RIGHT if ctrl => word(&self.text, self.caret, true),
             VK_LEFT => self.caret.saturating_sub(1),
             VK_RIGHT => (self.caret + 1).min(n),
             VK_HOME => 0,
@@ -103,6 +106,30 @@ impl Field {
         }
         Did::Moved
     }
+}
+
+/// O começo da palavra anterior, ou da próxima.
+pub fn word(t: &[char], from: usize, on: bool) -> usize {
+    let kind = |c: char| if c.is_alphanumeric() || c == '_' { 2 } else { !c.is_whitespace() as u8 };
+    let mut i = from.min(t.len());
+    if on {
+        let k = t.get(i).map_or(0, |c| kind(*c));
+        while i < t.len() && k != 0 && kind(t[i]) == k {
+            i += 1;
+        }
+        while i < t.len() && kind(t[i]) == 0 {
+            i += 1;
+        }
+    } else {
+        while i > 0 && kind(t[i - 1]) == 0 {
+            i -= 1;
+        }
+        let k = if i > 0 { kind(t[i - 1]) } else { 0 };
+        while i > 0 && kind(t[i - 1]) == k {
+            i -= 1;
+        }
+    }
+    i
 }
 
 /// Um campo de uma linha com o trecho marcado e o cursor sempre à vista. Devolve onde está o
@@ -127,6 +154,25 @@ pub fn text_field(p: &mut Painter, f: &Field, t: Rect, weight: u16, pal: &Palett
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn por_palavras() {
+        let mut f = Field::new("abrir C:\\meus dados  agora");
+        f.key(VK_END, false, false);
+        f.key(VK_BACK, true, false);
+        assert_eq!(f.string(), "abrir C:\\meus dados  ");
+        f.key(VK_BACK, true, false);
+        assert_eq!(f.string(), "abrir C:\\meus ");
+        f.key(VK_LEFT, true, false);
+        assert_eq!(f.caret, 9);
+        f.key(VK_LEFT, true, true);
+        assert_eq!(f.marked(), ":\\");
+        f.key(VK_HOME, false, false);
+        f.key(VK_RIGHT, true, false);
+        assert_eq!(f.caret, 6);
+        f.key(VK_DELETE, true, false);
+        assert_eq!(f.string(), "abrir :\\meus ");
+        assert_eq!((word(&[], 0, true), word(&[], 0, false)), (0, 0));
+    }
     #[test]
     fn edita_como_se_espera() {
         let mut f = Field::new("ação.txt");

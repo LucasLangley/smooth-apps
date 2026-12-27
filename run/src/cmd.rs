@@ -64,7 +64,7 @@ pub const TOOLS: [Tool; 44] = [
     (n!("Lixeira"), "shell:recyclebinfolder", '\u{E74D}'),
 ];
 /// O nosso que faz o mesmo que o do Windows, e com que pedido abre.
-const OURS: [(&str, &str, &str); 17] = [
+const OURS: [(&str, &str, &str); 21] = [
     ("notepad", "Notes", ""),
     ("write", "Notes", ""),
     ("calc", "Calc", ""),
@@ -82,6 +82,10 @@ const OURS: [(&str, &str, &str); 17] = [
     ("magnify", "Lens", ""),
     ("charmap", "Fonts", "--caracteres"),
     ("snippingtool", "Snip", ""),
+    ("cleanmgr", "Clean", ""),
+    ("taskschd.msc", "Manage", "--tarefas"),
+    ("devmgmt.msc", "Manage", "--aparelhos"),
+    ("fontview", "Fonts", ""),
 ];
 #[derive(Debug, PartialEq)]
 pub struct Want {
