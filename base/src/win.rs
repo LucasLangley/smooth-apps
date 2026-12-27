@@ -51,6 +51,8 @@ pub enum Ev {
     Settings,
     Display,
     Devices,
+    /// A tela foi bloqueada, para quem pediu com `guard`, ou o computador vai dormir.
+    Locked,
     /// Um trabalho de outra thread terminou.
     Wake,
     Timer(usize),
@@ -417,6 +419,8 @@ unsafe fn message(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             WM_SETTINGCHANGE | WM_DWMCOLORIZATIONCOLORCHANGED => push(Ev::Settings),
             WM_DISPLAYCHANGE => push(Ev::Display),
             WM_DEVICECHANGE => push(Ev::Devices),
+            WM_WTSSESSION_CHANGE if w.0 as u32 == WTS_SESSION_LOCK => push(Ev::Locked),
+            WM_POWERBROADCAST if w.0 as u32 == PBT_APMSUSPEND => push(Ev::Locked),
             WM_TIMER => push(Ev::Timer(w.0)),
             WAKE => push(Ev::Wake),
             TRAY if [WM_LBUTTONUP, WM_RBUTTONUP].contains(&(l.0 as u32)) => push(Ev::Tray(l.0 as u32 == WM_RBUTTONUP)),
@@ -464,6 +468,18 @@ pub fn alt(on: bool) {
     ALT.set(on);
 }
 /// Aceita arquivos soltos em cima da janela.
+/// Pede `Ev::Locked` quando a tela for bloqueada.
+pub fn guard(h: HWND) {
+    unsafe {
+        let _ = windows::Win32::System::RemoteDesktop::WTSRegisterSessionNotification(h, 0);
+    }
+}
+/// Tira a janela de prints, gravações e telas compartilhadas; quem está na frente do monitor não nota.
+pub fn private(h: HWND, on: bool) {
+    unsafe {
+        let _ = SetWindowDisplayAffinity(h, if on { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE });
+    }
+}
 pub fn accept(h: HWND) {
     unsafe { DragAcceptFiles(h, true) }
 }

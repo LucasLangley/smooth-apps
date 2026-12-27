@@ -314,6 +314,59 @@ pub fn put_text(h: HWND, s: &str) -> Result<()> {
         r
     }
 }
+/// Copia um segredo: o histórico do Windows, o do Smooth e a nuvem são avisados para não guardar.
+/// Devolve o número desta cópia, para `forget_text` saber se ainda é ela que está lá.
+pub fn put_secret(h: HWND, s: &str) -> Result<u32> {
+    if pretend() {
+        put_text(h, s)?;
+        return Ok(1);
+    }
+    give_secret(h, s)
+}
+fn give_secret(h: HWND, s: &str) -> Result<u32> {
+    let mut u: Vec<u16> = s.encode_utf16().chain([0]).collect();
+    let b = unsafe { std::slice::from_raw_parts(u.as_ptr() as *const u8, u.len() * 2) }.to_vec();
+    let give = |f: u32, b: &[u8]| unsafe {
+        let g = GlobalAlloc(GMEM_MOVEABLE, b.len())?;
+        std::ptr::copy_nonoverlapping(b.as_ptr(), GlobalLock(g) as *mut u8, b.len());
+        let _ = GlobalUnlock(g);
+        SetClipboardData(f, Some(HANDLE(g.0))).map(|_| ())
+    };
+    let r = unsafe {
+        OpenClipboard(Some(h))?;
+        let r = (|| {
+            EmptyClipboard()?;
+            // Os avisos vão antes do texto: se um deles falhar, o segredo nem chega a ser copiado.
+            for f in [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("CanIncludeInClipboardHistory"), w!("CanUploadToCloudClipboard")] {
+                give(RegisterClipboardFormatW(f), &0u32.to_le_bytes())?;
+            }
+            give(CF_UNICODETEXT.0 as u32, &b)
+        })();
+        let _ = CloseClipboard();
+        r
+    };
+    u.fill(0);
+    let mut b = b;
+    b.fill(0);
+    std::hint::black_box((&u, &b));
+    r.map(|_| unsafe { GetClipboardSequenceNumber() })
+}
+/// Esvazia a área de transferência, se ninguém copiou outra coisa depois.
+pub fn forget_text(h: HWND, turn: u32) {
+    if pretend() {
+        HELD_TEXT.set(None);
+        return;
+    }
+    drop_text(h, turn)
+}
+fn drop_text(h: HWND, turn: u32) {
+    unsafe {
+        if GetClipboardSequenceNumber() == turn && OpenClipboard(Some(h)).is_ok() {
+            let _ = EmptyClipboard();
+            let _ = CloseClipboard();
+        }
+    }
+}
 pub fn text() -> Option<String> {
     if pretend() {
         return HELD_TEXT.with_borrow(|t| t.clone());
@@ -412,6 +465,13 @@ pub fn reveal(p: &Path) {
     }
     let _ = std::process::Command::new("explorer.exe").raw_arg(format!("/select,\"{}\"", p.display())).spawn();
 }
+/// Abre um endereço no navegador. Só da internet: um endereço também pode ser um programa.
+pub fn browse(url: &str) {
+    if pretend() || !(url.starts_with("https://") || url.starts_with("http://")) {
+        return;
+    }
+    unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(url), None, None, windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL) };
+}
 pub fn exists(p: &Path) -> bool {
     std::fs::symlink_metadata(p).is_ok()
 }
@@ -421,6 +481,49 @@ mod tests {
     use super::*;
     fn p(s: &str) -> PathBuf {
         s.into()
+    }
+    /// Numa estação de janelas só deste teste, que tem a sua própria área de transferência: a da
+    /// pessoa não é lida nem mudada. Troca a estação do processo inteiro, então roda sozinho.
+    #[test]
+    #[ignore = "troca a estação de janelas do processo"]
+    fn segredo_copiado_some() {
+        use windows::core::PCWSTR;
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        #[link(name = "user32")]
+        extern "system" {
+            fn CreateWindowStationW(name: PCWSTR, flags: u32, access: u32, sa: *const u8) -> isize;
+            fn SetProcessWindowStation(h: isize) -> i32;
+            fn GetProcessWindowStation() -> isize;
+            fn CreateDesktopW(name: PCWSTR, a: *const u8, b: *const u8, flags: u32, access: u32, sa: *const u8) -> isize;
+            fn SetThreadDesktop(h: isize) -> i32;
+        }
+        unsafe {
+            let was = GetProcessWindowStation();
+            let own = CreateWindowStationW(PCWSTR::null(), 0, 0x37f, std::ptr::null());
+            assert!(own != 0 && own != was && SetProcessWindowStation(own) != 0 && GetProcessWindowStation() == own);
+            let desk = CreateDesktopW(w!("teste"), std::ptr::null(), std::ptr::null(), 0, 0x1ff, std::ptr::null());
+            assert!(desk != 0 && SetThreadDesktop(desk) != 0);
+            let h = CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, WS_OVERLAPPED, 0, 0, 1, 1, None, None, None, None).unwrap();
+            let has = |f: u32| IsClipboardFormatAvailable(f).is_ok();
+            let text = CF_UNICODETEXT.0 as u32;
+            assert!(!has(text));
+            let turn = give_secret(h, "não conta 🔑").unwrap();
+            for f in [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("CanIncludeInClipboardHistory"), w!("CanUploadToCloudClipboard")] {
+                assert!(has(RegisterClipboardFormatW(f)));
+            }
+            OpenClipboard(Some(h)).unwrap();
+            let p = GlobalLock(HGLOBAL(GetClipboardData(text).unwrap().0)) as *const u16;
+            let got = PCWSTR(p).to_string().unwrap();
+            CloseClipboard().unwrap();
+            assert_eq!(got, "não conta 🔑");
+            drop_text(h, turn);
+            assert!(!has(text));
+            // Se a pessoa copiou outra coisa depois, ela fica.
+            let turn = give_secret(h, "um").unwrap();
+            give_secret(h, "dois").unwrap();
+            drop_text(h, turn);
+            assert!(has(text));
+        }
     }
     #[test]
     fn varios_nomes_ou_nenhum() {

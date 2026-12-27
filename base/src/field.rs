@@ -31,6 +31,17 @@ impl Field {
     pub fn is_empty(&self) -> bool {
         self.text.is_empty()
     }
+    /// O mesmo campo com bolinhas no lugar das letras.
+    pub fn dots(&self) -> Field {
+        Field { text: vec!['•'; self.text.len()], ..*self }
+    }
+    /// Esvazia, e apaga da memória o que estava escrito.
+    pub fn wipe(&mut self) {
+        for c in &mut self.text {
+            unsafe { std::ptr::write_volatile(c, '\0') };
+        }
+        *self = Field::default();
+    }
     pub fn span(&self) -> (usize, usize) {
         (self.caret.min(self.anchor), self.caret.max(self.anchor))
     }
