@@ -38,6 +38,7 @@ $apps = @(
     @{ Name = 'Smooth Clock'; About = 'Relógio, alarme, timer e cronômetro' }
     @{ Name = 'Smooth Snip'; About = 'Captura de tela' }
     @{ Name = 'Smooth Play'; About = 'Player de música e vídeo'; Types = 'mp3 m4a aac flac wav wma ogg opus aif aiff mp4 m4v mkv avi mov wmv webm mpg mpeg m2ts 3gp flv' }
+    @{ Name = 'Smooth Clip'; About = 'Corta e junta vídeos' }
     @{ Name = 'Smooth Voice'; About = 'Gravador de voz' }
     @{ Name = 'Smooth Paint'; About = 'Desenho e edição de imagem'; Types = 'png jpg jpeg bmp' }
     @{ Name = 'Smooth Terminal'; About = 'Terminal' }

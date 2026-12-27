@@ -53,6 +53,8 @@ const RETRY: usize = 3;
 const NOTE: usize = 4;
 const FRESH: usize = 5;
 const EDGE: usize = 6;
+/// O que o Smooth Clip abre como vídeo.
+const FILMS: [&str; 7] = ["mp4", "mov", "m4v", "mkv", "avi", "wmv", "webm"];
 /// Altura da fileira de abas, que só aparece com duas ou mais.
 const TABS: f32 = 42.0;
 const WAIT: Duration = Duration::from_millis(700);
@@ -195,6 +197,7 @@ pub enum Do {
     Paste,
     CopyPath,
     Rename,
+    Clip,
     Recycle,
     Send,
     Properties,
@@ -2082,6 +2085,11 @@ impl App {
                     let _ = std::process::Command::new(x).args(v).spawn();
                 }
             }
+            Do::Clip => {
+                if let Some(x) = ops::sibling("Clip") {
+                    let _ = std::process::Command::new(x).args(v).spawn();
+                }
+            }
             Do::Properties => self.job = Some(Job::Properties(v)),
             Do::More => self.job = Some(Job::More(v)),
             Do::NewFolder => {
@@ -2195,6 +2203,7 @@ impl App {
                 may(item('\u{E8AC}', if n > 1 { "Renomear vários" } else { "Renomear" }, "F2", Do::Rename), n == 1 || ops::sibling("Rename").is_some()),
                 item('\u{E74D}', "Mover para a Lixeira", "Del", Do::Recycle),
                 Row::Line,
+                item('\u{E8B2}', if n > 1 { "Juntar em um vídeo" } else { "Cortar vídeo" }, "", Do::Clip),
                 item('\u{E8EA}', "Enviar para o celular", "", Do::Send),
                 item('\u{E946}', "Propriedades", "Alt+Enter", Do::Properties),
                 item('\u{E712}', "Mais opções do Windows", "", Do::More),
@@ -2204,6 +2213,11 @@ impl App {
         // Pastas não vão pelo Wi-Fi, e sem o programa não há para onde mandar.
         if ops::sibling("Send").is_none() || self.subject.len() > 50 || !self.subject.iter().all(|p| p.is_file()) {
             rows.retain(|r| !matches!(r, Row::Item(i) if i.act == Do::Send));
+        }
+        // Só quando há um vídeo no meio, e nada que não caiba num vídeo.
+        let film = |p: &PathBuf, more: &[&str]| p.extension().is_some_and(|e| FILMS.iter().chain(more).any(|x| e.eq_ignore_ascii_case(x)));
+        if ops::sibling("Clip").is_none() || !self.subject.iter().any(|p| film(p, &[])) || !self.subject.iter().all(|p| film(p, &["jpg", "jpeg", "png", "mp3", "m4a", "wav"])) {
+            rows.retain(|r| !matches!(r, Row::Item(i) if i.act == Do::Clip));
         }
         if self.pick.is_some() {
             rows.retain(|r| !matches!(r, Row::Item(i) if [Do::OpenTab, Do::Beside].contains(&i.act)));

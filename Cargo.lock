@@ -117,6 +117,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-clip"
+version = "0.1.0"
+dependencies = [
+ "smooth-base",
+ "smooth-compose",
+ "smooth-motion",
+ "smooth-shapes",
+ "windows",
+ "windows-core",
+ "windows-future",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
 name = "smooth-clock"
 version = "0.1.0"
 dependencies = [
