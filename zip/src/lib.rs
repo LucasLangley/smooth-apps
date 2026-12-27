@@ -1,6 +1,7 @@
 //! Arquivos .zip: ver o que há dentro, tirar para fora e fazer novos. E 7z, rar e tar, só para ler.
 pub mod deflate;
 pub mod inflate;
+mod lock;
 mod other;
 mod read;
 mod write;

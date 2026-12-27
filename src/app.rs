@@ -43,7 +43,7 @@ mod way;
 mod work;
 use choose::Pick;
 use pair::{Pair, Side};
-use work::{Fruit, Past, Then, Told, Work, DONE};
+use work::{Ask, Fruit, Past, Then, Told, Work, DONE};
 
 const SIDE: f32 = 212.0;
 const BAR: f32 = win::CAPTION;
@@ -109,6 +109,9 @@ enum Act {
     Swap(bool),
     /// Parar o trabalho em andamento.
     Halt,
+    /// O campo da senha, e tentar com ela.
+    Key,
+    Unlock,
     Update,
     /// Um lado só, ou dois.
     Split,
@@ -352,6 +355,9 @@ pub struct App {
     /// O caminho enquanto é escrito, e onde o texto começa na janela.
     way: Option<Field>,
     way_x: f32,
+    /// A senha de um zip, enquanto é pedida; e a última que serviu, só na memória.
+    ask: Option<Ask>,
+    key: Option<(PathBuf, String)>,
     pick: Option<Pick>,
     seeking: bool,
     found: Vec<Entry>,
@@ -417,8 +423,8 @@ impl Chrome {
         kids.InsertAtTop(&ch.foot.visual)?;
         kids.InsertAtTop(&ch.other.thumb.visual)?;
         kids.InsertAtTop(&ch.thumb.visual)?;
-        kids.InsertAtTop(&ch.caret.visual)?;
         kids.InsertAtTop(&ch.pill.visual)?;
+        kids.InsertAtTop(&ch.caret.visual)?;
         ch.caret.visual.SetIsVisible(false)?;
         Ok(ch)
     }
@@ -516,6 +522,8 @@ impl App {
             focus: false,
             way: None,
             way_x: 0.0,
+            ask: None,
+            key: None,
             pick: None,
             seeking: false,
             found: vec![],
@@ -967,7 +975,10 @@ impl App {
         let one = |f: &Field| f.span().0 == f.span().1;
         let top = (if let Some(f) = &self.way { one(f) } else { self.focus && one(&self.query) }).then(|| rect(caret_at, 19.0, 1.4, 18.0));
         let caret = self.foot(&mut hits)?.or(top);
-        self.pill(&mut hits)?;
+        let caret = match self.pill(&mut hits)? {
+            Some(r) => r,
+            None => caret,
+        };
         self.ch.caret.visual.SetIsVisible(caret.is_some())?;
         if let Some(r) = caret {
             self.ch.caret.place(r.scale(k))?;
@@ -991,7 +1002,7 @@ impl App {
                 ch.danger.go(h.r.scale(self.k), None, t)?;
             }
             // Os campos e os botões cheios já parecem o que são.
-            Some(h) if ![Act::Search, Act::Way, Act::Name, Act::Accept, Act::Swap(true)].contains(&h.act) => {
+            Some(h) if ![Act::Search, Act::Way, Act::Name, Act::Accept, Act::Swap(true), Act::Key, Act::Unlock].contains(&h.act) => {
                 ch.danger.hide(t)?;
                 let r = h.r.scale(self.k);
                 // Só desliza entre vizinhos; de longe, some aqui e aparece lá.
@@ -1371,7 +1382,12 @@ impl App {
                     self.lay_kinds(r)?;
                 }
             }
-            Act::Halt => self.halt(),
+            Act::Halt => {
+                self.halt();
+                self.unask()?;
+            }
+            Act::Unlock => self.unlock()?,
+            Act::Key => {}
             Act::Accept => self.accept()?,
             Act::Swap(yes) => self.swap_file(yes)?,
             Act::Close | Act::Cancel => unsafe {
@@ -1724,6 +1740,22 @@ impl App {
             }
         }
         self.commit()?;
+        if let Some(a) = &mut self.ask {
+            match self.hits.iter().rev().find(|h| h.r.contains(x, y)).map(|h| &h.act) {
+                Some(Act::Key) => {
+                    if double {
+                        a.f.mark_all();
+                    } else {
+                        let i = self.gfx.shared.char_at(&a.f.dots().string(), 13.0, 450, x - a.x);
+                        a.f.mark(i, i);
+                    }
+                    return self.chrome(None);
+                }
+                Some(Act::Unlock | Act::Halt | Act::Close | Act::Min | Act::Max) => {}
+                // Quem clica em outra coisa desistiu.
+                _ => self.unask()?,
+            }
+        }
         if let Some(h) = self.find(x, y).cloned() {
             if h.act == Act::Way && self.way.is_none() {
                 return self.write_way();
@@ -2522,6 +2554,9 @@ impl App {
             }
             return p.write();
         }
+        if self.ask.is_some() {
+            return self.ask_key(k);
+        }
         if self.way.is_some() {
             return self.way_key(k);
         }
@@ -2768,6 +2803,11 @@ impl App {
                 }
                 if self.menu.is_some() || self.sheet.is_some() || self.swapping() {
                     return Ok(());
+                }
+                if let Some(a) = &mut self.ask {
+                    a.f.insert(c.encode_utf8(&mut [0; 4]));
+                    a.wrong = false;
+                    return self.chrome(None);
                 }
                 if let Some(p) = &mut self.page {
                     if let Some(f) = p.field() {

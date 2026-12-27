@@ -1,4 +1,5 @@
 use crate::inflate::inflate;
+use crate::lock::{Clear, Seal};
 use crate::{crc, stopped};
 use std::fs::File;
 use std::io::{BufWriter, Error, ErrorKind, Read, Result, Seek, SeekFrom, Write};
@@ -25,7 +26,9 @@ pub struct Item {
     /// FILETIME.
     pub time: u64,
     pub crc: u32,
+    /// `Locked` num zip abre com a senha certa em `Archive::key`.
     pub shut: Option<Why>,
+    pub(crate) seal: Option<Seal>,
     pub(crate) method: u16,
     /// Onde começa, num zip; que número é, nos outros.
     pub(crate) at: u64,
@@ -33,6 +36,8 @@ pub struct Item {
 pub struct Archive {
     pub path: PathBuf,
     pub items: Vec<Item>,
+    /// A senha, para os itens que têm uma.
+    pub key: Option<String>,
     delta: i64,
     /// Não é zip: quem lê é o Windows.
     other: bool,
@@ -141,7 +146,7 @@ impl Archive {
                     v
                 }
             };
-            return Ok(Archive { path: path.into(), items, delta: 0, other: true, mark: mark(path) });
+            return Ok(Archive { path: path.into(), items, key: None, delta: 0, other: true, mark: mark(path) });
         }
         let tail = all.min(66_000);
         f.seek(SeekFrom::Start(all - tail))?;
@@ -179,6 +184,7 @@ impl Archive {
             let mut name = text(raw, flags & 0x800 != 0);
             let (mut packed, mut size, mut at) = (u32at(h, 20) as u64, u32at(h, 24) as u64, u32at(h, 42) as u64);
             let mut time = dos(u16at(h, 14), u16at(h, 12));
+            let (mut method, mut aes) = (u16at(h, 10), None);
             let mut e = &h[46 + n..46 + n + x];
             while e.len() >= 4 {
                 let (id, len) = (u16at(e, 0), u16at(e, 2) as usize);
@@ -197,27 +203,55 @@ impl Archive {
                         }
                     }
                     0x5455 if len >= 5 && v[0] & 1 == 1 => time = ((u32at(v, 1) as i32 as i64 + 11_644_473_600).max(0) * 10_000_000) as u64,
+                    // AES: a força da chave e a compactação de verdade.
+                    0x9901 if len >= 7 && method == 99 && (1..=3).contains(&v[4]) => {
+                        aes = Some(Seal::Aes(v[4], u16at(v, 0) == 1));
+                        method = u16at(v, 5);
+                    }
                     0x7075 if len > 5 && u32at(v, 1) == crc(0, raw) => name = String::from_utf8_lossy(&v[5..]).into_owned(),
                     _ => {}
                 }
                 e = &e[4 + len..];
             }
-            let method = u16at(h, 10);
             let dir = name.ends_with(['/', '\\']) || u32at(h, 38) & 0x10 != 0 && size == 0;
             if let Some(name) = safe(&name) {
-                let shut = if flags & 1 != 0 { Some(Why::Locked) } else if method != 0 && method != 8 { Some(Why::Method) } else { None };
-                items.push(Item { name, dir, size, packed, time, crc: u32at(h, 16), shut, method, at });
+                let locked = flags & 1 != 0;
+                // O bit 6 é uma cifra que quase ninguém usou.
+                let shut = if method != 0 && method != 8 || locked && flags & 0x40 != 0 { Some(Why::Method) } else if locked { Some(Why::Locked) } else { None };
+                let seal = locked.then(|| aes.unwrap_or(Seal::Old([h[19], h[13]])));
+                items.push(Item { name, dir, size, packed, time, crc: u32at(h, 16), shut, seal, method, at });
             }
             p += 46 + n + x + c;
         }
-        Ok(Archive { path: path.into(), items, delta, other: false, mark: mark(path) })
+        Ok(Archive { path: path.into(), items, key: None, delta, other: false, mark: mark(path) })
+    }
+    /// Há algo que só sai com a senha, e a senha resolve.
+    pub fn asks(&self) -> bool {
+        !self.other && self.items.iter().any(|i| i.shut == Some(Why::Locked) && !i.dir)
+    }
+    /// Se a senha em `key` é a certa. Lê o menor dos trancados.
+    pub fn fits(&self) -> bool {
+        let one = self.items.iter().filter(|i| i.shut == Some(Why::Locked) && !i.dir).min_by_key(|i| (i.size == 0, i.size));
+        // Até uns megas dá para conferir inteiro; de um grande basta o começo.
+        one.is_none_or(|i| {
+            let mut n = 0;
+            match self.read(i, &mut std::io::sink(), &mut |k| {
+                n += k;
+                n < 8 << 20
+            }) {
+                Err(e) if e.kind() == ErrorKind::PermissionDenied => false,
+                // Na cifra antiga, uma senha errada em 256 passa pela abertura e dá em lixo.
+                Err(e) if e.kind() == ErrorKind::InvalidData => !matches!(i.seal, Some(Seal::Old(_))),
+                _ => true,
+            }
+        })
     }
     /// Escreve um item em `w`. `tick` recebe quantos bytes saíram e diz se continua.
     pub fn read(&self, i: &Item, w: &mut impl Write, tick: &mut impl FnMut(u64) -> bool) -> Result<()> {
         match i.shut {
-            Some(Why::Locked) => return Err(Error::new(ErrorKind::PermissionDenied, "tem senha")),
+            Some(Why::Locked) if self.other || self.key.is_none() => return Err(Error::new(ErrorKind::PermissionDenied, "tem senha")),
             Some(Why::Method) => return Err(Error::new(ErrorKind::Unsupported, "usa uma compactação que este programa não conhece")),
-            None => {}
+            _ => {}
         }
         if self.other {
             return crate::other::walk(&self.path, &[i], &mut |_, pour| pour(&mut |b| {
@@ -234,7 +268,7 @@ impl Archive {
             return Err(bad("o zip está estragado"));
         }
         f.seek(SeekFrom::Current(u16at(&h, 26) as i64 + u16at(&h, 28) as i64))?;
-        let mut r = f.take(i.packed);
+        let mut r = Clear::new(f.take(i.packed), i.seal, self.key.as_deref().unwrap_or_default())?;
         let (mut sum, mut n) = (0, 0u64);
         let mut out = |p: &[u8]| {
             n += p.len() as u64;
@@ -258,10 +292,11 @@ impl Archive {
                 out(&b[..n])?;
             }
         }
-        if n != i.size || sum != i.crc {
+        let summed = !matches!(i.seal, Some(Seal::Aes(_, false)));
+        if n != i.size || summed && sum != i.crc {
             return Err(bad("os dados estão estragados"));
         }
-        Ok(())
+        r.close()
     }
     /// Os itens de uma pasta e tudo o que há dentro; vazio é o arquivo inteiro.
     pub fn under<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a Item> + 'a {

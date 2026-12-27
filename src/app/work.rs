@@ -26,6 +26,32 @@ pub struct Work {
     stop: Arc<AtomicBool>,
     hand: Option<std::thread::JoinHandle<()>>,
     since: Instant,
+    /// Para tentar outra vez, quando faltar a senha.
+    again: Option<Again>,
+}
+type Again = (PathBuf, Vec<PathBuf>, Option<Then>);
+/// A senha que falta para tirar algo de um zip.
+pub struct Ask {
+    zip: PathBuf,
+    /// O que ia sair, e para quê. `None`: ia arrastado, e arrastar de novo é com a pessoa.
+    v: Vec<PathBuf>,
+    then: Option<Then>,
+    pub f: Field,
+    pub wrong: bool,
+    /// Onde o texto começa na janela.
+    pub x: f32,
+}
+impl Drop for Ask {
+    fn drop(&mut self) {
+        self.f.wipe();
+    }
+}
+/// O zip quer uma senha: nenhuma foi dada, ou não era esta.
+const NONE: &str = "pede senha";
+const WRONG: &str = "senha errada";
+fn want(e: &IoError) -> Option<bool> {
+    let s = e.to_string();
+    (e.kind() == ErrorKind::PermissionDenied && (s == NONE || s == WRONG)).then(|| s == WRONG)
 }
 /// O que um trabalho deixou: os arquivos, e o erro que houve no caminho.
 pub struct Fruit {
@@ -68,9 +94,18 @@ fn wanted<'a>(a: &'a Archive, v: &[PathBuf]) -> (Vec<&'a Item>, String) {
 }
 /// Tira `v` do zip para `to`. `whole`: o zip inteiro, que ganha uma pasta com o nome dele se não
 /// tiver uma só dentro. Devolve o que apareceu e o primeiro problema.
-fn unpack(zip: &Path, v: &[PathBuf], to: &Path, whole: bool, tick: &mut impl FnMut(u64, u64) -> bool) -> std::io::Result<(Vec<PathBuf>, Option<IoError>)> {
-    let a = Archive::open(zip)?;
+fn unpack(zip: &Path, key: Option<String>, v: &[PathBuf], to: &Path, whole: bool, tick: &mut impl FnMut(u64, u64) -> bool) -> std::io::Result<(Vec<PathBuf>, Option<IoError>)> {
+    let mut a = Archive::open(zip)?;
+    a.key = key;
     let (items, from) = wanted(&a, v);
+    if a.asks() && items.iter().any(|i| i.shut == Some(smooth_zip::Why::Locked) && !i.dir) {
+        if a.key.is_none() {
+            return Err(IoError::new(ErrorKind::PermissionDenied, NONE));
+        }
+        if !a.fits() {
+            return Err(IoError::new(ErrorKind::PermissionDenied, WRONG));
+        }
+    }
     let total: u64 = items.iter().map(|i| i.size).sum();
     // Tudo sai escondido ao lado e só aparece pronto.
     let nest = ops::free(to, &format!(".extraindo-{}", std::process::id()), "");
@@ -113,7 +148,7 @@ fn unpack(zip: &Path, v: &[PathBuf], to: &Path, whole: bool, tick: &mut impl FnM
 }
 fn why(e: &IoError) -> &'static str {
     match e.kind() {
-        ErrorKind::PermissionDenied if e.to_string().contains("senha") => tr!("Este arquivo tem senha, e ainda não sei abrir esses"),
+        ErrorKind::PermissionDenied if e.to_string().contains("senha") => tr!("Este arquivo tem senha, e só sei abrir zip com senha"),
         ErrorKind::PermissionDenied => tr!("O Windows não deixa gravar aqui"),
         ErrorKind::Unsupported => tr!("Este arquivo usa uma compactação que o Windows não conhece"),
         ErrorKind::StorageFull => tr!("Não há espaço no disco"),
@@ -142,7 +177,7 @@ impl App {
             let _ = tx.send(Msg::Fruit(w, r));
             post(h);
         });
-        self.work = Some(Work { what, at, stop, hand: Some(hand), since: Instant::now() });
+        self.work = Some(Work { what, at, stop, hand: Some(hand), since: Instant::now(), again: None });
         self.later(DONE, 120);
     }
     pub(super) fn pack(&mut self, v: Vec<PathBuf>) {
@@ -160,10 +195,12 @@ impl App {
         let Some((zip, rest)) = v.first().and_then(|p| files::zipped(p)) else { return };
         let whole = rest.is_empty();
         let side = zip.parent().unwrap_or(&self.path).to_path_buf();
+        let key = self.known(&zip);
+        let again = (zip.clone(), v.clone(), Some(then));
         let what = if then == Then::Keep { tr!("Extraindo") } else { tr!("Abrindo") };
         self.begin(what, move |tick| {
             let to = if then == Then::Keep { side } else { nook()? };
-            let (made, trouble) = unpack(&zip, &v, &to, whole, &mut |a, b| tick(a, b))?;
+            let (made, trouble) = unpack(&zip, key, &v, &to, whole, &mut |a, b| tick(a, b))?;
             if then == Then::Launch {
                 // O que for mudado aqui não volta para o zip: melhor o programa avisar.
                 for p in &made {
@@ -176,10 +213,65 @@ impl App {
             }
             Ok(Fruit { made, then, trouble })
         });
+        if let Some(w) = &mut self.work {
+            w.again.get_or_insert(again);
+        }
+    }
+    /// A senha que já serviu neste zip.
+    fn known(&self, zip: &Path) -> Option<String> {
+        self.key.as_ref().filter(|k| k.0 == zip).map(|k| k.1.clone())
+    }
+    fn ask(&mut self, (zip, v, then): Again, wrong: bool) -> Result<()> {
+        self.commit()?;
+        self.blur();
+        let mut f = Field::default();
+        if let Some(k) = self.key.take().filter(|k| k.0 == zip) {
+            f.insert(&k.1);
+            f.mark_all();
+        }
+        self.ask = Some(Ask { zip, v, then, f, wrong, x: 0.0 });
+        self.chrome(None)
+    }
+    pub(super) fn unask(&mut self) -> Result<()> {
+        if self.ask.take().is_some() {
+            return self.chrome(None);
+        }
+        Ok(())
+    }
+    /// Tenta com a senha escrita.
+    pub(super) fn unlock(&mut self) -> Result<()> {
+        if self.ask.as_ref().is_none_or(|a| a.f.is_empty()) || self.work.is_some() {
+            return Ok(());
+        }
+        let Some(mut a) = self.ask.take() else { return Ok(()) };
+        self.key = Some((a.zip.clone(), a.f.string()));
+        let v = std::mem::take(&mut a.v);
+        match a.then {
+            Some(t) => self.unpack(v, t),
+            None => self.say(tr!("Agora é só arrastar de novo")),
+        }
+        self.chrome(None)
+    }
+    pub(super) fn ask_key(&mut self, k: VIRTUAL_KEY) -> Result<()> {
+        match k {
+            VK_ESCAPE => return self.unask(),
+            VK_RETURN => return self.unlock(),
+            // A senha não sai daqui pela área de transferência.
+            VK_C | VK_X if win::held(VK_CONTROL) => {}
+            _ => {
+                if let Some(a) = &mut self.ask {
+                    Self::edit(self.hwnd, &mut a.f, k, |c| !c.is_control());
+                    a.wrong &= k == VK_LEFT || k == VK_RIGHT;
+                }
+            }
+        }
+        self.chrome(None)
     }
     pub(super) fn fruit(&mut self, mut w: Wish, r: std::io::Result<Fruit>) -> Result<()> {
         let mut name = "";
+        let mut again = None;
         if let Some(mut k) = self.work.take() {
+            again = k.again.take();
             name = if k.what == tr!("Compactando") { tr!("o zip novo") } else { tr!("a extração") };
             if let Some(h) = k.hand.take() {
                 let _ = h.join();
@@ -189,8 +281,10 @@ impl App {
         let f = match r {
             Ok(f) => f,
             Err(e) => {
-                if e.kind() != ErrorKind::Interrupted {
-                    self.say(why(&e));
+                match (want(&e), again) {
+                    (Some(wrong), Some(again)) => return self.ask(again, wrong),
+                    _ if e.kind() != ErrorKind::Interrupted => self.say(why(&e)),
+                    _ => {}
                 }
                 return Ok(());
             }
@@ -232,11 +326,16 @@ impl App {
             self.say(tr!("É grande para arrastar; use Copiar ou Extrair"));
             return None;
         }
-        match nook().and_then(|to| unpack(&zip, v, &to, false, &mut |_, _| true)) {
+        match nook().and_then(|to| unpack(&zip, self.known(&zip), v, &to, false, &mut |_, _| true)) {
             Ok((made, None)) if !made.is_empty() => Some(made),
             r => {
                 let e = r.err().unwrap_or(ErrorKind::InvalidData.into());
-                self.say(why(&e));
+                match want(&e) {
+                    Some(wrong) => {
+                        let _ = self.ask((zip, v.to_vec(), None), wrong);
+                    }
+                    None => self.say(why(&e)),
+                }
                 None
             }
         }
@@ -253,10 +352,50 @@ impl App {
             let _ = h.join();
         }
     }
-    /// A pílula do trabalho em andamento, no pé da janela.
-    pub(super) fn pill(&mut self, hits: &mut Vec<Hit>) -> Result<()> {
+    /// O pedido da senha, no mesmo lugar da pílula. Devolve onde vai o cursor.
+    fn door(&mut self, hits: &mut Vec<Hit>) -> Result<Option<Rect>> {
+        let (pal, k, s) = (self.theme.pal, self.k, self.stage());
+        let (wide, tall) = (400.0f32.min(s.w - 24.0), 104.0);
+        let r = rect((s.x + (s.w - wide) / 2.0).round(), (s.bottom() - tall - 12.0).round(), wide, tall);
+        let Some(a) = &mut self.ask else { return Ok(None) };
+        let name = a.zip.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let bw = self.gfx.shared.measure(tr!("Abrir"), 13.0, 600, None).0 + 32.0;
+        let (field, open, close) = (rect(16.0, 52.0, wide - 16.0 - bw - 26.0, 36.0), rect(wide - bw - 16.0, 52.0, bw, 36.0), rect(wide - 40.0, 9.0, 30.0, 30.0));
+        self.ch.pill.visual.SetIsVisible(true)?;
+        self.ch.pill.visual.SetOffset(Vector3 { X: (r.x * k).round(), Y: (r.y * k).round(), Z: 0.0 })?;
+        let (dots, wrong) = (a.f.dots(), a.wrong);
+        let mut at = (0.0, 0.0);
+        self.ch.pill.paint(wide, tall, k, |p| {
+            let b = rect(0.5, 0.5, wide - 1.0, tall - 1.0);
+            p.fill(b, 16.0, pal.solid.alpha(1.0));
+            p.stroke(b, 16.0, 1.0, pal.line);
+            p.icon('\u{E72E}', rect(16.0, 14.0, 20.0, 20.0), 13.0, if wrong { pal.bad } else { pal.dim });
+            let t = if wrong { tr!("Não é esta a senha").to_string() } else { tr!("“{}” tem senha", name) };
+            p.text(&t, rect(42.0, 13.0, wide - 90.0, 22.0), style(13.0, 600, if wrong { pal.bad } else { pal.text }, Align::Left));
+            p.icon('\u{E711}', close, 10.0, pal.dim);
+            p.fill(field, 10.0, pal.track);
+            p.stroke(field.inset(0.5, 0.5), 10.0, 1.0, if wrong { pal.bad.alpha(0.7) } else { pal.accent.alpha(0.6) });
+            let inner = rect(field.x + 12.0, field.y, field.w - 24.0, field.h);
+            if dots.is_empty() {
+                p.text(tr!("Senha"), inner, style(13.0, 450, pal.faint, Align::Left));
+            }
+            at = smooth_base::field::text_field(p, &dots, inner, 450, &pal, false);
+            p.fill(open, 10.0, if dots.is_empty() { pal.track } else { pal.accent });
+            p.text(tr!("Abrir"), open, style(13.0, 600, if dots.is_empty() { pal.faint } else { pal.on_accent }, Align::Center));
+        })?;
+        a.x = r.x + at.1;
+        for (q, act) in [(field, Act::Key), (open, Act::Unlock), (close, Act::Halt)] {
+            hits.push(Hit { r: q.offset(r.x, r.y), act });
+        }
+        Ok((a.f.span().0 == a.f.span().1).then(|| rect(r.x + at.0, r.y + field.y + 9.0, 1.4, 18.0)))
+    }
+    /// A pílula do trabalho em andamento, no pé da janela. Com um campo nela, o cursor é dela.
+    pub(super) fn pill(&mut self, hits: &mut Vec<Hit>) -> Result<Option<Option<Rect>>> {
+        if self.ask.is_some() {
+            return self.door(hits).map(Some);
+        }
         // O que acaba logo não chega a aparecer.
-        let Some(w) = self.work.as_ref().filter(|w| w.since.elapsed().as_millis() > 350) else { return self.ch.pill.visual.SetIsVisible(false) };
+        let Some(w) = self.work.as_ref().filter(|w| w.since.elapsed().as_millis() > 350) else { return self.ch.pill.visual.SetIsVisible(false).map(|_| None) };
         let (pal, k, s) = (self.theme.pal, self.k, self.stage());
         let (wide, tall) = (300.0, 46.0);
         let r = rect(s.x + (s.w - wide) / 2.0, s.bottom() - tall - 12.0, wide, tall);
@@ -275,7 +414,7 @@ impl App {
             p.icon('\u{E711}', rect(wide - 40.0, 8.0, 30.0, 30.0), 10.0, pal.dim);
         })?;
         hits.push(Hit { r: rect(r.right() - 40.0, r.y + 8.0, 30.0, 30.0), act: Act::Halt });
-        Ok(())
+        Ok(None)
     }
     pub(super) fn working(&mut self) -> Result<()> {
         if self.work.is_some() {
@@ -362,7 +501,7 @@ mod tests {
         std::fs::write(d.join("Fotos/praia/mar.txt"), "azul").unwrap();
         std::fs::write(d.join("solto.txt"), "oi").unwrap();
         let go = |zip: &Path, v: &[PathBuf], whole: bool| {
-            let (mut m, e) = unpack(zip, v, &d, whole, &mut |_, _| true).unwrap();
+            let (mut m, e) = unpack(zip, None, v, &d, whole, &mut |_, _| true).unwrap();
             assert!(e.is_none());
             m.sort();
             m
@@ -380,9 +519,19 @@ mod tests {
         let v = [two.join("Fotos").join("praia"), two.join("Fotos").join("praia").join("mar.txt")];
         assert_eq!(go(&two, &v[..1], false), [d.join("praia")]);
         assert_eq!(go(&two, &[two.join("solto.txt")], false), [d.join("solto (2).txt")]);
+        // Com senha: pede, recusa a errada, e não deixa nada no caminho.
+        let shut = d.join("trancado.zip");
+        assert!(std::process::Command::new("C:\\Windows\\System32\\tar.exe").current_dir(&d).args(["--format=zip", "--options", "zip:encryption=aes256", "--passphrase", "abc", "-cf", "trancado.zip", "solto.txt"]).status().unwrap().success());
+        let open = |k: Option<&str>| unpack(&shut, k.map(Into::into), &[shut.clone()], &d.join("Fotos"), true, &mut |_, _| true);
+        let before = std::fs::read_dir(d.join("Fotos")).unwrap().count();
+        assert_eq!(want(&open(None).unwrap_err()), Some(false));
+        assert_eq!(want(&open(Some("abd")).unwrap_err()), Some(true));
+        assert_eq!(std::fs::read_dir(d.join("Fotos")).unwrap().count(), before);
+        let (m, e) = open(Some("abc")).unwrap();
+        assert!(e.is_none() && m == [d.join("Fotos").join("solto.txt")]);
         // Desistir não deixa nada.
         let before = std::fs::read_dir(&d).unwrap().count();
-        let (m, e) = unpack(&two, &[two.clone()], &d, true, &mut |_, _| false).unwrap();
+        let (m, e) = unpack(&two, None, &[two.clone()], &d, true, &mut |_, _| false).unwrap();
         assert!(m.is_empty() && e.unwrap().kind() == ErrorKind::Interrupted);
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), before);
         std::fs::remove_dir_all(&d).unwrap();

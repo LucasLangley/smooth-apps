@@ -158,7 +158,7 @@ pub fn list(p: &Path) -> Result<Vec<Item>> {
             let time = (((l.time)(e) as i128 + 11_644_473_600).clamp(0, 1 << 40) * 10_000_000) as u64;
             let time = if (l.time)(e) == 0 { 0 } else { time };
             let shut = ((l.locked)(e) > 0).then_some(Why::Locked);
-            out.push(Item { name, dir: kind == DIR, size: if kind == DIR { 0 } else { size }, packed: 0, time, crc: 0, shut, method: 0, at: id });
+            out.push(Item { name, dir: kind == DIR, size: if kind == DIR { 0 } else { size }, packed: 0, time, crc: 0, shut, seal: None, method: 0, at: id });
         }
     }
 }
