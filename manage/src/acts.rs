@@ -1,6 +1,6 @@
 //! O que os botões fazem. O que mexe no computador inteiro passa por uma cópia deste programa
 //! aberta como administrador, que o Windows só abre se a pessoa deixar, e que faz uma coisa e sai.
-use crate::{devices, keys, net, parts, power, prints, services, tasks, vars};
+use crate::{devices, keys, net, parts, power, prints, services, tasks, update, vars};
 pub use smooth_base::boss::{refused, DO};
 use smooth_base::boss::{code, raise};
 use windows::core::*;
@@ -38,6 +38,7 @@ fn apply(op: &[String]) -> Result<()> {
         "senha" if op.len() == 5 && a(1) == "guardar" => keys::save(a(2), a(3), a(4)),
         "senha" if op.len() == 3 && a(1) == "apagar" => keys::delete(a(2)),
         "despertar" => power::set(a(2), a(1) == "ligar"),
+        "atualizar" => update::act(a(1), a(2)),
         "recurso" => parts::set(a(2), a(1) == "ligar"),
         "regra" => net::set_rule(a(2), a(1) == "ligar"),
         "host" if op.len() == 3 => net::set_host(a(1), a(2)),
@@ -82,7 +83,7 @@ mod tests {
     #[test]
     fn quem_precisa_de_permissao() {
         let f = |v: &[&str]| free(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        assert!(f(&["variavel", "u:A", "1"]) && !f(&["variavel", "s:A", "1"]) && !f(&["servico", "parar", "x"]) && f(&["documento", "3|x"]) && f(&["senha", "apagar", "1|x"]) && !f(&["recurso", "ligar", "x"]));
+        assert!(f(&["variavel", "u:A", "1"]) && !f(&["variavel", "s:A", "1"]) && !f(&["servico", "parar", "x"]) && f(&["documento", "3|x"]) && f(&["senha", "apagar", "1|x"]) && !f(&["recurso", "ligar", "x"]) && !f(&["atualizar", "instalar", "todas"]));
         assert_eq!(apply(&["host".into(), "a".into()]).unwrap_err().code(), E_INVALIDARG);
         assert_eq!(apply(&["nada".into()]).unwrap_err().code(), E_INVALIDARG);
     }

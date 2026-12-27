@@ -143,11 +143,11 @@ pub fn load(page: &str) -> Vec<Line> {
                 Line::new("imp:Salvar em PDF", s(&["Salvar em PDF", tr!("Pronta"), &tr!("{} na fila", 0), ""])).group("Salvar em PDF").dot(Dot::Good),
             ]
         }
-        "discos" => [("Disco 0, Exemplo SSD 1 TB, NVMe", "C:\\", "Sistema (C:)", 930, 210), ("Disco 0, Exemplo SSD 1 TB, NVMe", "", "Recuperação", 1, 0), ("Disco 1, Exemplo HD, SATA", "D:\\", "Arquivos (D:)", 1860, 90)]
+        "discos" => [("Disco 0, Exemplo SSD 1 TB, NVMe", "C:\\", "Sistema (C:)", 930, 210), ("Disco 0, Exemplo SSD 1 TB, NVMe", "", "Recuperação", 1, 0), ("Disco 1, Exemplo HD, SATA", "D:\\", "Arquivos (D:)", 1460, 90), ("Disco 1, Exemplo HD, SATA", "", "Sem uso", 400, 0)]
             .iter()
             .map(|(g, id, n, all, free)| {
                 let gb = |n: u64| smooth_base::files::size(n << 30);
-                let mut l = Line::new(if id.is_empty() { "0/4" } else { *id }, s(&[n, if id.is_empty() { "" } else { "NTFS" }, &gb(*all), &if id.is_empty() { String::new() } else { gb(*free) }])).group(*g).dot(if id.is_empty() { Dot::Off } else if free * 10 < *all { Dot::Warn } else { Dot::Good });
+                let mut l = Line::new(if *n == "Sem uso" { "livre:1:0" } else if id.is_empty() { "0/4" } else { *id }, s(&[n, if id.is_empty() { "" } else { "NTFS" }, &gb(*all), &if id.is_empty() { String::new() } else { gb(*free) }])).group(*g).dot(if id.is_empty() { Dot::Off } else if free * 10 < *all { Dot::Warn } else { Dot::Good });
                 l.on = !id.is_empty();
                 l.nums = vec![0, 0, *all, *free];
                 l
@@ -193,9 +193,13 @@ pub fn load(page: &str) -> Vec<Line> {
             let there = |p: &str| !p.contains("antigo");
             vec![vars::line(true, "Path", r"C:\Exemplo\bin;C:\Programa antigo\bin;%USERPROFILE%\bin", there), vars::line(true, "TEMP", r"%USERPROFILE%\AppData\Local\Temp", there), vars::line(false, "EXEMPLO_HOME", r"C:\Exemplo", there), vars::line(false, "Path", r"C:\Windows\system32;C:\Windows", there)]
         }
-        "atualizacoes" => [("Atualização cumulativa de exemplo (KB0000001)", true, 1), ("Driver de exemplo 10.0.1.24", true, 6), ("Atualização de exemplo (KB0000002)", false, 9)]
+        "atualizacoes" => [("Atualização cumulativa de exemplo (KB0000003)", true, false, 410, ""), ("Atualização com termos de exemplo", true, false, 12, "Estes são os termos de exemplo."), ("Driver opcional de exemplo 2.4", false, false, 96, ""), ("Driver que deu problema 1.9", true, true, 80, "")]
             .iter()
-            .map(|(n, ok, back)| Line::new(*n, s(&[n, if *ok { tr!("Instalada") } else { tr!("Falhou") }, &when(at(back * DAY))])).dot(if *ok { Dot::Good } else { Dot::Bad }).with(tr!("O que é"), "Conserta problemas de segurança do Windows. Pode ser preciso reiniciar o computador.").with(tr!("Por que falhou"), if *ok { "" } else { "0x80070002" }))
+            .enumerate()
+            .map(|(i, (n, main, hidden, mb, terms))| crate::update::line(&crate::update::New { id: i.to_string(), name: n.to_string(), what: "Conserta problemas de segurança do Windows. Pode ser preciso reiniciar o computador.".into(), main: *main, hidden: *hidden, ready: false, bytes: mb << 20, at: at(2 * DAY), terms: terms.to_string(), link: "https://support.example/".into() }))
+            .chain([("Atualização cumulativa de exemplo (KB0000001)", true, 1), ("Driver de exemplo 10.0.1.24", true, 6), ("Atualização de exemplo (KB0000002)", false, 9)]
+            .iter()
+            .map(|(n, ok, back)| Line::new(*n, s(&[n, if *ok { tr!("Instalada") } else { tr!("Falhou") }, &when(at(back * DAY))])).group(tr!("Já passaram")).dot(if *ok { Dot::Good } else { Dot::Bad }).with(tr!("O que é"), "Conserta problemas de segurança do Windows. Pode ser preciso reiniciar o computador.").with(tr!("Por que falhou"), if *ok { "" } else { "0x80070002" })))
             .collect(),
         _ => vec![],
     }

@@ -161,8 +161,8 @@ Os ajustes do Windows em treze páginas. Digitar já procura. O que não é feit
 | Página | O que dá para mudar |
 |---|---|
 | Tela | resolução, frequência, escala, orientação, HDR e brilho de cada monitor; lado e tela principal, arrastando no desenho; placa de vídeo por programa |
-| Som | saída, entrada e volume |
-| Rede e Bluetooth | ligar e desligar, endereço automático ou fixo, DNS (Cloudflare, Google, Quad9, AdGuard ou outro) e proxy |
+| Som | saída, entrada e volume; o som de cada aviso do Windows, um por um ou o conjunto todo |
+| Rede e Bluetooth | ligar e desligar, endereço automático ou fixo, DNS (Cloudflare, Google, Quad9, AdGuard ou outro), proxy e VPN |
 | Aparência | tema, cor de destaque, efeitos e papel de parede |
 | Programas, Inicialização | desinstalar, também os da Microsoft Store; o que abre com o Windows |
 | Energia | tempos, plano e o que fazem os botões e a tampa |
@@ -173,7 +173,7 @@ Os ajustes do Windows em treze páginas. Digitar já procura. O que não é feit
 | Acessibilidade | teclas de aderência, filtragem e alternância, os atalhos que as ligam, cursor de texto e barras de rolagem |
 | Sistema | nome do computador, discos, encaixe das janelas e arquivos |
 
-Mudar resolução, orientação ou o uso de várias telas pede confirmação e volta sozinho em 15 segundos. O brilho só aparece em monitores que aceitam ajuste pelo cabo. DNS, endereço fixo, nome do computador e hora pela internet pedem a permissão do Windows. Os programas que não vieram da Microsoft Store têm uma permissão só, para todos juntos: é assim que o Windows faz. Desinstalar um programa comum abre o desinstalador dele. O que abre com o Windows para todos os usuários só um administrador muda, na tela do Windows.
+Mudar resolução, orientação ou o uso de várias telas pede confirmação e volta sozinho em 15 segundos. O brilho só aparece em monitores que aceitam ajuste pelo cabo. DNS, endereço fixo, nome do computador e hora pela internet pedem a permissão do Windows. As VPNs são as mesmas que o Windows mostra: IKEv2, SSTP e L2TP com chave, com usuário e senha, que o Windows guarda cifrada se você quiser. As que usam certificado ou cartão continuam na tela do Windows. Os programas que não vieram da Microsoft Store têm uma permissão só, para todos juntos: é assim que o Windows faz. Desinstalar um programa comum abre o desinstalador dele. O que abre com o Windows para todos os usuários só um administrador muda, na tela do Windows.
 
 ## Smooth PDF
 
@@ -738,7 +738,7 @@ Quem otimiza e verifica é a ferramenta do próprio Windows, com o andamento na 
 
 O Gerenciamento do Computador num lugar só: informações do sistema, discos, eventos, confiabilidade, energia, atualizações, recursos do Windows, serviços, tarefas agendadas, drivers, aparelhos, impressoras, conexões, firewall, pastas da rede, hosts, contas, senhas guardadas, certificados e variáveis de ambiente.
 
-Tudo tem busca, ordem por coluna e um botão para salvar a lista. Ele liga, desliga e reinicia serviços, desativa aparelhos, cancela impressões e edita o arquivo hosts e as variáveis. Liga e desliga partes do Windows, como o Hyper-V e a Área Restrita. Mostra para onde o Windows guardou senhas, apaga e guarda novas para outros computadores da rede, mas nunca mostra uma senha. A página Confiabilidade junta, dia a dia, o que travou, falhou, foi instalado ou atualizado nos últimos 30 dias, com a causa em palavras simples. O que precisa de administrador é pedido na hora, uma ação por vez. Abra direto numa página com `Smooth Manage.exe --servicos`, `--eventos`, `--saude`, `--pc` e assim por diante. A página Energia conta quando o computador ligou, dormiu, acordou e desligou nos últimos 30 dias, por quanto tempo e por quê, a saúde da bateria e o que pode acordá-lo, com um botão para tirar essa licença de um aparelho.
+Tudo tem busca, ordem por coluna e um botão para salvar a lista. Ele liga, desliga e reinicia serviços, desativa aparelhos, cancela impressões e edita o arquivo hosts e as variáveis. Liga e desliga partes do Windows, como o Hyper-V e a Área Restrita. Mostra para onde o Windows guardou senhas, apaga e guarda novas para outros computadores da rede, mas nunca mostra uma senha. A página Confiabilidade junta, dia a dia, o que travou, falhou, foi instalado ou atualizado nos últimos 30 dias, com a causa em palavras simples. O que precisa de administrador é pedido na hora, uma ação por vez. Abra direto numa página com `Smooth Manage.exe --servicos`, `--eventos`, `--saude`, `--pc` e assim por diante. A página Atualizações mostra o que o Windows tem para instalar, com o tamanho e o que é, e o que já instalou; dá para instalar uma ou todas, ou esconder a que deu problema. A página Discos desenha as partições de cada disco do tamanho que elas têm, com o espaço sem uso; ela não cria nem apaga partições, o que continua em `mmc diskmgmt.msc`. A página Energia conta quando o computador ligou, dormiu, acordou e desligou nos últimos 30 dias, por quanto tempo e por quê, a saúde da bateria e o que pode acordá-lo, com um botão para tirar essa licença de um aparelho.
 
 | Tecla | O que faz |
 |---|---|
@@ -747,7 +747,7 @@ Tudo tem busca, ordem por coluna e um botão para salvar a lista. Ele liga, desl
 | setas, Enter | andar na lista, abrir |
 | Ctrl+N, Del | criar, apagar (hosts, variáveis e senhas guardadas) |
 | Ctrl+C, Ctrl+Shift+C | copiar a linha, copiar tudo |
-| Ctrl+S, F5 | salvar a lista, atualizar |
+| Ctrl+S, F5 | salvar a lista, atualizar (nas Atualizações, perguntar à Microsoft) |
 
 ## Smooth Monitor
 

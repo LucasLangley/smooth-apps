@@ -28,7 +28,7 @@ features = [
   "Data", "Data_Json", "Data_Pdf", "Win32_Networking_WinHttp", "Win32_Networking_WinInet", "ApplicationModel", "Management_Deployment", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Media_Capture", "Media_Capture_Frames", "Media_Devices", "Graphics_Capture", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture", "Win32_System_WinRT_Pdf", "Win32_System_Ioctl", "Win32_UI_Input_Ime",
   "Devices", "Devices_Bluetooth", "Devices_Enumeration", "Devices_Radios", "Globalization", "Graphics_Imaging", "Media", "Media_Core", "Media_Editing", "Media_MediaProperties", "Media_Transcoding", "Media_Ocr", "Media_Playback", "Storage", "Storage_FileProperties", "Storage_Streams",
   "Win32_Devices", "Win32_Devices_Display", "Win32_Devices_FunctionDiscovery", "Win32_Media", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_Media_KernelStreaming", "Win32_Media_MediaFoundation", "Win32_Media_Multimedia",
-  "Win32_NetworkManagement_WiFi", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Power", "Win32_UI_Accessibility",
+  "Win32_NetworkManagement_Rras", "Win32_NetworkManagement_WiFi", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_Pipes", "Win32_System_Power", "Win32_UI_Accessibility",
   "Security", "Security_Credentials", "Win32_Security_Authentication_Identity", "Win32_Security_Credentials", "Win32_System_RemoteDesktop",
   "Win32_Foundation", "Win32_Globalization", "Win32_Security",
   "Win32_Graphics_Direct2D", "Win32_Graphics_Direct2D_Common", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11",

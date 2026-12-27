@@ -5,6 +5,8 @@ mod more;
 mod show;
 mod sys;
 mod time;
+mod tunes;
+mod vpn;
 mod who;
 
 use smooth_base::lang::t;
@@ -109,6 +111,11 @@ enum What {
     Form(time::Way),
     Board(usize),
     Cursor,
+    /// O conjunto de sons, e o som de uma coisa só.
+    Scheme,
+    Tune(usize),
+    /// Como a VPN nova chega ao servidor.
+    Way,
 }
 /// Uma lista que abre dentro da página, com o caminho de volta.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -118,6 +125,30 @@ enum Sub {
     Zone,
     Country,
     Board,
+    Tunes,
+    /// Uma VPN da lista, e a que se está criando.
+    Vpn(usize),
+    NewVpn,
+}
+impl Sub {
+    fn page(self) -> Page {
+        match self {
+            Sub::Perm(_) => Page::Privacy,
+            Sub::Zone | Sub::Country | Sub::Board => Page::Time,
+            Sub::Tunes => Page::Sound,
+            Sub::Vpn(_) | Sub::NewVpn => Page::Network,
+        }
+    }
+}
+/// O que se faz com uma VPN.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Tunnel {
+    Dial,
+    Leave,
+    /// Guardar a senha, ou não.
+    Keep,
+    Ask,
+    Delete,
 }
 /// Um lugar para escrever no meio da página.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -131,6 +162,11 @@ enum Slot {
     Gate(usize),
     Name,
     Hex,
+    VpnName,
+    VpnServer,
+    VpnKey,
+    VpnUser,
+    VpnPass,
 }
 /// Os que são gravados juntos.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -140,8 +176,15 @@ enum Group {
     Ip(usize),
     Name,
     Hex,
+    /// Criar uma VPN, e entrar nela.
+    Vpn,
+    Login,
 }
 impl Slot {
+    /// O que se escreve aqui não aparece nem se copia.
+    fn secret(self) -> bool {
+        matches!(self, Slot::VpnPass | Slot::VpnKey)
+    }
     fn group(self) -> Group {
         match self {
             Slot::Server | Slot::Skip | Slot::Script => Group::Proxy,
@@ -149,6 +192,8 @@ impl Slot {
             Slot::Ip(i) | Slot::Mask(i) | Slot::Gate(i) => Group::Ip(i),
             Slot::Name => Group::Name,
             Slot::Hex => Group::Hex,
+            Slot::VpnName | Slot::VpnServer | Slot::VpnKey => Group::Vpn,
+            Slot::VpnUser | Slot::VpnPass => Group::Login,
         }
     }
 }
@@ -160,6 +205,8 @@ impl Group {
             Group::Ip(i) => vec![Slot::Ip(i), Slot::Mask(i), Slot::Gate(i)],
             Group::Name => vec![Slot::Name],
             Group::Hex => vec![Slot::Hex],
+            Group::Vpn => vec![Slot::VpnName, Slot::VpnServer, Slot::VpnKey],
+            Group::Login => vec![Slot::VpnUser, Slot::VpnPass],
         }
     }
 }
@@ -218,12 +265,17 @@ enum Act {
     Help(Aid, bool),
     Online,
     Sync,
+    /// Ouvir o som desta linha.
+    Hear(usize),
+    Vpn(Tunnel),
 }
 
 enum Ctl {
     None,
     Switch(bool, Act),
     Pick(String, Act),
+    /// Um som: ouvir, e trocar.
+    Tune(String, usize),
     Button(&'static str, Act),
     Slide(Dial, f32, String),
     /// Um texto que se copia com um clique.
@@ -266,6 +318,12 @@ enum Got {
     Rule(usize, who::Rule),
     Tellers(Vec<who::Who>),
     Rows(Sub, Vec<time::Row>),
+    Tunes(Vec<tunes::Tune>),
+    Vpns(Vec<vpn::Vpn>),
+    /// Uma VPN foi criada ou apagada: volta para a página.
+    Home(&'static str),
+    /// A VPN não ligou, e por quê.
+    Snag(String),
     /// Deu certo: o que dizer.
     Did(&'static str),
     /// A pessoa disse não ao Windows.
@@ -325,6 +383,15 @@ struct Sets {
     boards: Vec<time::Row>,
     online: bool,
     helps: Vec<(Aid, (bool, bool))>,
+    tunes: Option<Vec<tunes::Tune>>,
+    schemes: Vec<(String, String)>,
+    scheme: Option<String>,
+    vpns: Vec<vpn::Vpn>,
+    /// O tipo da VPN nova, se guarda a senha, se está ligando e o que deu errado.
+    way: usize,
+    hold: bool,
+    dialing: bool,
+    snag: String,
     sub: Option<Sub>,
     /// Quem pode o quê, na lista aberta.
     rule: Option<who::Rule>,
@@ -493,6 +560,7 @@ impl Sets {
                 self.nets = if sys::REAL { sys::nets() } else { sample::nets() };
                 self.proxy = if sys::REAL { more::proxy() } else { more::Proxy { on: true, server: "proxy.exemplo:8080".into(), skip: "*.casa;<local>".into(), ..Default::default() } };
                 self.work(d, || Got::Radios(if sys::REAL { sys::radios() } else { Radios { wifi: Some(false), blue: Some(true) } }));
+                self.work(d, || Got::Vpns(if sys::REAL { vpn::list(None) } else { vpn::sample() }));
                 self.work(d, || Got::Paired(if sys::REAL { sys::paired() } else { sample::paired() }));
                 d.timer(POLL, 3000);
             }
@@ -537,7 +605,11 @@ impl Sets {
     }
     /// Lê o que a lista aberta mostra.
     fn fetch(&self, d: &Desk<Self>, s: Sub) {
+        if matches!(s, Sub::Vpn(_) | Sub::NewVpn) {
+            return;
+        }
         self.work(d, move || match s {
+            Sub::Tunes | Sub::Vpn(_) | Sub::NewVpn => Got::Tunes(tunes::all()),
             Sub::Perm(i) => Got::Rule(i, if sys::REAL { who::rule(who::KINDS[i].id) } else { who::sample::rule(who::KINDS[i].id) }),
             Sub::Zone => Got::Rows(s, time::zones()),
             Sub::Country => Got::Rows(s, time::countries()),
@@ -570,6 +642,8 @@ impl Sets {
             Slot::Gate(i) => net(i, |n| &n.gate),
             Slot::Name => self.machine.name.clone(),
             Slot::Hex => self.accent.map(|c| format!("#{c:06X}")).unwrap_or_default(),
+            Slot::VpnUser => self.tunnel().map(|v| v.user.clone()).unwrap_or_default(),
+            Slot::VpnName | Slot::VpnServer | Slot::VpnKey | Slot::VpnPass => String::new(),
         }
     }
     fn written(&self, s: Slot) -> String {
@@ -587,9 +661,20 @@ impl Sets {
         (self.at, self.typing) = (Some(s), false);
     }
     fn forget(&mut self, g: Group) {
-        g.slots().iter().for_each(|s| drop(self.drafts.remove(s)));
+        for s in g.slots() {
+            if let Some(mut f) = self.drafts.remove(&s).filter(|_| s.secret()) {
+                f.wipe();
+            }
+        }
         self.opened.retain(|o| *o != g);
         self.at = self.at.filter(|s| s.group() != g);
+    }
+    /// A VPN da lista aberta.
+    fn tunnel(&self) -> Option<&vpn::Vpn> {
+        match self.sub {
+            Some(Sub::Vpn(i)) => self.vpns.get(i),
+            _ => None,
+        }
     }
     fn save(&mut self, d: &mut Desk<Self>, g: Group) -> Result<()> {
         let w = |s| self.written(s).trim().to_string();
@@ -644,6 +729,27 @@ impl Sets {
                 Some(c) => return self.act(d, Act::Accent(c)),
                 None => d.say(tr!("Escreva assim: #0078D4")),
             },
+            Group::Vpn => {
+                let (name, to, key, way) = (w(Slot::VpnName), w(Slot::VpnServer), w(Slot::VpnKey), self.way);
+                let book = vpn::home();
+                if let Err(e) = vpn::check(&book, &name, &to) {
+                    d.say(match e {
+                        vpn::Wrong::Name => tr!("Falta um nome para ela"),
+                        vpn::Wrong::Taken => tr!("Já existe uma com esse nome"),
+                        vpn::Wrong::Server => tr!("O servidor é assim: vpn.exemplo.com"),
+                    });
+                    return Ok(());
+                }
+                if way == vpn::L2TP && key.is_empty() {
+                    d.say(tr!("Falta a chave, que veio com o servidor"));
+                    return Ok(());
+                }
+                self.work(d, move || match if sys::REAL { vpn::add(&book, &name, &to, way, &key) } else { Ok(()) } {
+                    Ok(()) => Got::Home(tr!("VPN criada")),
+                    Err(e) => Got::Failed(e.message()),
+                });
+            }
+            Group::Login => return self.act(d, Act::Vpn(Tunnel::Dial)),
         }
         Ok(())
     }
@@ -661,7 +767,9 @@ impl Sets {
     /// Fecha a lista e esquece o que não foi gravado.
     fn leave(&mut self) {
         (self.sub, self.rule, self.rows, self.at, self.pull) = (None, None, None, None, None);
+        [Group::Vpn, Group::Login].into_iter().for_each(|g| self.forget(g));
         self.drafts.clear();
+        self.snag.clear();
         self.opened.clear();
     }
     /// Leva a marca até a página escolhida.
@@ -765,6 +873,8 @@ impl Sets {
                     v.push(self.slide('\u{E767}', tr!("Volume"), "", dial, percent));
                     v.push(line('\u{E74F}', if mic { tr!("Microfone mudo") } else { tr!("Sem som") }, "", Ctl::Switch(s.mute, Act::Mute(mic))));
                 }
+                v.push(Piece::Head(tr!("Sons do Windows").into()));
+                v.push(line('\u{E8D6}', tr!("O que toca em cada coisa"), tr!("Aviso, erro, bateria fraca, aparelho ligado…"), Ctl::Go(Act::Open(Sub::Tunes))));
             }
             Page::Network => {
                 let r = self.radios;
@@ -812,6 +922,11 @@ impl Sets {
                 }
                 v.push(line(' ', tr!("Script de configuração"), tr!("O endereço que a empresa ou a escola deu"), Ctl::Write(Slot::Script, "http://…/proxy.pac")));
                 save(&mut v, Group::Proxy, tr!("Guardar o proxy"));
+                v.push(Piece::Head("VPN".into()));
+                for (i, n) in self.vpns.iter().enumerate() {
+                    v.push(line('\u{E705}', n.name.clone(), n.server.clone(), Ctl::Into(if n.on { tr!("Conectada") } else { "" }.into(), Act::Open(Sub::Vpn(i)))));
+                }
+                v.push(line('\u{E710}', tr!("Adicionar uma VPN"), tr!("Com o servidor, o usuário e a senha que você recebeu"), Ctl::Go(Act::Open(Sub::NewVpn))));
                 if let Some(p) = self.paired.as_ref().filter(|p| !p.is_empty()) {
                     v.push(Piece::Head(tr!("Aparelhos Bluetooth").into()));
                     v.extend(p.iter().map(|(n, on)| line('\u{E702}', n.clone(), if *on { tr!("Conectado") } else { tr!("Pareado") }, Ctl::None)));
@@ -1022,7 +1137,54 @@ impl Sets {
     fn who(&self, w: &who::Who, sub: String, ctl: Ctl) -> Piece {
         Piece::Line(Line { icon: '\u{E71D}', art: w.icon.clone(), name: w.name.clone(), sub, ctl })
     }
+    fn make_tunes(&self, v: &mut Vec<Piece>) {
+        let Some(all) = &self.tunes else { return v.push(Piece::Note(tr!("Lendo a lista…").into())) };
+        let now = self.schemes.iter().find(|s| Some(&s.0) == self.scheme.as_ref()).map_or(tr!("Do seu jeito"), |s| &s.1);
+        v.push(line('\u{E8D6}', tr!("Conjunto de sons"), tr!("Troca todos de uma vez"), Ctl::Pick(now.into(), Act::Drop(What::Scheme))));
+        let mut long = None;
+        for (i, t) in all.iter().enumerate() {
+            if long != Some(t.long) {
+                v.push(Piece::Head(if t.long { tr!("Alarmes e chamadas") } else { tr!("Quando acontece") }.into()));
+                long = Some(t.long);
+            }
+            let f = t.file();
+            v.push(line('\0', t.name.clone(), "", Ctl::Tune(if f.is_empty() { tr!("Nenhum").into() } else { f }, i)));
+        }
+    }
+    fn make_vpn(&self, new: bool, v: &mut Vec<Piece>) {
+        if new {
+            v.push(line('\u{E8AC}', tr!("Nome"), tr!("Como você quer ver na lista"), Ctl::Write(Slot::VpnName, "")));
+            v.push(line('\u{E774}', tr!("Servidor"), "", Ctl::Write(Slot::VpnServer, "vpn.exemplo.com")));
+            v.push(line('\u{E72E}', tr!("Tipo"), tr!("Se ninguém disse qual, deixe no automático"), Ctl::Pick(vpn::ways()[self.way].into(), Act::Drop(What::Way))));
+            if self.way == vpn::L2TP {
+                v.push(line('\u{E8D7}', tr!("Chave"), tr!("A mesma para todos que usam o servidor"), Ctl::Write(Slot::VpnKey, "")));
+            }
+            v.push(line(' ', "", "", Ctl::Button(tr!("Criar"), Act::Save(Group::Vpn))));
+            return v.push(Piece::Note(tr!("O usuário e a senha você escreve na hora de conectar.").into()));
+        }
+        let Some(n) = self.tunnel() else { return };
+        if n.on {
+            v.push(line('\u{E705}', tr!("Conectada"), tr!("Tudo o que este computador faz na rede passa por ela"), Ctl::Button(tr!("Desconectar"), Act::Vpn(Tunnel::Leave))));
+        } else {
+            v.push(line('\u{E77B}', tr!("Usuário"), "", Ctl::Write(Slot::VpnUser, "")));
+            v.push(line('\u{E8D7}', tr!("Senha"), "", Ctl::Write(Slot::VpnPass, if n.kept { tr!("Guardada no Windows") } else { "" })));
+            v.push(line('\u{E74E}', tr!("Guardar para a próxima vez"), tr!("Quem guarda e cifra é o Windows"), Ctl::Switch(self.hold, Act::Vpn(Tunnel::Keep))));
+            v.push(line(' ', "", "", if self.dialing { Ctl::Text(tr!("Conectando…").into()) } else { Ctl::Button(tr!("Conectar"), Act::Vpn(Tunnel::Dial)) }));
+        }
+        if !self.snag.is_empty() {
+            v.push(Piece::Note(tr!("Não conectou: {}", self.snag)));
+        }
+        v.push(Piece::Head(tr!("Sobre ela").into()));
+        v.push(line('\u{E774}', tr!("Servidor"), "", Ctl::Text(n.server.clone())));
+        v.push(line('\u{E72E}', tr!("Tipo"), "", Ctl::Text(n.way.clone())));
+        v.push(line('\u{E74D}', tr!("Tirar deste computador"), tr!("Some da lista, com a senha guardada"), Ctl::Button(tr!("Apagar"), Act::Vpn(Tunnel::Ask))));
+    }
     fn make_sub(&self, s: Sub, v: &mut Vec<Piece>) {
+        match s {
+            Sub::Tunes => return self.make_tunes(v),
+            Sub::Vpn(_) | Sub::NewVpn => return self.make_vpn(s == Sub::NewVpn, v),
+            _ => {}
+        }
         let Sub::Perm(i) = s else {
             match &self.rows {
                 None => v.push(Piece::Note(tr!("Lendo a lista…").into())),
@@ -1197,7 +1359,7 @@ impl Program for Sets {
         let ask = std::env::args().nth(1).or_else(|| d.saved("pagina").map(String::from));
         let (page, sub) = match ask.and_then(|a| asked(&a)) {
             Some(Act::Page(p)) => (p, None),
-            Some(Act::Open(s)) => (Page::Privacy, Some(s)),
+            Some(Act::Open(s)) => (s.page(), Some(s)),
             _ => (Page::Screen, None),
         };
         let mut s = Sets {
@@ -1242,6 +1404,14 @@ impl Program for Sets {
             boards: vec![],
             online: false,
             helps: vec![],
+            tunes: None,
+            schemes: vec![],
+            scheme: None,
+            vpns: vec![],
+            way: 0,
+            hold: true,
+            dialing: false,
+            snag: String::new(),
             sub,
             rule: None,
             rows: None,
@@ -1325,6 +1495,9 @@ impl Program for Sets {
             Some(Sub::Zone) => (tr!("Fuso horário"), tr!("Do oeste para o leste")),
             Some(Sub::Country) => (tr!("País"), tr!("Onde este computador está")),
             Some(Sub::Board) => (tr!("Teclados"), tr!("O desenho das teclas, em cada idioma")),
+            Some(Sub::Tunes) => (tr!("Sons do Windows"), tr!("O que toca em cada coisa")),
+            Some(Sub::NewVpn) => (tr!("VPN nova"), tr!("Um caminho cifrado até outra rede")),
+            Some(Sub::Vpn(_)) => (self.tunnel().map_or("VPN", |v| &v.name), "VPN"),
             None if self.query.is_empty() => (name, sub),
             None => (tr!("Resultados"), tr!("Enter abre o primeiro")),
         };
@@ -1534,13 +1707,11 @@ impl Program for Sets {
             }
             Act::Open(s) => {
                 // Veio da busca: a página dona da lista fica marcada.
-                self.page = match s {
-                    Sub::Perm(_) => Page::Privacy,
-                    _ => Page::Time,
-                };
+                self.page = s.page();
                 self.query = Field::default();
                 self.leave();
                 self.sub = Some(s);
+                self.hold = true;
                 self.load(d);
                 self.point(d)?;
                 d.scroll_to(0.0, None)
@@ -1672,6 +1843,53 @@ impl Program for Sets {
                 self.boss(d, vec!["hora".into(), "acertar".into()], tr!("Relógio acertado"));
                 Ok(())
             }
+            Act::Hear(i) => {
+                let Some(t) = self.tunes.as_ref().and_then(|t| t.get(i)) else { return Ok(()) };
+                if t.now.is_empty() {
+                    d.say(tr!("Este não toca nada"));
+                } else if !tunes::hear(&t.now) {
+                    d.say(tr!("Este arquivo não toca"));
+                }
+                Ok(())
+            }
+            Act::Vpn(t) => {
+                let Some(n) = self.tunnel().cloned() else { return Ok(()) };
+                match t {
+                    Tunnel::Keep => self.hold = !self.hold,
+                    Tunnel::Dial if self.dialing => return Ok(()),
+                    Tunnel::Dial => {
+                        let (user, pass, keep) = (self.written(Slot::VpnUser).trim().to_string(), self.written(Slot::VpnPass), self.hold);
+                        if user.is_empty() || pass.is_empty() && !(n.kept && user == n.user) {
+                            d.say(tr!("Faltam o usuário e a senha"));
+                            return Ok(());
+                        }
+                        (self.dialing, self.at) = (true, None);
+                        self.snag.clear();
+                        self.work(d, move || {
+                            let r = if sys::REAL { vpn::dial(&n, &user, &pass, keep) } else { std::thread::sleep(Duration::from_millis(500)); Err(Error::new(windows::Win32::Foundation::E_FAIL, "O servidor de exemplo não respondeu.")) };
+                            // A senha não fica solta na memória.
+                            pass.into_bytes().iter_mut().for_each(|b| unsafe { std::ptr::write_volatile(b, 0) });
+                            match r {
+                                Ok(()) => Got::Did(tr!("VPN conectada")),
+                                Err(e) => Got::Snag(e.message()),
+                            }
+                        });
+                    }
+                    Tunnel::Leave => self.work(d, move || {
+                        if sys::REAL {
+                            vpn::leave(&n);
+                        }
+                        Got::Did(tr!("VPN desconectada"))
+                    }),
+                    Tunnel::Ask => return d.ask(tr!("Apagar a VPN {}?", n.name), tr!("Para usar de novo, você vai precisar do servidor, do usuário e da senha."), vec![Reply { text: tr!("Apagar"), tone: Tone::Red, act: Some(Act::Vpn(Tunnel::Delete)) }, Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None }]),
+                    Tunnel::Delete => self.work(d, move || match if sys::REAL { vpn::delete(&n) } else { Ok(()) } {
+                        Ok(()) => Got::Home(tr!("VPN apagada")),
+                        Err(e) => Got::Failed(e.message()),
+                    }),
+                }
+                self.changed(d, Ok(()));
+                Ok(())
+            }
             Act::Search | Act::Dial(_) | Act::Slot(_) | Act::Pull(_) => Ok(()),
         }
     }
@@ -1691,7 +1909,7 @@ impl Program for Sets {
                 let x = self.body(d.size).map_or(0.0, |b| b.0.x);
                 let left = self.lefts.borrow().get(&q).copied().unwrap_or(0.0);
                 let Some(f) = self.drafts.get_mut(&q) else { return Ok(()) };
-                let to = d.gfx.shared.char_at(&f.string(), 13.0, 400, at.0 - x - left);
+                let to = d.gfx.shared.char_at(&if q.secret() { f.dots() } else { f.clone() }.string(), 13.0, 400, at.0 - x - left);
                 let s = f.span();
                 let from = if !self.selecting { to } else if f.caret == s.0 { s.1 } else { s.0 };
                 f.mark(from, to);
@@ -1782,9 +2000,28 @@ impl Program for Sets {
                         Got::Tellers(t) => self.tellers = Some(t),
                         Got::Rows(s, r) if self.sub == Some(s) => self.rows = Some(r),
                         Got::Rule(..) | Got::Rows(..) => {}
+                        Got::Tunes(t) => {
+                            (self.schemes, self.scheme) = (tunes::schemes(), tunes::scheme(&t));
+                            self.tunes = Some(t);
+                        }
+                        Got::Vpns(v) => {
+                            // Mudou a lista por fora: a que estava aberta pode ser outra.
+                            if self.tunnel().is_some() && v.iter().map(|v| &v.name).ne(self.vpns.iter().map(|v| &v.name)) {
+                                self.leave();
+                            }
+                            self.vpns = v;
+                        }
+                        Got::Home(s) => {
+                            d.say(s);
+                            self.act(d, Act::Back)?;
+                        }
+                        Got::Snag(s) => (self.dialing, self.snag) = (false, s),
                         Got::Did(s) => {
                             d.say(s);
+                            self.dialing = false;
+                            self.snag.clear();
                             // O que foi escrito já está valendo.
+                            self.forget(Group::Login);
                             self.drafts.clear();
                             self.opened.clear();
                             self.at = None;
@@ -1959,6 +2196,7 @@ impl Sets {
         match k {
             VK_RETURN => return self.save(d, s.group()),
             VK_ESCAPE => {
+                f.wipe();
                 self.drafts.remove(&s);
                 self.at = None;
             }
@@ -1969,6 +2207,7 @@ impl Sets {
                 self.begin(all[(i + if shift { all.len() - 1 } else { 1 }) % all.len()]);
             }
             VK_V if ctrl => f.insert(ops::text().unwrap_or_default().lines().next().unwrap_or("").trim()),
+            VK_C | VK_X if ctrl && s.secret() => return Ok(()),
             VK_C | VK_X if ctrl && !f.marked().is_empty() => {
                 let _ = ops::put_text(d.hwnd, &f.marked());
                 if k == VK_X {
@@ -1988,7 +2227,7 @@ impl Sets {
         let mut y = 0.0;
         for (i, p) in self.view().iter().enumerate() {
             let h = self.tall(p, i == 0, long);
-            if matches!(p, Piece::Line(Line { ctl: Ctl::Pick(_, Act::Drop(x)), .. }) if *x == w) {
+            if matches!(p, Piece::Line(Line { ctl: Ctl::Pick(_, Act::Drop(x)), .. }) if *x == w) || matches!(p, Piece::Line(Line { ctl: Ctl::Tune(_, n), .. }) if w == What::Tune(*n)) {
                 return (v.x + long - 16.0 - 275.0, v.y + y + h / 2.0 + 21.0 - d.unrolled());
             }
             y += h;
@@ -2034,8 +2273,32 @@ impl Sets {
             What::Form(w) => { let (all, at) = self.forms(w); (all.into_iter().map(|a| a.1).collect(), Some(at)) }
             What::Board(i) => (vec![tr!("Usar como padrão").into(), tr!("Tirar").into()], self.boards.get(i).filter(|b| b.on).map(|_| 0)),
             What::Cursor => (own(&looks()), self.cursor()),
+            What::Scheme => (self.schemes.iter().map(|s| s.1.clone()).collect(), self.schemes.iter().position(|s| Some(&s.0) == self.scheme.as_ref())),
+            What::Tune(i) => {
+                let t = self.tunes.as_ref().and_then(|t| t.get(i)).cloned().unwrap_or_default();
+                let at = if t.now.is_empty() { 0 } else if t.now.eq_ignore_ascii_case(&t.own) { 1 } else { 2 };
+                (own(&[tr!("Nenhum"), tr!("O do Windows"), tr!("Outro arquivo…")]), Some(at))
+            }
+            What::Way => (own(&vpn::ways()), Some(self.way)),
             What::Idle(s, b) => (IDLES.iter().map(|n| minutes(*n)).collect(), self.idle(s, b).and_then(|n| IDLES.iter().position(|i| *i == n))),
         }
+    }
+    /// Troca um som e deixa ouvir o novo.
+    fn tune(&mut self, d: &mut Desk<Self>, n: usize, path: String) {
+        let Some(t) = self.tunes.as_mut().and_then(|t| t.get_mut(n)) else { return };
+        let r = tunes::set(t, &path);
+        if r.is_ok() {
+            t.now = path;
+            if !t.now.is_empty() {
+                tunes::hear(&t.now);
+            }
+        }
+        if sys::REAL {
+            self.scheme = tunes::scheme(self.tunes.as_deref().unwrap_or_default());
+        } else {
+            self.scheme = None;
+        }
+        self.changed(d, r);
     }
     fn hertz(&self, i: usize) -> Vec<u32> {
         let m = &self.monitors[i];
@@ -2165,6 +2428,31 @@ impl Sets {
                 self.feign(Fake::Look, i as u32);
                 self.changed(d, r);
             }
+            What::Scheme => {
+                let Some((id, _)) = self.schemes.get(i).cloned() else { return Ok(()) };
+                let r = tunes::set_scheme(&id);
+                if r.is_ok() {
+                    self.scheme = Some(id);
+                }
+                self.changed(d, r);
+                if let Some(s) = self.sub.filter(|_| sys::REAL) {
+                    self.fetch(d, s);
+                }
+            }
+            What::Tune(n) if i == 2 => d.modal(|h| pick::open(h, &[(tr!("Sons"), "*.wav")]), move |me, d, v: Vec<PathBuf>| {
+                if let Some(p) = v.first() {
+                    me.tune(d, n, p.to_string_lossy().into_owned());
+                }
+                Ok(())
+            }),
+            What::Tune(n) => {
+                let own = self.tunes.as_ref().and_then(|t| t.get(n)).map(|t| t.own.clone()).unwrap_or_default();
+                self.tune(d, n, if i == 0 { String::new() } else { own });
+            }
+            What::Way => {
+                self.way = i;
+                self.changed(d, Ok(()));
+            }
             What::Board(n) => {
                 let Some(b) = self.boards.get(n) else { return Ok(()) };
                 let r = time::set_board(&b.id, if i == 0 { time::Board::First } else { time::Board::Drop });
@@ -2220,6 +2508,7 @@ impl Sets {
             Ctl::None => 0.0,
             Ctl::Switch(..) => 44.0,
             Ctl::Pick(s, _) => (p.measure(s, 13.0, 500) + 42.0).min(w * 0.55),
+            Ctl::Tune(..) => (w * 0.44).clamp(180.0, 300.0),
             Ctl::Button(s, _) => p.measure(s, 13.0, 600) + 32.0,
             Ctl::Slide(..) => Self::track(w).1 + 62.0,
             Ctl::Text(s) => (p.measure(s, 13.0, 450) + 4.0).min(w * 0.62),
@@ -2250,6 +2539,17 @@ impl Sets {
                 p.icon('\u{E70D}', rect(b.right() - 28.0, b.y, 20.0, b.h), 9.0, pal.dim);
                 ui.hit(b, *a);
             }
+            Ctl::Tune(s, i) => {
+                let quiet = self.tunes.as_ref().and_then(|t| t.get(*i)).is_none_or(|t| t.now.is_empty());
+                if !quiet {
+                    ui.icon(p, rect(c.x, r.cy() - 17.0, 34.0, 34.0), '\u{E768}', false, tr!("Ouvir"), Act::Hear(*i));
+                }
+                let b = rect(c.x + 42.0, r.cy() - 17.0, c.w - 42.0, 34.0);
+                p.fill(b, 10.0, pal.track);
+                p.text(s, rect(b.x + 13.0, b.y, b.w - 40.0, b.h), style(13.0, 500, if quiet { pal.dim } else { pal.text }, Align::Left));
+                p.icon('\u{E70D}', rect(b.right() - 28.0, b.y, 20.0, b.h), 9.0, pal.dim);
+                ui.hit(b, Act::Drop(What::Tune(*i)));
+            }
             Ctl::Button(s, a) => ui.button(p, rect(c.x, r.cy() - 17.0, c.w, 34.0), s, Tone::Plain, *a),
             Ctl::Slide(d, v, s) => {
                 let (lo, hi) = sys::range(*d);
@@ -2268,6 +2568,7 @@ impl Sets {
             }
             Ctl::Write(q, hint) => {
                 let f = self.drafts.get(q).cloned().unwrap_or_else(|| Field::new(&self.saved(*q)));
+                let f = if q.secret() { f.dots() } else { f };
                 let from = ui.field(p, rect(c.x, r.cy() - 17.0, c.w, 34.0), '\0', hint, &f, self.at == Some(*q), Act::Slot(*q));
                 self.lefts.borrow_mut().insert(*q, from);
             }

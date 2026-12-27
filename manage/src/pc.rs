@@ -246,7 +246,17 @@ pub fn disks() -> Result<Vec<Line>> {
             let Some(b) = ask(&f, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, &[], 48 + 144 * 128) else { continue };
             let lay = &*(b.as_ptr() as *const DRIVE_LAYOUT_INFORMATION_EX);
             let parts = std::slice::from_raw_parts(lay.PartitionEntry.as_ptr(), lay.PartitionCount as usize);
-            for p in parts.iter().filter(|p| p.PartitionNumber != 0 && p.PartitionLength > 0) {
+            // Uma partição estendida só guarda outras: quem conta são as de dentro.
+            let real = |p: &&PARTITION_INFORMATION_EX| p.PartitionLength > 0 && (p.PartitionStyle == PARTITION_STYLE_GPT || !matches!(p.Anonymous.Mbr.PartitionType, 0 | 5 | 15));
+            let mut parts: Vec<_> = parts.iter().filter(real).collect();
+            parts.sort_by_key(|p| p.StartingOffset);
+            let taken: Vec<(u64, u64)> = parts.iter().map(|p| (p.StartingOffset as u64, p.PartitionLength as u64)).collect();
+            let mut holes = holes(&taken, all).into_iter().peekable();
+            let empty = |(at, len): (u64, u64)| Line { nums: vec![0, 0, len, 0], ..Line::new(format!("livre:{n}:{at}"), vec![tr!("Sem uso").into(), String::new(), size(len), String::new()]).group(&group).with(tr!("O que é"), tr!("Espaço que não está em nenhuma partição.")) };
+            for p in parts {
+                while let Some(h) = holes.next_if(|h| h.0 < p.StartingOffset as u64) {
+                    out.push(empty(h));
+                }
                 let v = vols.iter().position(|v| v.at == Some((n, p.PartitionNumber)));
                 let what = if p.PartitionStyle == PARTITION_STYLE_GPT { part_name(p.Anonymous.Gpt.PartitionType) } else { tr!("Sem letra") };
                 out.push(match v {
@@ -257,12 +267,25 @@ pub fn disks() -> Result<Vec<Line>> {
                     None => Line { nums: vec![0, 0, p.PartitionLength as u64, 0], ..Line::new(format!("{n}/{}", p.PartitionNumber), vec![what.into(), String::new(), size(p.PartitionLength as u64), String::new()]).group(&group).dot(Dot::Off) },
                 });
             }
+            out.extend(holes.map(empty));
         }
         for (_, v) in vols.iter().enumerate().filter(|(i, _)| !used.contains(i)) {
             out.push(volume(v, tr!("Outros")));
         }
     }
     Ok(out)
+}
+/// Os pedaços do disco que nenhuma partição usa. Os menores que 8 MB são só alinhamento.
+fn holes(parts: &[(u64, u64)], all: u64) -> Vec<(u64, u64)> {
+    let mut at = 0;
+    let mut v = vec![];
+    for (from, len) in parts.iter().copied().chain([(all, 0)]) {
+        if from >= at + (8 << 20) {
+            v.push((at, from - at));
+        }
+        at = at.max(from + len);
+    }
+    v
 }
 fn volume(v: &Volume, group: &str) -> Line {
     let low = v.all > 0 && v.free < v.all / 10;
@@ -298,7 +321,7 @@ pub fn updates() -> Result<Vec<Line>> {
                 _ => (tr!("Falhou"), Dot::Bad),
             };
             let t = from_days(e.Date()?, false);
-            let mut l = Line::new(format!("{t}/{title}"), vec![title, res.into(), when(t)]).dot(dot);
+            let mut l = Line::new(format!("{t}/{title}"), vec![title, res.into(), when(t)]).dot(dot).group(tr!("Já passaram"));
             l.nums = vec![0, 0, t];
             l.nums.clear();
             let code = e.HResult().unwrap_or(0);
@@ -314,6 +337,13 @@ pub fn updates() -> Result<Vec<Line>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn espaco_sem_uso() {
+        const M: u64 = 1 << 20;
+        assert_eq!(super::holes(&[(M, 100 * M), (101 * M, 50 * M), (200 * M, 100 * M)], 400 * M), [(151 * M, 49 * M), (300 * M, 100 * M)]);
+        assert_eq!(super::holes(&[(M, 398 * M)], 400 * M), []);
+        assert_eq!(super::holes(&[], 400 * M), [(0, 400 * M)]);
+    }
     #[test]
     #[ignore = "lê este computador e só diz quantos itens são"]
     fn le_o_computador() {

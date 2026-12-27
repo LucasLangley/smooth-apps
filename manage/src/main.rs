@@ -16,6 +16,7 @@ mod rely;
 mod services;
 mod table;
 mod tasks;
+mod update;
 mod util;
 mod vars;
 
@@ -60,12 +61,20 @@ enum Op {
     Analyse,
     Save,
     Web,
+    Install,
+    All,
+    Hide,
+    Unhide,
+    /// O nosso programa dos discos.
+    Care,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Act {
     Page(usize),
     Sort(usize),
     Pick(usize),
+    /// Uma linha pelo lugar dela na lista inteira.
+    Line(usize),
     Find,
     Only,
     Log(usize),
@@ -105,7 +114,7 @@ const PAGES: [Page; 19] = [
     Page { id: "eventos", icon: '\u{E7BA}', name: n!("Eventos"), cols: &[(n!("Tipo"), 96.0, 0.0), (n!("Quando"), 130.0, 0.0), (n!("O que aconteceu"), 180.0, 1.0), (n!("Quem"), 120.0, 0.2), (n!("Código"), 62.0, 0.0)], grouped: false, live: false, gap: false },
     Page { id: "saude", icon: '\u{E95E}', name: n!("Confiabilidade"), cols: &[(n!("O que aconteceu"), 230.0, 1.0), (n!("Hora"), 64.0, 0.0), (n!("Quem"), 130.0, 0.3)], grouped: true, live: false, gap: false },
     Page { id: "energia", icon: '\u{E945}', name: n!("Energia"), cols: &[(n!("O que aconteceu"), 190.0, 0.7), (n!("Hora"), 60.0, 0.0), (n!("Por quanto tempo"), 150.0, 0.2), (n!("Por quê"), 150.0, 0.7)], grouped: true, live: false, gap: false },
-    Page { id: "atualizacoes", icon: '\u{E777}', name: n!("Atualizações"), cols: &[(n!("Nome"), 220.0, 1.0), (n!("Resultado"), 90.0, 0.0), (n!("Quando"), 130.0, 0.0)], grouped: false, live: false, gap: false },
+    Page { id: "atualizacoes", icon: '\u{E777}', name: n!("Atualizações"), cols: &[(n!("Nome"), 220.0, 1.0), (n!("Resultado"), 90.0, 0.0), (n!("Quando"), 130.0, 0.0)], grouped: true, live: false, gap: false },
     Page { id: "recursos", icon: '\u{E74C}', name: n!("Recursos do Windows"), cols: &[(n!("Nome"), 210.0, 1.0), (n!("Estado"), 110.0, 0.0), (n!("Nome interno"), 150.0, 0.5)], grouped: false, live: false, gap: false },
     Page { id: "servicos", icon: '\u{E9F5}', name: n!("Serviços"), cols: &[(n!("Nome"), 200.0, 1.0), (n!("Estado"), 100.0, 0.0), (n!("Começa"), 160.0, 0.1)], grouped: false, live: true, gap: true },
     Page { id: "tarefas", icon: '\u{E787}', name: n!("Tarefas agendadas"), cols: &[(n!("Nome"), 190.0, 1.0), (n!("Estado"), 90.0, 0.0), (n!("Última vez"), 130.0, 0.0), (n!("Próxima vez"), 130.0, 0.0)], grouped: true, live: false, gap: false },
@@ -140,6 +149,9 @@ const ROW: f32 = 34.0;
 const HEAD: f32 = 34.0;
 const TOP: f32 = BAR + 48.0;
 const CHART: f32 = 148.0;
+/// O desenho de cada disco, e quantos aparecem.
+const DISK: f32 = 62.0;
+const DISKS: usize = 3;
 const FIND: usize = 0;
 const NAME: usize = 1;
 const VALUE: usize = 2;
@@ -189,6 +201,8 @@ struct Manage {
     wrong: String,
     loading: bool,
     busy: bool,
+    /// A próxima leitura das atualizações pergunta à Microsoft.
+    ask: bool,
     turn: u64,
     /// Quanto o painel da direita está rolado, e até onde dá.
     down: f32,
@@ -209,11 +223,15 @@ impl Manage {
         self.loading = !quiet;
         let (at, turn, tx, ring) = (self.at, self.turn, self.tx.clone(), d.bell());
         let (log, only, most) = (events::LOGS[self.log], self.only, self.most);
+        let ask = std::mem::take(&mut self.ask);
         std::thread::spawn(move || {
             let id = page(at).id;
             let r = if cfg!(debug_assertions) {
                 if id == "energia" {
                     let _ = tx.send(Back::Power(fake::spans()));
+                }
+                if ask {
+                    std::thread::sleep(std::time::Duration::from_millis(400));
                 }
                 Ok(fake::load(id))
             } else {
@@ -229,7 +247,7 @@ impl Manage {
                     "discos" => pc::disks(),
                     "eventos" => events::load(log, only, most),
                     "saude" => rely::load(),
-                    "atualizacoes" => pc::updates(),
+                    "atualizacoes" => update::load(ask),
                     "servicos" => services::load(false),
                     "drivers" => services::load(true),
                     "tarefas" => tasks::load(),
@@ -303,6 +321,14 @@ impl Manage {
         let Some(l) = self.one() else { return vec![] };
         let is = |s: &str| l.more.iter().any(|m| m.0.is_empty() && m.1 == s);
         match self.page().id {
+            "atualizacoes" if l.id.starts_with("nova:") => {
+                let mut v = if l.on { vec![(Op::Install, tr!("Instalar"), '\u{E896}', true), (Op::Hide, tr!("Esconder"), '\u{ED1A}', true)] } else { vec![(Op::Unhide, tr!("Mostrar de novo"), '\u{E890}', true)] };
+                if self.link().is_some() {
+                    v.push((Op::Web, tr!("Mais sobre isto"), '\u{E774}', true));
+                }
+                v
+            }
+            "atualizacoes" if l.id == "reiniciar" => vec![],
             "servicos" => vec![(Op::Start, tr!("Iniciar"), '\u{E768}', !l.on), (Op::Stop, tr!("Parar"), '\u{E71A}', l.on), (Op::Restart, tr!("Reiniciar"), '\u{E72C}', l.on)],
             "tarefas" => {
                 let run = is("rodando");
@@ -314,7 +340,7 @@ impl Manage {
             "firewall" | "recursos" => vec![if l.on { (Op::Off, tr!("Desligar"), '\u{E733}', true) } else { (Op::On, tr!("Ligar"), '\u{E73E}', true) }],
             "hosts" => vec![if l.on { (Op::Off, tr!("Desligar"), '\u{E733}', true) } else { (Op::On, tr!("Ligar"), '\u{E73E}', true) }, (Op::Edit, tr!("Editar"), '\u{E70F}', true), (Op::Delete, tr!("Apagar"), '\u{E74D}', true)],
             "variaveis" => vec![(Op::Edit, tr!("Editar"), '\u{E70F}', true), (Op::Delete, tr!("Apagar"), '\u{E74D}', true)],
-            "discos" if l.on => vec![(Op::Show, tr!("Abrir"), '\u{E8E5}', true), (Op::Analyse, tr!("Ver o que ocupa"), '\u{EB05}', ops::sibling("Disk").is_some())],
+            "discos" if l.on => vec![(Op::Show, tr!("Abrir"), '\u{E8E5}', true), (Op::Analyse, tr!("Ver o que ocupa"), '\u{EB05}', ops::sibling("Disk").is_some()), (Op::Care, tr!("Nome, letra e saúde"), '\u{E90F}', ops::sibling("Drives").is_some())],
             "energia" if l.id.starts_with("acorda:") => vec![if l.on { (Op::Off, tr!("Não deixar acordar"), '\u{E733}', true) } else { (Op::On, tr!("Deixar acordar"), '\u{E73E}', true) }],
             "saude" if self.file().is_none() => vec![],
             "conexoes" | "saude" => vec![(Op::Show, tr!("Mostrar o programa"), '\u{E838}', self.file().is_some())],
@@ -343,7 +369,11 @@ impl Manage {
         let printer = |what: &str| Some(vec!["impressora".to_string(), what.into(), name.clone()]);
         match (self.page().id, op) {
             (_, Op::Scan) => Some(vec!["aparelho".into(), "procurar".into()]),
+            (_, Op::All) => Some(vec!["atualizar".into(), "instalar".into(), update::ALL.into()]),
             _ if l.is_none() => None,
+            ("atualizacoes", Op::Install) => Some(vec!["atualizar".into(), "instalar".into(), name]),
+            ("atualizacoes", Op::Hide) => Some(vec!["atualizar".into(), "esconder".into(), name]),
+            ("atualizacoes", Op::Unhide) => Some(vec!["atualizar".into(), "mostrar".into(), name]),
             ("servicos", Op::Start) => v(&["servico", "iniciar"]),
             ("servicos", Op::Stop) => v(&["servico", "parar"]),
             ("servicos", Op::Restart) => v(&["servico", "reiniciar"]),
@@ -385,6 +415,9 @@ impl Manage {
         if v[0] == "recurso" {
             self.wrong = tr!("O Windows está mudando isto. Pode levar alguns minutos.").into();
         }
+        if v[0] == "atualizar" && v[1] == "instalar" {
+            self.wrong = tr!("O Windows está baixando e instalando. Pode levar vários minutos, e dá para continuar usando o computador.").into();
+        }
         let (tx, ring) = (self.tx.clone(), d.bell());
         std::thread::spawn(move || {
             let r = acts::run(&v);
@@ -396,9 +429,16 @@ impl Manage {
     }
     /// O que perguntar antes, quando a ação pode atrapalhar a pessoa.
     fn warn(&self, op: Op) -> Option<(String, String, &'static str)> {
+        if op == Op::All {
+            return Some((tr!("Instalar todas?").into(), tr!("Entram as que o Windows recomenda. As opcionais ficam de fora. Pode ser preciso reiniciar no fim.").into(), tr!("Instalar")));
+        }
         let l = self.one()?;
         let n = &l.cells[0];
         Some(match (self.page().id, op) {
+            ("atualizacoes", Op::Install) => {
+                let s = if self.fact(tr!("Termos de uso")).is_some() { tr!("Instalar é aceitar os termos de uso dela, que estão no painel da direita. Pode ser preciso reiniciar no fim.") } else { tr!("Pode ser preciso reiniciar no fim.") };
+                (tr!("Instalar esta atualização?").into(), s.into(), tr!("Instalar"))
+            }
             ("servicos", Op::Stop | Op::Restart) => {
                 let more = if cfg!(debug_assertions) { vec!["Exemplo dois".to_string()] } else { services::leaning(&l.id) };
                 let s = if more.is_empty() { tr!("O que depende dele para de funcionar até ele voltar.").to_string() } else { tr!("Estes param junto: {}.", more.join(", ")) };
@@ -512,6 +552,68 @@ impl Manage {
     }
     fn top(&self, n: usize) -> f32 {
         4.0 + self.seen[..n].iter().map(|s| if matches!(s, Seen::Head(..)) { HEAD } else { ROW }).sum::<f32>()
+    }
+    /// O que há em cada disco, na ordem em que está nele.
+    fn disks(&self) -> Vec<(&str, Vec<usize>)> {
+        let mut v: Vec<(&str, Vec<usize>)> = vec![];
+        // O que não está num disco daqui, como uma pasta de rede com letra, não tem desenho.
+        for (i, l) in self.lines.iter().enumerate().filter(|(_, l)| l.group != tr!("Outros")) {
+            match v.last_mut().filter(|x| x.0 == l.group) {
+                Some(x) => x.1.push(i),
+                None => v.push((&l.group, vec![i])),
+            }
+        }
+        v.truncate(DISKS);
+        v
+    }
+    fn chart(&self) -> f32 {
+        match self.page().id {
+            "saude" | "energia" => CHART,
+            "discos" => self.disks().len() as f32 * DISK + if self.lines.is_empty() { 0.0 } else { 12.0 },
+            _ => 0.0,
+        }
+    }
+    /// Uma barra por disco, com cada parte do tamanho que ela tem.
+    fn draw_disks(&self, p: &mut Painter, ui: &mut Ui<Act>, r: Rect) {
+        let pal = ui.pal;
+        let (x, w) = (r.x + 16.0, r.w - 32.0);
+        for (n, (name, parts)) in self.disks().into_iter().enumerate() {
+            let y = r.y + 8.0 + n as f32 * DISK;
+            p.text(name, rect(x, y, w, 18.0), style(12.0, 600, pal.dim, Align::Left));
+            let len = |i: usize| self.lines[i].nums.get(2).copied().unwrap_or(0) as f32;
+            let all: f32 = parts.iter().map(|i| len(*i)).sum::<f32>().max(1.0);
+            // As pequenas demais para o tamanho delas ganham um mínimo, tirado das outras.
+            const LEAST: f32 = 12.0;
+            let room = w - LEAST * parts.len() as f32;
+            let mut at = x;
+            for i in parts {
+                let l = &self.lines[i];
+                let pw = LEAST + room * len(i) / all;
+                let b = rect(at, y + 22.0, pw - 3.0, 30.0);
+                at += pw;
+                let free = l.id.starts_with("livre:");
+                let c = if l.on { pal.accent } else { pal.faint };
+                if free {
+                    p.stroke(b, 7.0, 1.0, pal.line);
+                } else {
+                    p.fill(b, 7.0, c.alpha(0.18));
+                    // Quanto já está ocupado.
+                    let (size, left) = (len(i), l.nums.get(3).copied().unwrap_or(0) as f32);
+                    if l.on && size > 0.0 {
+                        p.clip(rect(b.x, b.y, b.w * (1.0 - left / size), b.h));
+                        p.fill(b, 7.0, c.alpha(0.34));
+                        p.unclip();
+                    }
+                }
+                if self.pick.as_ref() == Some(&l.id) {
+                    p.stroke(b, 7.0, 1.6, pal.accent);
+                }
+                if b.w > 60.0 {
+                    p.text(&l.cells[0], rect(b.x + 9.0, b.y, b.w - 14.0, b.h), style(12.0, 600, if free { pal.dim } else { pal.text }, Align::Left));
+                }
+                ui.round(b, 7.0, Act::Line(i));
+            }
+        }
     }
     /// Um traço por dia, mais alto quanto mais coisas falharam; embaixo, um ponto nos dias em que algo mudou.
     fn draw_days(&mut self, p: &mut Painter, ui: &mut Ui<Act>, r: Rect) {
@@ -826,7 +928,7 @@ impl Program for Manage {
         let (tx, rx) = channel();
         let want = std::env::args().nth(1).or_else(|| d.saved("pagina").map(str::to_string)).unwrap_or_default();
         let at = (0..COUNT).find(|i| page(*i).id == want.trim_start_matches("--")).unwrap_or(0);
-        let mut m = Manage { at, lines: vec![], seen: vec![], pick: None, sort: None, only: false, log: 0, most: 400, fields: Default::default(), focus: FIND, left: [0.0; 4], held: false, area: Default::default(), form: None, shields: None, day: None, since: 0, spans: vec![], wrong: String::new(), loading: true, busy: false, turn: 0, down: 0.0, deep: 0.0, tx, rx };
+        let mut m = Manage { at, lines: vec![], seen: vec![], pick: None, sort: None, only: false, log: 0, most: 400, fields: Default::default(), focus: FIND, left: [0.0; 4], held: false, area: Default::default(), form: None, shields: None, day: None, since: 0, spans: vec![], wrong: String::new(), loading: true, busy: false, ask: false, turn: 0, down: 0.0, deep: 0.0, tx, rx };
         m.go(d, at);
         d.timer(LIVE, 4000);
         Ok(m)
@@ -859,7 +961,7 @@ impl Program for Manage {
         x -= 38.0;
         ui.icon(p, rect(x, BAR + 3.0, 36.0, 36.0), '\u{E712}', false, tr!("Mais"), Act::Menu);
         x -= 40.0;
-        ui.icon(p, rect(x, BAR + 3.0, 36.0, 36.0), '\u{E72C}', self.loading, tr!("Ler de novo (F5)"), Act::Fresh);
+        ui.icon(p, rect(x, BAR + 3.0, 36.0, 36.0), '\u{E72C}', self.loading, if g.id == "atualizacoes" { tr!("Procurar atualizações (F5)") } else { tr!("Ler de novo (F5)") }, Act::Fresh);
         if matches!(g.id, "hosts" | "variaveis" | "senhas") {
             x -= 40.0;
             ui.icon(p, rect(x, BAR + 3.0, 36.0, 36.0), '\u{E710}', false, tr!("Nova (Ctrl+N)"), Act::Do(Op::NewMine));
@@ -867,6 +969,12 @@ impl Program for Manage {
         if g.id == "aparelhos" {
             x -= 40.0;
             ui.icon(p, rect(x, BAR + 3.0, 36.0, 36.0), '\u{E9F3}', false, tr!("Procurar aparelhos novos"), Act::Do(Op::Scan));
+        }
+        if g.id == "atualizacoes" {
+            if self.lines.iter().any(|l| l.id.starts_with("nova:") && l.on && l.dot == Dot::Warn) {
+                x -= 40.0;
+                ui.icon(p, rect(x, BAR + 3.0, 36.0, 36.0), '\u{E896}', self.busy, tr!("Instalar todas"), Act::Do(Op::All));
+            }
         }
         if let Some(s) = self.filter() {
             let tw = p.measure(s, 12.5, 550);
@@ -896,6 +1004,10 @@ impl Program for Manage {
             self.draw_power(p, ui, rect(l.x, l.y, l.w, CHART));
             under += CHART;
         }
+        if g.id == "discos" {
+            self.draw_disks(p, ui, rect(l.x, l.y, l.w, self.chart()));
+            under += self.chart();
+        }
         if g.id != "pc" {
             for (i, (x, w)) in self.cols(l.w).into_iter().enumerate() {
                 let s = (g.cols[i].0)();
@@ -924,8 +1036,7 @@ impl Program for Manage {
         let up = match self.page().id {
             "pc" => 1.0,
             "eventos" => HEAD + 44.0,
-            "saude" | "energia" => HEAD + CHART,
-            _ => HEAD,
+            _ => HEAD + self.chart(),
         };
         Some((rect(l.x + 1.0, l.y + up, l.w - 2.0, l.h - up - 1.0), self.tall()))
     }
@@ -1015,6 +1126,11 @@ impl Program for Manage {
                     self.focus = FIND;
                 }
             }
+            Act::Line(i) => {
+                if let Some(n) = self.seen.iter().position(|s| *s == Seen::Row(i)) {
+                    return self.act(d, Act::Pick(n));
+                }
+            }
             Act::Find => self.focus = FIND,
             Act::Field(i) => self.focus = i,
             Act::Only => {
@@ -1042,7 +1158,14 @@ impl Program for Manage {
                 self.most *= 5;
                 self.load(d, false);
             }
-            Act::Fresh => self.load(d, false),
+            // Nas atualizações, ler de novo é perguntar à Microsoft.
+            Act::Fresh => {
+                self.ask = self.page().id == "atualizacoes";
+                if self.ask {
+                    d.say(tr!("Perguntando à Microsoft…"));
+                }
+                self.load(d, false);
+            }
             Act::Copy => {
                 if let Some(l) = self.one() {
                     let s = if self.page().id == "pc" { l.cells.join(": ") } else { std::iter::once(l.cells.join("\t")).chain(l.more.iter().filter(|m| !m.0.is_empty()).map(|m| format!("{}: {}", m.0, m.1))).collect::<Vec<_>>().join("\r\n") };
@@ -1155,7 +1278,7 @@ impl Program for Manage {
             Ev::Key(k) => {
                 let k = VIRTUAL_KEY(k);
                 match k {
-                    VK_F5 => self.load(d, false),
+                    VK_F5 => return self.act(d, Act::Fresh),
                     VK_F if ctrl => {
                         self.form = None;
                         self.focus = FIND;
@@ -1262,6 +1385,7 @@ impl Manage {
                 }
             }
             (_, Op::Analyse) => ops::open_in("Disk", Path::new(&id)),
+            (_, Op::Care) => ops::open_in("Drives", Path::new(&id)),
             (_, Op::Web) => {
                 if let Some(u) = self.link() {
                     ops::browse(u);
@@ -1281,7 +1405,7 @@ impl Manage {
             // Já é assim.
             ("servicos", Op::Auto | Op::Late | Op::Manual | Op::Never) if cell(2) == [tr!("Automático"), tr!("Automático, mais tarde"), tr!("Manual"), tr!("Desativado")][op as usize - Op::Auto as usize] => {}
             _ => match self.warn(op) {
-                Some((t, s, yes)) => return d.ask(t, s, vec![Reply { text: yes, tone: if op == Op::On { Tone::Accent } else { Tone::Red }, act: Some(Act::Sure(op)) }, Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None }]),
+                Some((t, s, yes)) => return d.ask(t, s, vec![Reply { text: yes, tone: if matches!(op, Op::On | Op::Install | Op::All) { Tone::Accent } else { Tone::Red }, act: Some(Act::Sure(op)) }, Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None }]),
                 None => {
                     if let Some(v) = self.order(op) {
                         self.send(d, op, v);

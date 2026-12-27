@@ -67,7 +67,7 @@ pub const TOOLS: [Tool; 47] = [
     (n!("Lixeira"), "shell:recyclebinfolder", '\u{E74D}'),
 ];
 /// O nosso que faz o mesmo que o do Windows, e com que pedido abre.
-const OURS: [(&str, &str, &str); 53] = [
+const OURS: [(&str, &str, &str); 54] = [
     ("notepad", "Notes", ""),
     ("write", "Write", ""),
     ("wordpad", "Write", ""),
@@ -112,6 +112,7 @@ const OURS: [(&str, &str, &str); 53] = [
     ("access.cpl", "Settings", "acessibilidade"),
     ("ms-settings:", "Settings", ""),
     // O console do Windows continua a um `mmc` de distância: `mmc devmgmt.msc`.
+    ("diskmgmt.msc", "Manage", "--discos"),
     ("devmgmt.msc", "Manage", "--aparelhos"),
     ("hdwwiz.cpl", "Manage", "--aparelhos"),
     ("certmgr.msc", "Manage", "--certificados"),
