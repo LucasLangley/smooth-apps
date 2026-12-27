@@ -69,6 +69,7 @@ $apps = @(
     @{ Name = 'Smooth Scan'; About = (Say 'Digitaliza papéis e fotos' 'Scans papers and photos') }
     @{ Name = 'Smooth Drives'; About = (Say 'Cuida dos discos' 'Looks after the drives') }
     @{ Name = 'Smooth Store'; About = (Say 'Acha, instala e atualiza programas' 'Finds, installs and updates programs') }
+    @{ Name = 'Smooth Board'; About = (Say 'Quadro branco sem fim' 'An endless whiteboard') }
     @{ Name = 'Smooth Clean'; About = (Say 'Limpeza do disco' 'Disk cleanup') }
     @{ Name = 'Smooth Lens'; About = (Say 'Lupa' 'Magnifier') }
     @{ Name = 'Smooth Keys'; About = (Say 'Teclado na tela' 'On-screen keyboard') }

@@ -117,6 +117,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-board"
+version = "1.4.0"
+dependencies = [
+ "smooth-base",
+ "smooth-compose",
+ "smooth-motion",
+ "smooth-shapes",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
 name = "smooth-cal"
 version = "1.4.0"
 dependencies = [
