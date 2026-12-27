@@ -11,6 +11,7 @@ use crate::page::{style, Art, Look, Page};
 use crate::theme::{self, Theme};
 use smooth_base::ground::ground;
 use smooth_base::sheet::Sheet;
+use smooth_base::stand;
 use crate::win::{self, Ev};
 use smooth_compose::parts::{glide as slide, Caret};
 use smooth_compose::{Align, Bitmap, Gfx, Layer, Painter};
@@ -199,6 +200,8 @@ pub enum Do {
     CopyPath,
     Rename,
     Clip,
+    Edit,
+    Terminal,
     Recycle,
     Send,
     Properties,
@@ -2091,6 +2094,14 @@ impl App {
                     let _ = std::process::Command::new(x).args(v).spawn();
                 }
             }
+            Do::Edit => {
+                if let Some(n) = v.first().and_then(|p| stand::editor(p)) {
+                    stand::run(n, &v);
+                }
+            }
+            Do::Terminal => {
+                stand::run("Terminal", &v);
+            }
             Do::Properties => self.job = Some(Job::Properties(v)),
             Do::More => self.job = Some(Job::More(v)),
             Do::NewFolder => {
@@ -2163,6 +2174,7 @@ impl App {
                 item('\u{E8B3}', tr!("Selecionar tudo"), "Ctrl+A", Do::All),
                 item('\u{E72C}', tr!("Atualizar"), "F5", Do::Refresh),
                 item('\u{E8C8}', tr!("Copiar caminho"), "", Do::CopyPath),
+                item('\u{E756}', tr!("Abrir o terminal aqui"), "", Do::Terminal),
                 Row::Line,
                 item('\u{E946}', tr!("Propriedades"), "", Do::Properties),
                 item('\u{E712}', tr!("Mais opções do Windows"), "", Do::More),
@@ -2186,6 +2198,9 @@ impl App {
             if dirs {
                 v.push(may(item('\u{E8A7}', tr!("Abrir em nova aba"), "", Do::OpenTab), n <= 15));
                 v.push(may(item('\u{E89F}', tr!("Abrir ao lado"), "", Do::Beside), n == 1));
+                v.push(may(item('\u{E756}', tr!("Abrir o terminal aqui"), "", Do::Terminal), n == 1));
+            } else if n == 1 && stand::editor(&self.subject[0]).is_some() {
+                v.push(item('\u{E70F}', tr!("Editar"), "", Do::Edit));
             }
             if self.far_path().is_some() {
                 v.push(Row::Line);
@@ -2214,6 +2229,9 @@ impl App {
         // Pastas não vão pelo Wi-Fi, e sem o programa não há para onde mandar.
         if ops::sibling("Send").is_none() || self.subject.len() > 50 || !self.subject.iter().all(|p| p.is_file()) {
             rows.retain(|r| !matches!(r, Row::Item(i) if i.act == Do::Send));
+        }
+        if ops::sibling("Terminal").is_none() {
+            rows.retain(|r| !matches!(r, Row::Item(i) if i.act == Do::Terminal));
         }
         // Só quando há um vídeo no meio, e nada que não caiba num vídeo.
         let film = |p: &PathBuf, more: &[&str]| p.extension().is_some_and(|e| FILMS.iter().chain(more).any(|x| e.eq_ignore_ascii_case(x)));
@@ -2798,8 +2816,8 @@ impl App {
 
 /// Abre um arquivo sem segurar a janela.
 fn launch(p: PathBuf) {
-    // Fotos vão para o nosso visualizador, quando ele está na mesma pasta que este programa.
-    let ours = std::env::current_exe().ok().and_then(|e| ["Smooth Photos.exe", "smooth-photos.exe"].iter().map(|n| e.with_file_name(n)).find(|x| x.is_file()));
+    // Fotos vão sempre para o nosso visualizador, quando ele está na mesma pasta que este programa.
+    let ours = ops::sibling("Photos");
     if let Some(x) = ours.filter(|_| files::one(&p).is_some_and(|e| e.photo())) {
         if std::process::Command::new(x).arg(&p).spawn().is_ok() {
             return;

@@ -15,6 +15,7 @@ use smooth_base::files::{self, Entry};
 use smooth_base::halo::Halo;
 use smooth_base::menu::{Item, Row};
 use smooth_base::native::{self, Shell};
+use smooth_base::stand;
 use smooth_base::ops::{self, Op};
 use smooth_base::sheet::{Row as Line, Sheet};
 use smooth_base::shell::{self, About, Desk, Program, Reply, Tone, Ui, MINE};
@@ -73,6 +74,7 @@ enum Act {
     Order,
     Sort(usize),
     Refresh,
+    Edit,
     Terminal,
     Screen,
     Personal,
@@ -718,6 +720,9 @@ impl Ground {
             if one && real.iter().any(|p| title(&self.things[self.find(p).unwrap_or(0)].e).len() < p.file_name().map_or(0, |n| n.len())) {
                 v.push(i('\u{E838}', tr!("Abrir o local do arquivo"), "", true, Act::Where));
             }
+            if one && real.first().is_some_and(|p| stand::editor(p).is_some()) {
+                v.push(i('\u{E70F}', tr!("Editar"), "", true, Act::Edit));
+            }
             v.extend([
                 Row::Line,
                 i('\u{E8C6}', tr!("Recortar"), "Ctrl+X", !real.is_empty(), Act::Cut),
@@ -1016,7 +1021,13 @@ impl Program for Ground {
                 self.things.iter_mut().for_each(|t| t.dirty = true);
                 self.load(d, false)?;
             }
-            Act::Terminal => match ops::sibling(tr!("Terminal")).or_else(|| ops::sibling("Term")) {
+            Act::Edit => {
+                let v = self.real();
+                if let Some(n) = v.first().and_then(|p| stand::editor(p)) {
+                    stand::run(n, &v);
+                }
+            }
+            Act::Terminal => match ops::sibling("Terminal") {
                 Some(x) => drop(std::process::Command::new(x).arg(home).spawn()),
                 None => drop(std::process::Command::new("wt.exe").arg("-d").arg(home).spawn()),
             },

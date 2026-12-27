@@ -443,7 +443,14 @@ pub fn dragging() -> bool {
 /// Outro programa nosso, na mesma pasta que este: "Files", "Play"…
 pub fn sibling(name: &str) -> Option<PathBuf> {
     let me = std::env::current_exe().ok()?;
-    [format!("Smooth {name}.exe"), format!("smooth-{}.exe", name.to_lowercase())].iter().map(|n| me.with_file_name(n)).find(|p| p.is_file())
+    // Nas versões de teste, o arquivo tem o nome curto.
+    let short = match name {
+        "Terminal" => "term".into(),
+        "Settings" => "sets".into(),
+        "Calendar" => "cal".into(),
+        n => n.to_lowercase(),
+    };
+    [format!("Smooth {name}.exe"), format!("smooth-{short}.exe")].iter().map(|n| me.with_file_name(n)).find(|p| p.is_file())
 }
 /// Abre no programa nosso, se ele estiver aqui; senão, no do Windows.
 pub fn open_in(name: &str, p: &Path) {

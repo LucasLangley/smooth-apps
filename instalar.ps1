@@ -4,6 +4,7 @@
 #   powershell -ExecutionPolicy Bypass -File instalar.ps1 -SemPastas    instala, e as pastas seguem abrindo no Explorador
 #   powershell -ExecutionPolicy Bypass -File instalar.ps1 -ComJanela    e as janelas de abrir e salvar dos outros programas passam a ser o Smooth Files
 #   powershell -ExecutionPolicy Bypass -File instalar.ps1 -SemJanela    essas janelas voltam a ser as do Windows
+#   powershell -ExecutionPolicy Bypass -File instalar.ps1 -SemMenus     "Editar no Bloco de Notas", "Abrir no Terminal" e parecidos seguem com os da Microsoft
 #   powershell -ExecutionPolicy Bypass -File instalar.ps1 -Remover      desfaz tudo
 #
 # O Smooth Update usa -Atualizar: espera ele fechar, troca os programas, mantém as escolhas de antes e o abre de novo.
@@ -12,6 +13,7 @@ param(
     [switch]$SemPastas,
     [switch]$ComJanela,
     [switch]$SemJanela,
+    [switch]$SemMenus,
     [switch]$Atualizar,
     [int]$Espera = 0,
     [string]$Reabrir = '',
@@ -120,6 +122,79 @@ function Set-Folders([string]$exe) {
     Set-Value "$newWindow\shell\OpenNewWindow\command" 'DelegateExecute' ''
 }
 
+# O que o Windows e a Microsoft põem no menu do botão direito e no Win+R, com os programas deles.
+$antes = "$Chave\Smooth Apps\Antes"
+$blocked = "$Chave\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked"
+$theirs = @{
+    '{CA6CC9F1-867A-481E-951E-A28C5E4F01EA}' = 'Bloco de Notas'
+    '{2430F218-B743-4FD6-97BF-5C76541B4AE9}' = 'Paint'
+    '{9F156763-7844-4DC4-B2B1-901F640F5155}' = 'Terminal'
+}
+$menus = @(
+    @{ At = '*'; App = 'Smooth Notes'; Say = (Say 'Editar no Smooth Notes' 'Edit in Smooth Notes'); File = '%1' }
+    @{ At = 'SystemFileAssociations\image'; App = 'Smooth Paint'; Say = (Say 'Editar no Smooth Paint' 'Edit in Smooth Paint'); File = '%1' }
+    @{ At = 'SystemFileAssociations\video'; App = 'Smooth Clip'; Say = (Say 'Editar no Smooth Clip' 'Edit in Smooth Clip'); File = '%1' }
+    @{ At = 'Directory'; App = 'Smooth Terminal'; Say = (Say 'Abrir no Smooth Terminal' 'Open in Smooth Terminal'); File = '%1' }
+    @{ At = 'Directory\Background'; App = 'Smooth Terminal'; Say = (Say 'Abrir no Smooth Terminal' 'Open in Smooth Terminal'); File = '%V' }
+)
+# Tipos em que "Editar" ou "Abrir" ainda chama o Bloco de Notas antigo.
+$texts = 'SystemFileAssociations\text', 'batfile', 'cmdfile', 'regfile', 'VBSFile', 'VBEFile', 'JSFile', 'JSEFile', 'WSFFile', 'inifile', 'inffile', 'txtfile', 'txtfilelegacy'
+$runs = @{ 'notepad.exe' = 'Smooth Notes'; 'mspaint.exe' = 'Smooth Paint'; 'SnippingTool.exe' = 'Smooth Snip' }
+function Test-Ours([string]$command) { $command -like '*\Smooth Apps\Smooth *.exe*' -or $command -like "*$Destino\*" }
+function Restore-Menus {
+    foreach ($m in $menus) { $user.DeleteSubKeyTree("$classes\$($m.At)\shell\$($m.App -replace ' ', '.')", $false) }
+    foreach ($id in ([string](Get-Value $antes 'Bloqueados')) -split ' ' | Where-Object { $_ }) { Remove-Value $blocked $id }
+    Remove-Value $antes 'Bloqueados'
+    foreach ($t in $texts) {
+        foreach ($v in 'edit', 'open') {
+            if (Test-Ours (Get-Value "$classes\$t\shell\$v\command" '')) {
+                Remove-Value "$classes\$t\shell\$v\command" ''
+                foreach ($k in "$t\shell\$v\command", "$t\shell\$v", "$t\shell", $t) { Remove-Empty "$classes\$k" }
+            }
+        }
+    }
+    foreach ($n in $runs.Keys) {
+        $path = "$Chave\Microsoft\Windows\CurrentVersion\App Paths\$n"
+        if (Test-Ours (Get-Value $path '')) {
+            $before = [string](Get-Value $antes $n)
+            # O programa da Microsoft muda de pasta a cada versão; um caminho que não existe mais não volta.
+            if ($before -and (Test-Path $before)) { Set-Value $path '' $before } else { Remove-Value $path ''; Remove-Empty $path }
+        }
+        Remove-Value $antes $n
+    }
+}
+function Set-Menus {
+    foreach ($m in $menus) {
+        $exe = Join-Path $Destino "$($m.App).exe"
+        $k = "$classes\$($m.At)\shell\$($m.App -replace ' ', '.')"
+        Set-Value $k 'MUIVerb' $m.Say
+        Set-Value $k 'Icon' "`"$exe`""
+        Set-Value "$k\command" '' "`"$exe`" `"$($m.File)`""
+    }
+    # O que a pessoa já tinha bloqueado não é nosso para desbloquear depois.
+    $new = @($theirs.Keys | Where-Object { $null -eq (Get-Value $blocked $_) })
+    foreach ($id in $new) { Set-Value $blocked $id "Smooth Apps: $($theirs[$id])" }
+    if ($new) { Set-Value $antes 'Bloqueados' ($new -join ' ') }
+    $notes = Join-Path $Destino 'Smooth Notes.exe'
+    foreach ($t in $texts) {
+        foreach ($v in 'edit', 'open') {
+            $k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("Software\Classes\$t\shell\$v\command")
+            if ($null -eq $k) { continue }
+            $now = [string]$k.GetValue('')
+            $k.Dispose()
+            # Se a pessoa já tinha posto outro editor, ele fica.
+            if ($now -match '\\notepad\.exe"?\s+"?%1"?\s*$' -and -not (Get-Value "$classes\$t\shell\$v\command" '')) { Set-Value "$classes\$t\shell\$v\command" '' "`"$notes`" `"%1`"" }
+        }
+    }
+    foreach ($n in $runs.Keys) {
+        $path = "$Chave\Microsoft\Windows\CurrentVersion\App Paths\$n"
+        $before = [string](Get-Value $path '')
+        if ($before -and $before -notlike '*\WindowsApps\Microsoft.*') { continue }
+        if ($before) { Set-Value $antes $n $before }
+        Set-Value $path '' (Join-Path $Destino "$($runs[$n]).exe")
+    }
+}
+
 function Test-Dialog { [string](Get-Value "$classes\CLSID\$($dialogs[0])\InprocServer32" '') -like "*\$dll" }
 function Restore-Dialog {
     foreach ($id in $dialogs) {
@@ -175,6 +250,7 @@ if ($open) {
 
 if ($Remover) {
     Restore-Folders
+    Restore-Menus
     Restore-Dialog
     Clear-Dialog
     foreach ($a in $apps | Where-Object { $_.Types }) {
@@ -248,6 +324,10 @@ if ($dialog -and (Test-Path (Join-Path $Destino $dll))) { Set-Dialog (Join-Path 
 if ($PSScriptRoot -ne $Destino) { Copy-Item $PSCommandPath (Join-Path $Destino 'instalar.ps1') -Force }
 Restore-Folders
 if (-not $SemPastas) { Set-Folders (Join-Path $Destino 'Smooth Files.exe') }
+# Quem pediu para deixar os menus como eram não é perguntado de novo a cada versão.
+if ($Atualizar -and (Get-Value "$Chave\Smooth Apps" 'SemMenus')) { $SemMenus = $true }
+Restore-Menus
+if ($SemMenus) { Set-Value "$Chave\Smooth Apps" 'SemMenus' 1 } else { Remove-Value "$Chave\Smooth Apps" 'SemMenus'; Set-Menus }
 
 # A versão é a que está escrita nos programas.
 $versao = (Get-Item (Join-Path $Destino 'Smooth Files.exe')).VersionInfo.ProductVersion
@@ -262,6 +342,7 @@ Set-Value $gone 'NoRepair' 1
 Update-Shell
 Write-Host (Say "Pronto: $($apps.Count) programas em $Destino" "Done: $($apps.Count) programs in $Destino")
 if (-not $SemPastas) { Write-Host (Say 'Pastas e Win+E agora abrem no Smooth Files.' 'Folders and Win+E now open in Smooth Files.') }
+if (-not $SemMenus) { Write-Host (Say 'Os menus do botão direito agora chamam os programas Smooth. No Explorador, isso vale a partir do próximo login.' 'Right-click menus now call the Smooth programs. In Explorer, from the next sign-in.') }
 if (Test-Dialog) { Write-Host (Say 'As janelas de abrir e salvar dos outros programas agora são o Smooth Files.' 'The open and save windows of other programs are now Smooth Files.') }
 if ($Atualizar) {
     Remove-Item $bak -Recurse -Force -ErrorAction SilentlyContinue

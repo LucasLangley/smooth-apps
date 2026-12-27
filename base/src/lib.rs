@@ -21,6 +21,7 @@ pub mod pic;
 pub mod pick;
 pub mod sheet;
 pub mod shell;
+pub mod stand;
 pub mod theme;
 pub mod undo;
 pub mod win;

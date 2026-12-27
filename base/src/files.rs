@@ -384,8 +384,11 @@ pub fn target(p: &Path) -> Option<PathBuf> {
     }
 }
 
-/// Abre com o programa que o Windows usa para esse tipo. Devolve se deu certo.
+/// Abre com o programa que o Windows usa para esse tipo, ou com o nosso no lugar do da Microsoft. Devolve se deu certo.
 pub fn open(p: &Path) -> bool {
+    if crate::stand::open(p) {
+        return true;
+    }
     let wide: Vec<u16> = p.as_os_str().encode_wide().chain([0]).collect();
     let dir: Vec<u16> = p.parent().unwrap_or(p).as_os_str().encode_wide().chain([0]).collect();
     let r = unsafe { ShellExecuteW(None, PCWSTR::null(), PCWSTR(wide.as_ptr()), None, PCWSTR(dir.as_ptr()), windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL) };

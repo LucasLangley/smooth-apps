@@ -2,6 +2,7 @@
 //! por item para ser desenhado do nosso jeito. Quem faz o que foi escolhido é o próprio Windows.
 use std::path::PathBuf;
 use std::rc::Rc;
+use crate::stand::Swap;
 use smooth_compose::Bitmap;
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -23,6 +24,8 @@ pub struct Entry {
     pub line: bool,
     id: u32,
     sub: Option<(isize, u32)>,
+    /// Um programa nosso no lugar do que o Windows abriria.
+    to: Option<&'static str>,
 }
 impl Entry {
     pub fn deep(&self) -> bool {
@@ -34,6 +37,7 @@ pub struct Shell {
     c: IContextMenu,
     menu: HMENU,
     h: HWND,
+    files: Vec<PathBuf>,
 }
 impl Drop for Shell {
     fn drop(&mut self) {
@@ -57,6 +61,17 @@ fn split(s: &str) -> (String, String) {
         }
     }
     (out.trim().to_string(), b.trim().to_string())
+}
+/// Dois itens que abrem o mesmo programa nosso, com o mesmo nome, viram um.
+fn once(v: Vec<Entry>) -> Vec<Entry> {
+    let mut out: Vec<Entry> = vec![];
+    for e in v {
+        match out.iter_mut().find(|o| !e.line && !e.deep() && o.text == e.text && (o.to.is_some() || e.to.is_some())) {
+            Some(o) => o.image = o.image.take().or(e.image),
+            None => out.push(e),
+        }
+    }
+    out
 }
 /// Tira traços no começo, no fim e repetidos.
 fn tidy(v: Vec<Entry>) -> Vec<Entry> {
@@ -112,16 +127,16 @@ impl Shell {
     /// `more`: também o que o Windows só mostra com Shift apertado.
     pub fn open(h: HWND, v: &[PathBuf], more: bool) -> Result<Shell> {
         unsafe {
-            Shell::with(h, crate::ops::array(v)?.BindToHandler(None, &BHID_SFUIObject)?, more)
+            Shell::with(h, crate::ops::array(v)?.BindToHandler(None, &BHID_SFUIObject)?, more, v)
         }
     }
     /// O menu do fundo da área de trabalho, com o que os outros programas põem nele.
     pub fn desk(h: HWND) -> Result<Shell> {
-        unsafe { Shell::with(h, SHGetDesktopFolder()?.CreateViewObject(h)?, false) }
+        unsafe { Shell::with(h, SHGetDesktopFolder()?.CreateViewObject(h)?, false, &[]) }
     }
-    fn with(h: HWND, c: IContextMenu, more: bool) -> Result<Shell> {
+    fn with(h: HWND, c: IContextMenu, more: bool, files: &[PathBuf]) -> Result<Shell> {
         unsafe {
-            let s = Shell { c, menu: CreatePopupMenu()?, h };
+            let s = Shell { c, menu: CreatePopupMenu()?, h, files: files.to_vec() };
             s.c.QueryContextMenu(s.menu, 0, 1, 0x7fff, if more { CMF_EXTENDEDVERBS } else { CMF_NORMAL }).ok()?;
             Ok(s)
         }
@@ -146,7 +161,7 @@ impl Shell {
             // Muitos submenus só são montados na hora de abrir.
             self.tell(WM_INITMENUPOPUP, menu.0 as usize, at as isize);
             let n = GetMenuItemCount(Some(menu)).max(0) as u32;
-            tidy((0..n).filter_map(|i| self.item(menu, i)).collect())
+            tidy(once((0..n).filter_map(|i| self.item(menu, i)).collect()))
         }
     }
     unsafe fn item(&self, menu: HMENU, at: u32) -> Option<Entry> {
@@ -170,17 +185,32 @@ impl Shell {
             let _ = self.c.GetCommandString(i.wID.wrapping_sub(1) as usize, GCS_HELPTEXTW, None, PSTR(b.as_mut_ptr() as _), 255);
             text = end(&b);
         }
-        let (text, keys) = split(&text);
+        let (mut text, keys) = split(&text);
         if text.is_empty() {
             return None;
         }
+        let mut to = None;
+        if i.hSubMenu.is_invalid() && !self.files.is_empty() {
+            match crate::stand::swap(&self.verb(i.wID), &self.files) {
+                Swap::Keep => {}
+                Swap::Drop => return None,
+                Swap::To(n, says) => {
+                    to = Some(n);
+                    if says {
+                        text = crate::stand::says(n);
+                    }
+                }
+            }
+        }
         let image = match i.hbmpItem.0 as isize {
+            // O desenho seria o do programa que não vai abrir.
+            _ if to.is_some() => None,
             0 | 1..=11 => None,
             -1 => self.drawn(menu, &i),
             _ => picture(i.hbmpItem),
         };
         let has = |s: MENU_ITEM_STATE| i.fState.0 & s.0 != 0;
-        Some(Entry { text, keys, image, on: !has(MFS_DISABLED), bold: has(MFS_DEFAULT), check: has(MFS_CHECKED), line: false, id: i.wID, sub: (!i.hSubMenu.is_invalid()).then_some((i.hSubMenu.0 as isize, at)) })
+        Some(Entry { text, keys, image, on: !has(MFS_DISABLED), bold: has(MFS_DEFAULT), check: has(MFS_CHECKED), line: false, id: i.wID, sub: (!i.hSubMenu.is_invalid()).then_some((i.hSubMenu.0 as isize, at)), to })
     }
     /// O ícone que o dono do item desenha na hora. Desenhado sobre preto e sobre branco, a
     /// diferença diz o quanto cada ponto é transparente.
@@ -221,7 +251,16 @@ impl Shell {
         }
         out.chunks_exact(4).any(|p| p[3] > 0).then(|| Bitmap::new(w as u32, h as u32, out))
     }
+    /// O nome interno de um item, que não muda com a língua.
+    unsafe fn verb(&self, id: u32) -> String {
+        let mut b = [0u16; 256];
+        let _ = self.c.GetCommandString(id.wrapping_sub(1) as usize, GCS_VERBW, None, PSTR(b.as_mut_ptr() as _), 255);
+        String::from_utf16_lossy(&b[..b.iter().position(|c| *c == 0).unwrap_or(0)])
+    }
     pub fn run(&self, e: &Entry) -> Result<()> {
+        if e.to.is_some_and(|n| crate::stand::run(n, &self.files)) {
+            return Ok(());
+        }
         let Some(id) = e.id.checked_sub(1) else { return Ok(()) };
         unsafe {
             let i = CMINVOKECOMMANDINFO { cbSize: size_of::<CMINVOKECOMMANDINFO>() as u32, hwnd: self.h, lpVerb: PCSTR(id as usize as _), nShow: SW_SHOWNORMAL.0, ..Default::default() };
@@ -241,6 +280,12 @@ mod tests {
         let t = || Entry { text: "a".into(), ..Default::default() };
         let v: Vec<bool> = tidy(vec![l(), t(), l(), l(), t(), l()]).iter().map(|e| e.line).collect();
         assert_eq!(v, [false, true, false]);
+    }
+    #[test]
+    fn itens_iguais_viram_um() {
+        let e = |t: &str, to| Entry { text: t.into(), to, ..Default::default() };
+        let v = once(vec![e("Abrir", Some("Notes")), e("Editar", Some("Notes")), e("Editar", None), e("Enviar", None), e("Enviar", None)]);
+        assert_eq!(v.iter().map(|e| e.text.as_str()).collect::<Vec<_>>(), ["Abrir", "Editar", "Enviar", "Enviar"]);
     }
     #[test]
     fn le_o_menu_do_windows() {

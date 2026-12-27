@@ -500,6 +500,12 @@ impl Term {
     }
 }
 
+/// A pasta que o Windows manda. De "C:\\" chega `C:"`, porque a barra escapa as aspas.
+fn place(a: std::ffi::OsString) -> PathBuf {
+    let s = a.to_string_lossy();
+    let s = s.trim_end_matches('"');
+    if s.ends_with(':') { format!("{s}\\").into() } else { s.into() }
+}
 impl Program for Term {
     type Act = Act;
     const ABOUT: About = About { class: "SmoothTerm", name: "Terminal", folder: "Smooth Terminal", icon: '\u{E756}', size: (980.0, 620.0), min: (420.0, 260.0) };
@@ -512,7 +518,7 @@ impl Program for Term {
         let size = d.saved("letra").and_then(|v| v.parse().ok()).unwrap_or(14.0f32).clamp(8.0, 40.0);
         let usual = d.saved("shell").and_then(|v| shells.iter().position(|s| s.name == v)).unwrap_or(0);
         let home = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(|| "C:\\".into());
-        let dir = std::env::args_os().nth(1).map(PathBuf::from).filter(|p| p.is_dir()).unwrap_or(home);
+        let dir = std::env::args_os().nth(1).map(place).filter(|p| p.is_dir()).unwrap_or(home);
         let grid = Grid::new(&d.gfx, &d.front, &d.theme, d.k, size)?;
         let mut t = Term {
             shells,

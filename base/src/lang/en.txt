@@ -1675,3 +1675,7 @@
 "A cada {} semanas" = "Every {} weeks"
 "A cada {} meses" = "Every {} months"
 "A cada {} anos" = "Every {} years"
+"Editar" = "Edit"
+"Tocar no {}" = "Play in {}"
+"Abrir no {}" = "Open in {}"
+"Editar no {}" = "Edit in {}"
