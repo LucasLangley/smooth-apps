@@ -1,7 +1,9 @@
-//! Jogos: Paciência e Campo minado.
+//! Jogos: Paciência, FreeCell, Spider e Campo minado.
 #![windows_subsystem = "windows"]
 mod cards;
 mod mines;
+mod rows;
+mod table;
 
 use cards::{rank, red, suit, Card, Deal, Dice, Pile};
 use mines::{Field, State};
@@ -12,7 +14,9 @@ use smooth_compose::glass::{go, put};
 use smooth_compose::{Align, Layer, Painter};
 use smooth_shapes::color::{rgb, Color, Palette};
 use smooth_shapes::{rect, Rect};
+use rows::{Game, Spot};
 use std::time::Duration;
+use table::Table;
 use windows::core::{h, Result};
 use windows::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -28,11 +32,15 @@ enum Act {
     Undo,
     Hint,
     Three(bool),
+    Suits(u8),
+    SuitsNow(u8),
     Finish,
     Table,
     Level(usize),
     Cell(usize),
 }
+/// A página do Campo minado.
+const MINES: usize = 3;
 const TICK: usize = MINE;
 const CLIMB: usize = MINE + 1;
 const TOP: f32 = BAR + 50.0;
@@ -56,7 +64,9 @@ struct Stage {
     cw: f32,
 }
 struct App {
+    /// 0 Paciência, 1 FreeCell, 2 Spider, 3 Campo minado.
     page: usize,
+    rows: [Table; 2],
     deal: Deal,
     past: Vec<Deal>,
     secs: u32,
@@ -126,6 +136,10 @@ fn sizes(size: At) -> (f32, f32) {
     (cw, ((size.0 - cw * 7.96) / 2.0).round())
 }
 impl App {
+    /// A mesa do FreeCell ou do Spider, se é uma delas que está à vista.
+    fn table(&mut self) -> Option<&mut Table> {
+        self.rows.get_mut(self.page.checked_sub(1)?)
+    }
     fn place(&self, size: At, p: Pile, i: usize) -> At {
         let (cw, x) = sizes(size);
         let (step, ch) = (cw * 1.16, cw * 1.4);
@@ -168,6 +182,9 @@ impl App {
     /// Leva cada carta ao seu lugar. `glide`: deslizando; `dealt`: saindo do monte, uma depois da outra.
     fn settle(&mut self, d: &Desk<Self>, glide: bool, dealt: bool) -> Result<()> {
         self.stage.hold.SetIsVisible(self.page == 0)?;
+        for (i, t) in self.rows.iter_mut().enumerate() {
+            if self.page == i + 1 { t.settle(d, glide, dealt)? } else { t.hide()? }
+        }
         if self.page != 0 {
             return Ok(());
         }
@@ -409,8 +426,19 @@ impl Program for App {
         let three = d.saved("tres") == Some("1");
         let saved = d.saved("partida").and_then(Deal::read).filter(|c| !demo && !c.won());
         let level = n("nivel").min(2) as usize;
+        let table = |k: &str, spider: bool| {
+            let g = d.saved(&format!("{k}_partida")).and_then(Game::read).filter(|g| !demo && !g.won() && g.spider == spider);
+            let suits = d.saved("naipes").and_then(|s| s.parse().ok()).filter(|n| [1, 2, 4].contains(n)).unwrap_or(1);
+            Table::new(d, spider, if spider { suits } else { 4 }, g, n(&format!("{k}_tempo")), n(&format!("{k}_vitorias")), n(&format!("{k}_melhor")))
+        };
         let mut a = App {
-            page: if arg("--minas") || !arg("--paciencia") && n("jogo") == 1 { 1 } else { 0 },
+            page: ["--paciencia", "--freecell", "--spider", "--minas"].iter().position(|s| arg(s)).unwrap_or(match (d.saved("pagina"), n("jogo")) {
+                // Até a 1.4 só havia dois jogos, com outra conta.
+                (None, 1) => MINES,
+                (None, _) => 0,
+                (Some(s), _) => s.parse().unwrap_or(0).min(MINES),
+            }),
+            rows: [table("f", false)?, table("s", true)?],
             secs: if saved.is_some() { n("tempo") } else { 0 },
             deal: saved.unwrap_or_else(|| Deal::new(&mut dice(), three)),
             past: vec![],
@@ -435,6 +463,13 @@ impl Program for App {
                 if p == Pile::Stock { a.deal.turn() } else { let to = a.deal.best(p, i).unwrap(); a.deal.shift(p, i, to) };
             }
             a.secs = 154;
+            for t in &mut a.rows {
+                for _ in 0..if t.game.spider { 46 } else { 17 } {
+                    let Some((p, i, to)) = t.game.hint() else { break };
+                    if p == Spot::Stock { t.game.deal() } else { t.game.shift(p, i, to) };
+                }
+                t.secs = 212;
+            }
             a.field.open(a.field.cells.len() / 2, &mut dice());
             a.time = 48;
         }
@@ -446,25 +481,41 @@ impl Program for App {
             return vec![];
         }
         let n = |k, v: u32| (k, v.to_string());
-        vec![("partida", self.deal.write()), ("tres", (self.deal.three as u8).to_string()), n("tempo", self.secs), n("jogo", self.page as u32), n("vitorias", self.wins), n("melhor", self.best), n("nivel", self.level as u32), n("m0", self.bests[0]), n("m1", self.bests[1]), n("m2", self.bests[2])]
+        vec![("partida", self.deal.write()), ("tres", (self.deal.three as u8).to_string()), n("tempo", self.secs), n("pagina", self.page as u32), n("vitorias", self.wins), n("melhor", self.best), n("nivel", self.level as u32), n("m0", self.bests[0]), n("m1", self.bests[1]), n("m2", self.bests[2]), ("naipes", self.rows[1].game.suits.to_string()), ("f_partida", self.rows[0].game.write()), n("f_tempo", self.rows[0].secs), n("f_vitorias", self.rows[0].wins), n("f_melhor", self.rows[0].best), ("s_partida", self.rows[1].game.write()), n("s_tempo", self.rows[1].secs), n("s_vitorias", self.rows[1].wins), n("s_melhor", self.rows[1].best)]
     }
     fn placed(&mut self, d: &mut Desk<Self>, fresh: bool) -> Result<()> {
         if fresh {
             self.stage = stage(d)?;
+            for t in &mut self.rows {
+                t.stage = table::stage(d, if t.game.spider { 104 } else { 52 })?;
+            }
         }
         self.hand = None;
         // Outro tema muda a cor do verso.
         self.stage.shown.fill(None);
+        for (i, t) in self.rows.iter_mut().enumerate() {
+            t.placed(d, self.page == i + 1)?;
+        }
         self.settle(d, false, false)
     }
     fn draw(&mut self, p: &mut Painter, ui: &mut Ui<Act>) {
         let b = ui.bar;
-        let r = rect(b.x + 10.0, b.cy() - 18.0, 230.0f32.min(b.w - 10.0), 36.0);
-        ui.choice(p, r, &[(tr!("Paciência"), Act::Page(0)), (tr!("Campo minado"), Act::Page(1))], self.page);
-        if self.page == 0 { self.draw_cards(p, ui) } else { self.draw_mines(p, ui) }
+        let r = rect(b.x + 10.0, b.cy() - 18.0, 430.0f32.min(b.w - 10.0), 36.0);
+        ui.choice(p, r, &[(tr!("Paciência"), Act::Page(0)), ("FreeCell", Act::Page(1)), ("Spider", Act::Page(2)), (tr!("Campo minado"), Act::Page(3))], self.page);
+        match self.page {
+            0 => self.draw_cards(p, ui),
+            MINES => self.draw_mines(p, ui),
+            n => self.rows[n - 1].draw(p, ui),
+        }
     }
     fn drag(&mut self, d: &mut Desk<Self>, a: Act, at: At, end: bool) -> Result<()> {
-        if a != Act::Table || self.climb {
+        if a != Act::Table {
+            return Ok(());
+        }
+        if let Some(t) = self.table() {
+            return t.drag(d, at, end);
+        }
+        if self.climb {
             return Ok(());
         }
         let (cw, _) = sizes(d.size);
@@ -533,13 +584,35 @@ impl Program for App {
                 self.settle(d, false, false)?;
             }
             Act::New => {
-                if self.page == 0 && self.deal.moves > 4 && !self.deal.won() {
+                let begun = match self.page {
+                    0 => self.deal.moves > 4 && !self.deal.won(),
+                    MINES => false,
+                    n => self.rows[n - 1].game.moves > 4 && !self.rows[n - 1].game.won(),
+                };
+                if begun {
                     return d.ask(tr!("Começar outra?"), tr!("A partida de agora se perde."), vec![Reply { text: tr!("Começar"), tone: Tone::Accent, act: Some(Act::Fresh) }, Reply { text: tr!("Continuar"), tone: Tone::Plain, act: None }]);
                 }
                 return self.act(d, Act::Fresh);
             }
             Act::Fresh if self.page == 0 => return self.deal(d),
+            Act::Fresh if self.page != MINES => return self.rows[self.page - 1].deal(d),
+            Act::Suits(n) | Act::SuitsNow(n) => {
+                let t = &mut self.rows[1];
+                if t.game.suits == n {
+                    return Ok(());
+                }
+                if matches!(a, Act::Suits(_)) && t.game.moves > 4 && !t.game.won() {
+                    return d.ask(tr!("Começar outra?"), tr!("A partida de agora se perde."), vec![Reply { text: tr!("Começar"), tone: Tone::Accent, act: Some(Act::SuitsNow(n)) }, Reply { text: tr!("Continuar"), tone: Tone::Plain, act: None }]);
+                }
+                t.game.suits = n;
+                return t.deal(d);
+            }
             Act::Fresh => (self.field, self.time, self.at) = (Field::new(self.level), 0, None),
+            Act::Undo if self.page != 0 => {
+                if let Some(t) = self.table() {
+                    t.undo(d)?;
+                }
+            }
             Act::Undo => {
                 if let Some(mut g) = self.past.pop().filter(|_| !self.climb) {
                     // Voltar também é uma jogada: o número só cresce.
@@ -547,6 +620,11 @@ impl Program for App {
                     self.deal = g;
                     self.hint.clear();
                     self.settle(d, true, false)?;
+                }
+            }
+            Act::Hint if self.page != 0 => {
+                if let Some(t) = self.table() {
+                    t.show_hint(d)?;
                 }
             }
             Act::Hint => {
@@ -565,7 +643,10 @@ impl Program for App {
             }
             Act::Three(on) => self.deal.three = on,
             Act::Finish => {
-                self.climb = true;
+                match self.table() {
+                    Some(t) => t.climb = true,
+                    None => self.climb = true,
+                }
                 d.timer(CLIMB, 90);
             }
             Act::Level(n) => {
@@ -589,20 +670,26 @@ impl Program for App {
                 }
                 let t = match self.page {
                     0 if self.deal.moves > 0 && !self.deal.won() => &mut self.secs,
-                    1 if self.field.state == State::Playing => &mut self.time,
+                    MINES if self.field.state == State::Playing => &mut self.time,
+                    n @ 1..MINES if self.rows[n - 1].game.moves > 0 && !self.rows[n - 1].game.won() => &mut self.rows[n - 1].secs,
                     _ => return Ok(()),
                 };
                 *t += 1;
                 d.paint();
             }
             Ev::Timer(CLIMB) => {
-                if !self.play(d, Deal::finish)? {
+                if let Some(t) = self.table().filter(|t| t.climb) {
+                    if !t.play(d, Game::finish)? {
+                        t.climb = false;
+                        d.stop(CLIMB);
+                    }
+                } else if !self.climb || !self.play(d, Deal::finish)? {
                     self.climb = false;
                     d.stop(CLIMB);
                 }
             }
             Ev::Active(on) => self.active = on,
-            Ev::Right(x, y) if self.page == 1 => {
+            Ev::Right(x, y) if self.page == MINES => {
                 if let Some(i) = self.cell(d.size, (x as f32 / d.k, y as f32 / d.k)) {
                     self.at = None;
                     self.field.flag(i);
@@ -612,18 +699,41 @@ impl Program for App {
             Ev::Key(k) => {
                 let k = VIRTUAL_KEY(k);
                 let ctrl = win::held(VK_CONTROL);
+                let lit = self.at.is_some() || !self.hint.is_empty() || self.rows.iter().any(|t| !t.hint.is_empty());
                 let to = match k {
-                    VK_ESCAPE if self.at.is_some() || !self.hint.is_empty() => {
+                    VK_ESCAPE if lit => {
                         (self.at, self.hint) = (None, vec![]);
+                        self.rows.iter_mut().for_each(|t| t.hint.clear());
                         self.settle(d, true, false)?;
                         d.paint();
                         return Ok(());
                     }
-                    VK_TAB if ctrl => Act::Page(1 - self.page),
+                    VK_TAB if ctrl => Act::Page((self.page + if win::held(VK_SHIFT) { 3 } else { 1 }) % 4),
                     VK_F2 => Act::New,
                     VK_N if ctrl => Act::New,
-                    VK_Z if ctrl && self.page == 0 => Act::Undo,
-                    VK_H if self.page == 0 => Act::Hint,
+                    VK_Z if ctrl && self.page != MINES => Act::Undo,
+                    VK_H if self.page != MINES => Act::Hint,
+                    VK_SPACE if self.page == 2 && !self.rows[1].game.won() => {
+                        self.rows[1].stock(d)?;
+                        return Ok(());
+                    }
+                    VK_RETURN if self.page == 1 || self.page == 2 => {
+                        let t = &mut self.rows[self.page - 1];
+                        if t.game.won() {
+                            Act::Fresh
+                        } else if t.climb {
+                            return Ok(());
+                        } else if t.game.open() {
+                            Act::Finish
+                        } else if !cfg!(debug_assertions) {
+                            Act::Hint
+                        } else {
+                            if let Some((p, i, to)) = t.game.hint() {
+                                t.play(d, |g| if p == Spot::Stock { g.deal() } else { g.shift(p, i, to) })?;
+                            }
+                            return Ok(());
+                        }
+                    }
                     VK_SPACE if self.page == 0 && !self.climb && !self.deal.won() => {
                         self.play(d, Deal::turn)?;
                         return Ok(());
@@ -643,7 +753,7 @@ impl Program for App {
                             return Ok(());
                         }
                     }
-                    VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if self.page == 1 => {
+                    VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN if self.page == MINES => {
                         let f = &self.field;
                         self.at = Some(match self.at {
                             None => f.w * (f.h / 2) + f.w / 2,
@@ -656,7 +766,7 @@ impl Program for App {
                         d.paint();
                         return Ok(());
                     }
-                    VK_RETURN | VK_SPACE if self.page == 1 => {
+                    VK_RETURN | VK_SPACE if self.page == MINES => {
                         match self.at {
                             _ if self.field.over() => return self.act(d, Act::Fresh),
                             Some(i) if k == VK_SPACE => self.field.flag(i),
