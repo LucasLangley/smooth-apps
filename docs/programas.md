@@ -171,7 +171,7 @@ Os ajustes do Windows em treze páginas. Digitar já procura. O que não é feit
 | Privacidade | quem pode usar câmera, microfone, localização, contatos, pastas e mais, com a última vez que cada programa usou |
 | Data e região | fuso, hora pela internet ou à mão, país, formatos e teclados |
 | Acessibilidade | teclas de aderência, filtragem e alternância, os atalhos que as ligam, cursor de texto, alto contraste, nitidez das letras (ClearType) e barras de rolagem |
-| Sistema | nome do computador, discos, a limpeza automática (temporários, Lixeira e Downloads), quanto do disco serve de memória, encaixe das janelas, arquivos, a pausa das atualizações, o horário em que o Windows não reinicia sozinho e pontos de restauração |
+| Sistema | nome do computador, discos, a limpeza automática (temporários, Lixeira e Downloads), quanto do disco serve de memória, reiniciar nas opções avançadas, encaixe das janelas, arquivos, a pausa das atualizações, o horário em que o Windows não reinicia sozinho e pontos de restauração |
 
 Mudar resolução, orientação ou o uso de várias telas pede confirmação e volta sozinho em 15 segundos. O brilho só aparece em monitores que aceitam ajuste pelo cabo. DNS, endereço fixo, nome do computador, a hora, o horário sem reinício, a pausa das atualizações, criar um ponto de restauração e o que abre para todos os usuários pedem a permissão do Windows. As VPNs são as mesmas que o Windows mostra: IKEv2, SSTP e L2TP com chave, com usuário e senha, que o Windows guarda cifrada se você quiser. As que usam certificado ou cartão continuam na tela do Windows. Os programas que não vieram da Microsoft Store têm uma permissão só, para todos juntos: é assim que o Windows faz. Desinstalar um programa comum abre o desinstalador dele. Dos pacotes de ponteiros só se copiam os desenhos: nada que venha neles é executado. Guardar um tema copia junto o papel de parede e os ponteiros, para ele continuar igual se os originais sumirem; de um tema de fora só se usam arquivos deste computador, nunca da rede.
 
@@ -760,6 +760,23 @@ O horário do sol é calculado no computador, sem internet, para uma das cidades
 - A cor vale para todas as telas de uma vez.
 - Com uma lupa aberta (a do Windows ou o Smooth Lens), a cor sai, porque o Windows só aceita um filtro de cada vez. Ela volta sozinha em até 20 segundos depois que a lupa fecha.
 - Deixe a luz noturna do Windows desligada: as duas se somam.
+
+## Smooth Guard
+
+A janela da Segurança do Windows. Diz se o computador está protegido e, se não estiver, o que falta: antivírus, firewall, pedido de permissão, integridade da memória, inicialização segura, chip de segurança e disco cifrado.
+
+O antivírus continua sendo o do Windows. O Smooth Guard pede a ele para procurar vírus (rápido, no computador todo ou numa pasta), para a procura quando você quiser e baixa a lista nova. No Smooth Files, há **Procurar vírus** no botão direito; também dá para soltar um arquivo na janela. O Windows não informa quanto falta, por isso aparece só o tempo.
+
+Em **O que já foi encontrado** estão as ameaças que o antivírus achou, o que ele fez com cada uma e o arquivo. Restaurar ou apagar da quarentena abre a tela do Windows.
+
+Ele liga o firewall, e mais nada: não há aqui como desligar proteção nenhuma, e as outras se ligam na tela do Windows, que o botão abre. Com outro antivírus instalado, a procura fica com ele.
+
+| Tecla | O que faz |
+|---|---|
+| Enter | verificação rápida |
+| Ctrl+O | verificar uma pasta |
+| F5 | ler tudo de novo |
+| Esc | parar a verificação, ou fechar |
 
 ## Smooth Monitor
 

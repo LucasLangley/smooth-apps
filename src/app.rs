@@ -207,6 +207,8 @@ pub enum Do {
     Paste,
     CopyPath,
     Rename,
+    /// Procurar vírus aqui.
+    Guard,
     Clip,
     Resize,
     Compare,
@@ -2192,6 +2194,11 @@ impl App {
                     let _ = std::process::Command::new(x).args(v).spawn();
                 }
             }
+            Do::Guard => {
+                if let Some(p) = v.first() {
+                    ops::open_in("Guard", p);
+                }
+            }
             Do::Resize => {
                 // Muitos caminhos não cabem na linha de comando: vão pela entrada.
                 use std::io::Write;
@@ -2378,6 +2385,7 @@ impl App {
                 item('\u{E7F4}', tr!("Usar como papel de parede"), "", Do::Wall),
                 item('\u{E89A}', tr!("Comparar"), "", Do::Compare),
                 item('\u{E8EA}', tr!("Enviar para o celular"), "", Do::Send),
+                item('\u{EA18}', tr!("Procurar vírus"), "", Do::Guard),
                 item('\u{E946}', tr!("Propriedades"), "Alt+Enter", Do::Properties),
                 item('\u{E712}', tr!("Mais opções do Windows"), "", Do::More),
             ]);
@@ -2386,6 +2394,9 @@ impl App {
         // Pastas não vão pelo Wi-Fi, e sem o programa não há para onde mandar.
         if ops::sibling("Send").is_none() || self.subject.len() > 50 || !self.subject.iter().all(|p| p.is_file()) {
             rows.retain(|r| !matches!(r, Row::Item(i) if i.act == Do::Send));
+        }
+        if ops::sibling("Guard").is_none() || self.subject.len() != 1 {
+            rows.retain(|r| !matches!(r, Row::Item(i) if i.act == Do::Guard));
         }
         if ops::sibling("Terminal").is_none() {
             rows.retain(|r| !matches!(r, Row::Item(i) if i.act == Do::Terminal));

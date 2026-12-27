@@ -273,6 +273,9 @@ enum Trial {
 enum Act {
     /// A imagem da tela de bloqueio.
     Lock,
+    /// Reiniciar nas opções avançadas: perguntar, e fazer.
+    Rescue,
+    RescueNow,
     Page(Page),
     Search,
     Clear,
@@ -1296,6 +1299,7 @@ impl Sets {
                 v.push(line(' ', tr!("Até as"), tr!("No máximo 18 horas depois"), Ctl::Pick(oclock(self.hours.1), Act::Drop(What::Till))));
                 v.push(line('\u{E81C}', tr!("Ponto de restauração"), tr!("Guarda como o Windows está agora; seus arquivos não entram"), Ctl::Button(tr!("Criar"), Act::Point)));
                 v.push(line(' ', tr!("Voltar a um ponto"), tr!("Desfaz programas e drivers instalados depois dele"), Ctl::Button(tr!("Escolher"), Act::Return)));
+                v.push(line('\u{E90F}', tr!("Reiniciar nas opções avançadas"), tr!("Modo de segurança, reparo e a tela da placa-mãe"), Ctl::Button(tr!("Reiniciar…"), Act::Rescue)));
                 v.push(Piece::Head(tr!("Janelas lado a lado").into()));
                 v.push(self.flip('\u{E7C4}', tr!("Encaixar nas bordas"), tr!("Arrastar a janela até a borda, ou Win+setas"), Flag::Snap));
                 if self.on(Flag::Snap) {
@@ -1303,7 +1307,7 @@ impl Sets {
                     v.push(self.flip(' ', tr!("Modelos no botão de maximizar"), tr!("Ao parar o ponteiro em cima dele, ou Win+Z"), Flag::SnapMenu));
                     v.push(self.flip(' ', tr!("Modelos no alto da tela"), tr!("Ao arrastar uma janela para cima"), Flag::SnapBar));
                 }
-                v.push(self.flip('\u{E9E5}', tr!("Sacudir para esconder as outras"), tr!("Segurando a janela pelo título"), Flag::Shake));
+                v.push(self.flip('\u{E7C2}', tr!("Sacudir para esconder as outras"), tr!("Segurando a janela pelo título"), Flag::Shake));
                 v.push(Piece::Head(tr!("Arquivos e jogos").into()));
                 v.push(self.flip('\u{E8A5}', tr!("Mostrar a extensão dos arquivos"), tr!("Como .txt e .jpg, no Explorador"), Flag::Extensions));
                 v.push(self.flip('\u{E7B3}', tr!("Mostrar arquivos ocultos"), tr!("No Explorador"), Flag::Hidden));
@@ -2256,6 +2260,13 @@ impl Program for Sets {
                     self.forget(Group::Ink);
                 }
                 self.regrip(d, r.map(|_| ()));
+                Ok(())
+            }
+            Act::Rescue => d.ask(tr!("Reiniciar agora?"), tr!("O computador reinicia e mostra as opções do Windows antes de abrir. Salve o que estiver aberto."), vec![Reply { text: tr!("Cancelar"), tone: Tone::Accent, act: None }, Reply { text: tr!("Reiniciar"), tone: Tone::Red, act: Some(Act::RescueNow) }]),
+            Act::RescueNow => {
+                if let Err(e) = more::rescue() {
+                    d.say(e.message());
+                }
                 Ok(())
             }
             Act::Point => {

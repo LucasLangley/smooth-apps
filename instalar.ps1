@@ -67,6 +67,7 @@ $apps = @(
     @{ Name = 'Smooth Steps'; About = (Say 'Gravador de passos' 'Steps recorder'); Types = 'passos' }
     @{ Name = 'Smooth Monitor'; About = (Say 'Monitor do computador' 'Computer monitor') }
     @{ Name = 'Smooth Night'; About = (Say 'Luz noturna' 'Night light') }
+    @{ Name = 'Smooth Guard'; About = (Say 'Segurança e vírus' 'Security and viruses') }
     @{ Name = 'Smooth Fonts'; About = (Say 'Fontes e mapa de caracteres' 'Fonts and character map'); Types = 'ttf otf ttc' }
     @{ Name = 'Smooth Backup'; About = (Say 'Cópias das pastas, com versões' 'Folder backups, with versions') }
     @{ Name = 'Smooth Scan'; About = (Say 'Digitaliza papéis e fotos' 'Scans papers and photos') }
@@ -274,7 +275,7 @@ $open = @(Get-Process -Name 'Smooth *' -ErrorAction SilentlyContinue | Where-Obj
 if ($open -and $Atualizar) { throw "$(Say 'Ainda estão abertos' 'Still open'): $((($open | ForEach-Object Name) | Sort-Object -Unique) -join ', ')" }
 if ($open) {
     Write-Host "$(Say 'Feche antes' 'Close first'): $((($open | ForEach-Object Name) | Sort-Object -Unique) -join ', ')"
-    foreach ($n in 'Smooth Zones', 'Smooth Remap') { if ($open | Where-Object Name -eq $n) { Write-Host (Say "O $n sai pelo botão direito no ícone dele, perto do relógio." "$n quits from the right-click menu of its icon, near the clock.") } }
+    foreach ($n in 'Smooth Zones', 'Smooth Remap', 'Smooth Night') { if ($open | Where-Object Name -eq $n) { Write-Host (Say "O $n sai pelo botão direito no ícone dele, perto do relógio." "$n quits from the right-click menu of its icon, near the clock.") } }
     if ($open | Where-Object Name -eq 'Smooth Desk') { Write-Host (Say 'O Smooth Desk sai pelo botão direito num espaço vazio da área de trabalho, em "Voltar para a área do Windows".' 'Smooth Desk quits from the right-click menu on an empty spot of the desktop, "Back to the Windows desktop".') }
     exit 1
 }

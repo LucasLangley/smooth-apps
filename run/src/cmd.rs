@@ -17,7 +17,7 @@ macro_rules! n {
         || tr!($s)
     };
 }
-pub const TOOLS: [Tool; 47] = [
+pub const TOOLS: [Tool; 48] = [
     (n!("Prompt de Comando"), "cmd", '\u{E756}'),
     (n!("PowerShell"), "powershell", '\u{E756}'),
     (n!("Bloco de notas"), "notepad", '\u{E70F}'),
@@ -35,6 +35,7 @@ pub const TOOLS: [Tool; 47] = [
     (n!("Gerenciamento do Computador"), "compmgmt.msc", '\u{E912}'),
     (n!("Agendador de Tarefas"), "taskschd.msc", '\u{E787}'),
     (n!("Firewall avançado"), "wf.msc", '\u{EA18}'),
+    (n!("Segurança do Windows"), "windowsdefender:", '\u{EA18}'),
     (n!("Certificados"), "certmgr.msc", '\u{EB95}'),
     (n!("Políticas do computador"), "gpedit.msc", '\u{E8D7}'),
     (n!("Painel de Controle"), "control", '\u{E713}'),
@@ -67,7 +68,7 @@ pub const TOOLS: [Tool; 47] = [
     (n!("Lixeira"), "shell:recyclebinfolder", '\u{E74D}'),
 ];
 /// O nosso que faz o mesmo que o do Windows, e com que pedido abre.
-const OURS: [(&str, &str, &str); 54] = [
+const OURS: [(&str, &str, &str); 57] = [
     ("notepad", "Notes", ""),
     ("write", "Write", ""),
     ("wordpad", "Write", ""),
@@ -111,6 +112,9 @@ const OURS: [(&str, &str, &str); 54] = [
     ("desk.cpl", "Settings", "tela"),
     ("access.cpl", "Settings", "acessibilidade"),
     ("ms-settings:", "Settings", ""),
+    ("winver", "Settings", "sistema"),
+    ("windowsdefender:", "Guard", ""),
+    ("wscui.cpl", "Guard", ""),
     // O console do Windows continua a um `mmc` de distância: `mmc devmgmt.msc`.
     ("diskmgmt.msc", "Manage", "--discos"),
     ("devmgmt.msc", "Manage", "--aparelhos"),

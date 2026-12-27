@@ -378,6 +378,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-guard"
+version = "1.5.0"
+dependencies = [
+ "smooth-base",
+ "smooth-compose",
+ "smooth-shapes",
+ "windows",
+ "windows-core",
+ "winresource",
+]
+
+[[package]]
 name = "smooth-info"
 version = "1.5.0"
 dependencies = [

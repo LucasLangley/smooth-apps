@@ -390,7 +390,9 @@ pub fn open(p: &Path) -> bool {
         return true;
     }
     let wide: Vec<u16> = p.as_os_str().encode_wide().chain([0]).collect();
-    let dir: Vec<u16> = p.parent().unwrap_or(p).as_os_str().encode_wide().chain([0]).collect();
+    // Um endereço, como `windowsdefender://network`, não tem pasta.
+    let home = if p.is_absolute() { p.parent().unwrap_or(p) } else { Path::new("") };
+    let dir: Vec<u16> = home.as_os_str().encode_wide().chain([0]).collect();
     let r = unsafe { ShellExecuteW(None, PCWSTR::null(), PCWSTR(wide.as_ptr()), None, PCWSTR(dir.as_ptr()), windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL) };
     r.0 as usize > 32
 }

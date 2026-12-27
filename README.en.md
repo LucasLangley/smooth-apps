@@ -37,6 +37,7 @@ They speak Portuguese and English, following the language of Windows.
 | **Smooth Drives**: drive health, optimizing and checking | **Smooth Manage**: services, events, devices, tasks and more |
 | **Smooth Registry**: a Registry editor, with undo | **Smooth Steps**: records the steps of a task, with pictures |
 | **Smooth Monitor**: how busy each part is, minute by minute | **Smooth Night**: night light, on a schedule or with the sun |
+| **Smooth Guard**: Windows protections and virus scans | |
 
 ## Install
 

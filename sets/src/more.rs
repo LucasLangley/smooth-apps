@@ -415,6 +415,17 @@ fn set_swap(gb: u32) -> Result<()> {
     write(HKEY_LOCAL_MACHINE, MEMORY, "PagingFiles", REG_MULTI_SZ, &line.encode_utf16().chain([0, 0]).flat_map(u16::to_le_bytes).collect::<Vec<u8>>())
 }
 
+/// Reinicia na tela azul das opções avançadas. Os programas abertos ainda podem pedir para salvar.
+pub fn rescue() -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    if !REAL {
+        return Ok(());
+    }
+    let exe = std::path::PathBuf::from(std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into())).join("System32").join("shutdown.exe");
+    let r = std::process::Command::new(exe).args(["/r", "/o", "/t", "0"]).creation_flags(0x0800_0000).status();
+    if r.is_ok_and(|s| s.success()) { Ok(()) } else { Err(E_FAIL.into()) }
+}
+
 // A tela de bloqueio.
 
 /// Muda só a imagem; a tela continua sendo a do Windows.
