@@ -21,21 +21,21 @@ pub(crate) fn fill(r: &mut dyn Read, b: &mut [u8]) -> Result<usize> {
 }
 
 /// O decodificador de intervalos: de onde saem os bits.
-struct Range {
+pub(crate) struct Range {
     buf: Vec<u8>,
     at: usize,
     src: Option<Src>,
-    range: u32,
-    code: u32,
+    pub range: u32,
+    pub code: u32,
     /// Pediu mais do que havia.
-    dry: bool,
-    oops: Option<std::io::Error>,
+    pub dry: bool,
+    pub oops: Option<std::io::Error>,
 }
 impl Range {
-    fn new(src: Option<Src>) -> Range {
+    pub fn new(src: Option<Src>) -> Range {
         Range { buf: vec![], at: 0, src, range: 0, code: 0, dry: false, oops: None }
     }
-    fn byte(&mut self) -> u8 {
+    pub fn byte(&mut self) -> u8 {
         if self.at == self.buf.len() {
             if let Some(s) = &mut self.src {
                 self.buf.resize(1 << 16, 0);
@@ -54,7 +54,7 @@ impl Range {
         self.at += 1;
         self.buf[self.at - 1]
     }
-    fn start(&mut self) -> Result<()> {
+    pub fn start(&mut self) -> Result<()> {
         let first = self.byte();
         self.range = u32::MAX;
         self.code = (0..4).fold(0, |c, _| c << 8 | self.byte() as u32);

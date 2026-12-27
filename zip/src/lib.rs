@@ -1,10 +1,12 @@
 //! Arquivos .zip: ver o que há dentro, tirar para fora e fazer novos. E 7z, rar e tar, só para ler.
+mod blake;
 mod chain;
 pub mod deflate;
 pub mod inflate;
 mod lock;
 mod lzma;
 mod other;
+mod ppmd;
 mod rar;
 mod read;
 mod seven;

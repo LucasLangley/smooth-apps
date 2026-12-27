@@ -1,5 +1,6 @@
 //! Rar com senha, no formato de 2013 para cá (rar5). Aqui só se tira a cifra: a cópia aberta do
 //! arquivo é montada na hora, aos pedaços, e quem a lê é o leitor do Windows.
+use crate::blake::Blake;
 use crate::chain::{missing, Chain};
 use crate::crc;
 use crate::lock::{wrong, Cbc};
@@ -52,8 +53,9 @@ impl Lock {
 #[derive(Clone)]
 struct Piece {
     lock: Option<Lock>,
-    /// A soma dos dados, e se ela também depende da senha.
+    /// As somas dos dados, a que houver, e se elas também dependem da senha.
     crc: Option<u32>,
+    blake: Option<[u8; 32]>,
     salted: bool,
 }
 #[derive(Clone)]
@@ -359,10 +361,15 @@ impl Book {
         let (left, salted) = sort(extra)?;
         let salted = salted.is_some_and(|l| l.2);
         let lock = sort(first)?.1.map(|l| (l.0, l.1));
-        let (mut o, mut x) = (vec![], vec![]);
+        let (mut o, mut x, mut blake) = (vec![], vec![], None);
         for (kind, r) in left {
-            // A outra soma também foi temperada com a senha: quem lê a acharia errada.
-            if kind != 2 || lock.is_none() {
+            // Temperada com a senha, o leitor a acharia errada; e sem compactação ele nem a olha.
+            if kind == 2 {
+                let mut t = Text(r);
+                if (t.num()?, t.num()?) == (2, 0) {
+                    blake = Some(t.cut(32)?.try_into().unwrap());
+                }
+            } else {
                 put(&mut x, r.len() as u64);
                 x.extend_from_slice(r);
             }
@@ -388,7 +395,7 @@ impl Book {
         if give > 0 {
             self.parts.push(Part::Data { segs, size: there, give, lock: lock.clone() });
         }
-        self.pieces.push(Piece { lock: lock.map(|l| l.0), crc: sum, salted });
+        self.pieces.push(Piece { lock: lock.map(|l| l.0), crc: sum, blake, salted });
         Ok(())
     }
     fn view(&self, p: &Path, key: Option<&str>) -> Result<Box<View>> {
@@ -398,7 +405,7 @@ impl Book {
     pub fn proves(&self) -> bool {
         self.pieces.iter().filter_map(|p| p.lock.as_ref()).all(|l| l.check.is_some())
     }
-    /// Como `other::walk`. Um rar feito com BLAKE2 no lugar do CRC sai sem essa última conferência.
+    /// Como `other::walk`.
     pub fn walk(&self, p: &Path, key: Option<&str>, items: &[&Item], each: &mut dyn FnMut(&Item, Pour) -> Result<()>) -> Result<()> {
         let mut known: Vec<(Lock, Keys)> = vec![];
         crate::other::walk_of(&Reel::over(self.view(p, key)?)?, items, &mut |i, pour| {
@@ -410,18 +417,25 @@ impl Book {
                         known.push((l.clone(), l.keys(key)?));
                     }
                 }
-                let mut sum = 0;
+                let (mut c, mut long) = (0, piece.blake.map(|_| Blake::new()));
                 pour(&mut |b| {
-                    sum = crc(sum, b);
+                    c = crc(c, b);
+                    if let Some(l) = &mut long {
+                        l.add(b);
+                    }
                     out(b)
                 })?;
-                let mut c = sum;
+                let mut long = long.map(Blake::end);
                 if let Some((_, k)) = known.iter().find(|k| piece.salted && Some(&k.0) == piece.lock.as_ref()) {
-                    let mut h = [0; 32];
-                    unsafe { BCryptHash(BCRYPT_HMAC_SHA256_ALG_HANDLE, Some(&k.sum), &sum.to_le_bytes(), &mut h) }.ok().map_err(|_| Error::other("o Windows não conferiu os dados"))?;
-                    c = h.chunks_exact(4).fold(0, |c, b| c ^ u32::from_le_bytes(b.try_into().unwrap()));
+                    let salt = |v: &[u8]| -> Result<[u8; 32]> {
+                        let mut h = [0; 32];
+                        unsafe { BCryptHash(BCRYPT_HMAC_SHA256_ALG_HANDLE, Some(&k.sum), v, &mut h) }.ok().map_err(|_| Error::other("o Windows não conferiu os dados"))?;
+                        Ok(h)
+                    };
+                    long = long.map(|l| salt(&l)).transpose()?;
+                    c = salt(&c.to_le_bytes())?.chunks_exact(4).fold(0, |c, b| c ^ u32::from_le_bytes(b.try_into().unwrap()));
                 }
-                if piece.crc.is_some_and(|x| x != c) { Err(bad("os dados estão estragados")) } else { Ok(()) }
+                if piece.crc.is_some_and(|x| x != c) || piece.blake != long { Err(bad("os dados estão estragados")) } else { Ok(()) }
             })
         })
     }
@@ -722,8 +736,8 @@ mod tests {
         std::fs::write(d.join("Coisas/grande.bin"), "de novo e de novo, ".repeat(900)).unwrap();
         std::fs::remove_file(d.join("Coisas/prog.exe")).unwrap();
         let (mut x, mut silent) = (7u32, 0);
-        for (k, how) in ["-pa", "-hpa", "-m0", "-m3"].iter().enumerate() {
-            let good = std::fs::read(make(&d, &[how], &format!("{k}.rar"))).unwrap();
+        for (k, how) in [&["-pa"][..], &["-hpa"], &["-m0"], &["-m3"], &["-m0", "-htb"], &["-m0", "-htb", "-pa"]].iter().enumerate() {
+            let good = std::fs::read(make(&d, how, &format!("{k}.rar"))).unwrap();
             let z = d.join("x.rar");
             for turn in 0..250 {
                 x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
