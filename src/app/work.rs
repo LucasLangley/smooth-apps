@@ -85,7 +85,8 @@ fn unpack(zip: &Path, v: &[PathBuf], to: &Path, whole: bool, tick: &mut impl FnM
     let place = || -> std::io::Result<Vec<PathBuf>> {
         let kids: Vec<PathBuf> = std::fs::read_dir(&nest)?.flatten().map(|d| d.path()).collect();
         let to = if whole && kids.len() > 1 {
-            let d = ops::free(to, &zip.file_stem().unwrap_or_default().to_string_lossy(), "");
+            let name = zip.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            let d = ops::free(to, name.strip_suffix(".tar").unwrap_or(&name), "");
             std::fs::create_dir(&d)?;
             Some(d)
         } else {
@@ -111,11 +112,11 @@ fn unpack(zip: &Path, v: &[PathBuf], to: &Path, whole: bool, tick: &mut impl FnM
 }
 fn why(e: &IoError) -> &'static str {
     match e.kind() {
-        ErrorKind::PermissionDenied if e.to_string().contains("senha") => "Este zip tem senha, e ainda não sei abrir esses",
+        ErrorKind::PermissionDenied if e.to_string().contains("senha") => "Este arquivo tem senha, e ainda não sei abrir esses",
         ErrorKind::PermissionDenied => "O Windows não deixa gravar aqui",
-        ErrorKind::Unsupported => "Este zip usa uma compactação que eu não conheço",
+        ErrorKind::Unsupported => "Este arquivo usa uma compactação que o Windows não conhece",
         ErrorKind::StorageFull => "Não há espaço no disco",
-        ErrorKind::InvalidData | ErrorKind::UnexpectedEof => "Parte do zip está estragada",
+        ErrorKind::InvalidData | ErrorKind::UnexpectedEof => "Parte do arquivo está estragada",
         _ => "Não consegui terminar",
     }
 }
@@ -208,14 +209,14 @@ impl App {
                     self.again();
                 } else if f.trouble.is_none() {
                     let n = f.made[0].file_name().unwrap_or_default().to_string_lossy().into_owned();
-                    self.say(&if f.made.len() == 1 { format!("“{n}” está ao lado do zip") } else { format!("{} itens estão ao lado do zip", f.made.len()) });
+                    self.say(&if f.made.len() == 1 { format!("“{n}” está ao lado do arquivo compactado") } else { format!("{} itens estão ao lado do arquivo compactado", f.made.len()) });
                 }
             }
             Then::Hold => {
                 let n = f.made.len();
                 self.copy(f.made, false)?;
                 if f.trouble.is_none() && self.note.is_none() {
-                    self.say(if n == 1 { "Copiado do zip" } else { "Copiados do zip" });
+                    self.say(if n == 1 { "Copiado" } else { "Copiados" });
                 }
             }
             Then::Launch => f.made.into_iter().take(15).for_each(launch),

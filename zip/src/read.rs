@@ -26,18 +26,21 @@ pub struct Item {
     pub time: u64,
     pub crc: u32,
     pub shut: Option<Why>,
-    method: u16,
-    at: u64,
+    pub(crate) method: u16,
+    /// Onde começa, num zip; que número é, nos outros.
+    pub(crate) at: u64,
 }
 pub struct Archive {
     pub path: PathBuf,
     pub items: Vec<Item>,
     delta: i64,
+    /// Não é zip: quem lê é o Windows.
+    other: bool,
     /// De onde o zip veio, quando veio da internet. O que sai dele leva a mesma marca.
     mark: Option<Vec<u8>>,
 }
 
-fn bad(s: &str) -> Error {
+pub(crate) fn bad(s: &str) -> Error {
     Error::new(ErrorKind::InvalidData, s.to_string())
 }
 fn u16at(b: &[u8], i: usize) -> u16 {
@@ -49,6 +52,16 @@ fn u32at(b: &[u8], i: usize) -> u32 {
 fn u64at(b: &[u8], i: usize) -> u64 {
     u64::from_le_bytes(b[i..i + 8].try_into().unwrap())
 }
+
+/// Pelo nome, um arquivo com outros dentro que sabemos abrir.
+pub fn known(p: &Path) -> bool {
+    let n = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    let Some((stem, ext)) = n.rsplit_once('.') else { return false };
+    ["zip", "7z", "rar", "tar", "tgz", "tbz2", "txz", "tzst", "cab"].contains(&ext) || ["gz", "bz2", "xz", "zst"].contains(&ext) && stem.ends_with(".tar")
+}
+/// Ler o índice de um tar.gz é ler o arquivo inteiro: o último visto fica guardado.
+type Seen = (PathBuf, u64, Option<std::time::SystemTime>, Vec<Item>);
+static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
 
 /// Um nome que cai dentro da pasta de destino, e em nenhum outro lugar. `None` não se aproveita.
 pub fn safe(name: &str) -> Option<String> {
@@ -68,6 +81,10 @@ pub fn safe(name: &str) -> Option<String> {
         out.push(if dev { format!("_{p}") } else { p.to_string() });
     }
     (!out.is_empty()).then(|| out.join("/"))
+}
+/// De onde o arquivo veio, se veio da internet.
+fn mark(p: &Path) -> Option<Vec<u8>> {
+    std::fs::read(stream(p)).ok().filter(|m| m.len() < 4096)
 }
 fn stream(p: &Path) -> PathBuf {
     let mut s = p.as_os_str().to_owned();
@@ -111,7 +128,21 @@ fn dos(date: u16, time: u16) -> u64 {
 impl Archive {
     pub fn open(path: &Path) -> Result<Archive> {
         let mut f = File::open(path)?;
-        let all = f.metadata()?.len();
+        let meta = f.metadata()?;
+        let all = meta.len();
+        if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) && known(path) {
+            let key = |s: &Seen| s.0 == path && s.1 == all && s.2 == meta.modified().ok();
+            let seen = SEEN.lock().unwrap().as_ref().filter(|s| key(s)).map(|s| s.3.clone());
+            let items = match seen {
+                Some(v) => v,
+                None => {
+                    let v = crate::other::list(path)?;
+                    *SEEN.lock().unwrap() = Some((path.into(), all, meta.modified().ok(), v.clone()));
+                    v
+                }
+            };
+            return Ok(Archive { path: path.into(), items, delta: 0, other: true, mark: mark(path) });
+        }
         let tail = all.min(66_000);
         f.seek(SeekFrom::Start(all - tail))?;
         let mut b = vec![0; tail as usize];
@@ -179,8 +210,7 @@ impl Archive {
             }
             p += 46 + n + x + c;
         }
-        let mark = std::fs::read(stream(path)).ok().filter(|m| m.len() < 4096);
-        Ok(Archive { path: path.into(), items, delta, mark })
+        Ok(Archive { path: path.into(), items, delta, other: false, mark: mark(path) })
     }
     /// Escreve um item em `w`. `tick` recebe quantos bytes saíram e diz se continua.
     pub fn read(&self, i: &Item, w: &mut impl Write, tick: &mut impl FnMut(u64) -> bool) -> Result<()> {
@@ -188,6 +218,12 @@ impl Archive {
             Some(Why::Locked) => return Err(Error::new(ErrorKind::PermissionDenied, "tem senha")),
             Some(Why::Method) => return Err(Error::new(ErrorKind::Unsupported, "usa uma compactação que este programa não conhece")),
             None => {}
+        }
+        if self.other {
+            return crate::other::walk(&self.path, &[i], &mut |_, pour| pour(&mut |b| {
+                w.write_all(b)?;
+                if tick(b.len() as u64) { Ok(()) } else { Err(stopped()) }
+            }));
         }
         let mut f = File::open(&self.path)?;
         let at = i.at.checked_add_signed(self.delta).ok_or_else(|| bad("o zip está estragado"))?;
@@ -235,40 +271,58 @@ impl Archive {
     /// os outros; o primeiro erro volta no fim. Nada que já exista é trocado.
     pub fn extract<'a>(&self, v: impl Iterator<Item = &'a Item>, from: &str, to: &Path, tick: &mut impl FnMut(u64) -> bool) -> Result<()> {
         let mut first = None;
-        for i in v {
-            let rel = i.name.strip_prefix(from).unwrap_or(&i.name).trim_start_matches('/');
-            let p = rel.split('/').fold(to.to_path_buf(), |p, x| p.join(x));
-            let mut one = || -> Result<()> {
-                if i.dir {
-                    return std::fs::create_dir_all(&p);
-                }
-                if let Some(up) = p.parent() {
-                    std::fs::create_dir_all(up)?;
-                }
-                let f = File::options().write(true).create_new(true).open(&p)?;
-                let mut w = BufWriter::with_capacity(1 << 17, f);
-                let r = self.read(i, &mut w, tick).and_then(|_| w.flush());
-                if let (Ok(()), Some(m)) = (&r, &self.mark) {
-                    let _ = std::fs::write(stream(&p), m);
-                }
-                if r.is_ok() && i.time > 0 {
-                    let t = std::time::UNIX_EPOCH + std::time::Duration::from_nanos(i.time.saturating_sub(116_444_736_000_000_000).saturating_mul(100));
-                    let _ = w.get_ref().set_modified(t);
-                }
-                drop(w);
-                if r.is_err() {
-                    // Metade de um arquivo engana mais do que ajuda.
-                    let _ = std::fs::remove_file(&p);
-                }
-                r
-            };
-            match one() {
-                Err(e) if e.kind() == ErrorKind::Interrupted || e.kind() == ErrorKind::StorageFull => return Err(e),
-                Err(e) => first = first.or(Some(Error::new(e.kind(), format!("{}: {e}", i.name)))),
-                Ok(()) => {}
+        // Um que falhe não para os outros, a não ser que não adiante seguir.
+        let mut heard = |i: &Item, r: Result<()>| match r {
+            Err(e) if e.kind() == ErrorKind::Interrupted || e.kind() == ErrorKind::StorageFull => Err(e),
+            Err(e) => {
+                first.get_or_insert(Error::new(e.kind(), format!("{}: {e}", i.name)));
+                Ok(())
             }
+            Ok(()) => Ok(()),
+        };
+        if self.other {
+            let v: Vec<&Item> = v.collect();
+            crate::other::walk(&self.path, &v, &mut |i, pour| {
+                let r = self.one(i, from, to, &mut |w| pour(&mut |b| {
+                    w.write_all(b)?;
+                    if tick(b.len() as u64) { Ok(()) } else { Err(stopped()) }
+                }));
+                heard(i, r)
+            })?;
+            return first.map_or(Ok(()), Err);
+        }
+        for i in v {
+            let r = self.one(i, from, to, &mut |w| self.read(i, w, tick));
+            heard(i, r)?;
         }
         first.map_or(Ok(()), Err)
+    }
+    /// Põe um item no lugar dele, com a data e a marca de quem veio da internet.
+    fn one(&self, i: &Item, from: &str, to: &Path, fill: &mut dyn FnMut(&mut BufWriter<File>) -> Result<()>) -> Result<()> {
+        let rel = i.name.strip_prefix(from).unwrap_or(&i.name).trim_start_matches('/');
+        let p = rel.split('/').fold(to.to_path_buf(), |p, x| p.join(x));
+        if i.dir {
+            return std::fs::create_dir_all(&p);
+        }
+        if let Some(up) = p.parent() {
+            std::fs::create_dir_all(up)?;
+        }
+        let f = File::options().write(true).create_new(true).open(&p)?;
+        let mut w = BufWriter::with_capacity(1 << 17, f);
+        let r = fill(&mut w).and_then(|_| w.flush());
+        if let (Ok(()), Some(m)) = (&r, &self.mark) {
+            let _ = std::fs::write(stream(&p), m);
+        }
+        if r.is_ok() && i.time > 0 {
+            let t = std::time::UNIX_EPOCH + std::time::Duration::from_nanos(i.time.saturating_sub(116_444_736_000_000_000).saturating_mul(100));
+            let _ = w.get_ref().set_modified(t);
+        }
+        drop(w);
+        if r.is_err() {
+            // Metade de um arquivo engana mais do que ajuda.
+            let _ = std::fs::remove_file(&p);
+        }
+        r
     }
 }
 

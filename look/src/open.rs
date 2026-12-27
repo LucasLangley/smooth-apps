@@ -101,7 +101,7 @@ fn look(e: &Entry, room: (u32, u32), pdf: &mut Option<Sheets>) -> Thing {
             _ => plain("Não consegui ler este PDF"),
         };
     }
-    if x == "zip" {
+    if smooth_zip::known(&e.path) {
         if let Ok(a) = smooth_zip::Archive::open(&e.path) {
             let n = a.items.iter().filter(|i| !i.dir).count();
             return Thing::List(a.items.iter().filter(|i| !i.dir).take(MOST_ITEMS).map(|i| (i.name.replace('/', " › "), false, i.size)).collect(), n);

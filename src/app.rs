@@ -1054,7 +1054,7 @@ impl App {
         self.failed = r.as_ref().err().map(|e| match e.kind() {
             std::io::ErrorKind::PermissionDenied => "O Windows não deixa abrir esta pasta".into(),
             std::io::ErrorKind::NotFound => "Esta pasta não existe mais".into(),
-            std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof => "Este zip está estragado ou incompleto".into(),
+            std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof => "Este arquivo está estragado ou incompleto".into(),
             _ => "Não foi possível abrir esta pasta".to_string(),
         });
         self.all = r.unwrap_or_default();
@@ -1084,7 +1084,7 @@ impl App {
             let t = match &self.pick {
                 Some(p) if p.req.kind == smooth_ask::Kind::Folder => "Não há outra pasta aqui dentro",
                 Some(p) if !p.req.masks(p.at).is_empty() => "Nenhum arquivo deste tipo aqui",
-                _ if self.packed() => "Não há nada neste zip",
+                _ if self.packed() => "Não há nada aqui dentro",
                 _ => "Esta pasta está vazia",
             };
             return Some(('\u{E8B7}', t.into()));
@@ -1170,7 +1170,7 @@ impl App {
             self.unpack(vec![e.path], Then::Launch);
             return Ok(());
         }
-        if e.ext() == "zip" {
+        if smooth_zip::known(&e.path) {
             self.go(e.path, How::Dive(Some(at)), Trail::New, None);
             return Ok(());
         }
@@ -1890,7 +1890,7 @@ impl App {
         if v.iter().any(|p| files::zipped(p).is_some_and(|z| !z.1.is_empty())) || self.packed() && [Do::Paste, Do::NewFolder].contains(&d) {
             match d {
                 Do::Cut | Do::Paste | Do::Rename | Do::Recycle | Do::NewFolder | Do::Pack => {
-                    self.say("Dentro de um zip não dá para mudar nada; extraia primeiro");
+                    self.say("Aqui dentro não dá para mudar nada; extraia primeiro");
                     return Ok(());
                 }
                 Do::Copy => {
@@ -2050,7 +2050,7 @@ impl App {
             vec![
                 may(item('\u{E8E5}', "Abrir", "Enter", Do::Open), n <= 15),
                 Row::Line,
-                item('\u{E8B7}', "Extrair ao lado do zip", "", Do::Unpack),
+                item('\u{E8B7}', "Extrair para fora", "", Do::Unpack),
                 item('\u{E8C8}', "Copiar", "Ctrl+C", Do::Copy),
                 item('\u{E71B}', if n > 1 { "Copiar caminhos" } else { "Copiar caminho" }, "Ctrl+Shift+C", Do::CopyPath),
             ]
@@ -2062,7 +2062,7 @@ impl App {
             if dirs {
                 v.push(may(item('\u{E8A7}', "Abrir em nova aba", "", Do::OpenTab), n <= 15));
             }
-            let zip = n == 1 && !dirs && self.subject[0].extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+            let zip = n == 1 && !dirs && smooth_zip::known(&self.subject[0]);
             v.extend([
                 Row::Line,
                 if zip { item('\u{E8B7}', "Extrair aqui", "", Do::Unpack) } else { item('\u{F012}', "Compactar em zip", "", Do::Pack) },

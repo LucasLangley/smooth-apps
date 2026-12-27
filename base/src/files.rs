@@ -139,11 +139,10 @@ fn make(path: PathBuf, m: std::fs::Metadata) -> Option<Entry> {
     Some(Entry { name, alias, path, dir, size: m.file_size(), time: m.last_write_time(), cloud: a & AWAY != 0, packed: false })
 }
 
-/// Para um caminho que passa por dentro de um .zip: o arquivo e o resto do caminho, com "/".
+/// Para um caminho que passa por dentro de um .zip, .7z, .rar ou .tar: o arquivo e o resto do caminho, com "/".
 pub fn zipped(p: &Path) -> Option<(PathBuf, String)> {
-    let is = |a: &Path| a.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"));
     // Uma pasta também pode se chamar "algo.zip".
-    let z = p.ancestors().filter(|a| is(a)).find(|a| a.is_file())?;
+    let z = p.ancestors().filter(|a| smooth_zip::known(a)).find(|a| a.is_file())?;
     let rest: Vec<_> = p.strip_prefix(z).ok()?.components().map(|c| c.as_os_str().to_string_lossy()).collect();
     Some((z.into(), rest.join("/")))
 }
