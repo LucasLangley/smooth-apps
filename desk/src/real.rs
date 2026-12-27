@@ -63,19 +63,18 @@ fn list() -> Option<HWND> {
         None
     }
 }
-/// Mostra ou esconde os ícones do Windows. Devolve se algo mudou. Nos testes não faz nada.
-pub fn icons(on: bool) -> bool {
+/// Mostra ou esconde os ícones do Windows. Nos testes não faz nada.
+pub fn icons(on: bool) {
     if cfg!(debug_assertions) {
-        return false;
+        return;
     }
-    let Some(l) = list() else { return false };
+    let Some(l) = list() else { return };
     unsafe {
         if (GetWindowLongPtrW(l, GWL_STYLE) as u32 & WS_VISIBLE.0 != 0) == on {
-            return false;
+            return;
         }
         let _ = ShowWindowAsync(l, if on { SW_SHOWNA } else { SW_HIDE });
     }
-    true
 }
 /// Um segundo processo, minúsculo, só espera este acabar para devolver os ícones. Assim eles
 /// voltam mesmo que este trave ou seja encerrado à força.
@@ -95,7 +94,18 @@ pub fn wait_and_give_back(pid: u32) {
             let _ = CloseHandle(p);
         }
     }
-    icons(true);
+    give_back();
+}
+/// Devolve os ícones, a não ser que a pessoa já os deixasse escondidos no Windows.
+pub fn give_back() {
+    let hidden = unsafe {
+        let (mut v, mut n) = (0u32, 4u32);
+        let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced");
+        RegGetValueW(HKEY_CURRENT_USER, key, w!("HideIcons"), RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as _), Some(&mut n)) == ERROR_SUCCESS && v == 1
+    };
+    if !hidden {
+        icons(true);
+    }
 }
 
 /// Em que coluna e linha cada ícone está na área de trabalho do Windows. Só lê.

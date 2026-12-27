@@ -454,13 +454,17 @@ pub fn accept(h: HWND) {
 }
 /// Se o programa já está aberto, manda o arquivo para ele e o traz para a frente.
 pub fn hand_over(class: &str, file: Option<&Path>) -> bool {
+    hand_text(class, file.map(|f| std::path::absolute(f).unwrap_or(f.into()).into_os_string()).unwrap_or_default())
+}
+/// O mesmo com um texto qualquer, que chega sem mudar nada.
+pub fn hand_text(class: &str, text: std::ffi::OsString) -> bool {
     // Nos testes, a cópia de teste não pode falar com a da pessoa.
     if cfg!(debug_assertions) {
         return false;
     }
     unsafe {
         let Ok(h) = FindWindowW(&HSTRING::from(class), None) else { return false };
-        let s: Vec<u16> = file.map(|f| HSTRING::from(std::path::absolute(f).unwrap_or(f.into()).as_os_str()).to_vec()).unwrap_or_default();
+        let s: Vec<u16> = HSTRING::from(text.as_os_str()).to_vec();
         let c = COPYDATASTRUCT { dwData: HAND, cbData: s.len() as u32 * 2, lpData: s.as_ptr() as _ };
         let mut r = 0;
         let sent = SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&c as *const _ as _), SMTO_ABORTIFHUNG, 3000, Some(&mut r));

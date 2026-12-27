@@ -210,12 +210,12 @@ impl Program for Finder {
         #[cfg(not(debug_assertions))]
         let roots = live::roots();
         let live = Live::start(roots, file, bell);
-        let words: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("--") && !a.starts_with("smooth-find:")).collect();
+        let words = asked();
         let kind = Kind::All;
         let home = if cfg!(debug_assertions) { "SMOOTH_FIND_ROOT" } else { "USERPROFILE" };
         let home = std::env::var_os(home).map(PathBuf::from).unwrap_or_default();
         d.timer(COUNT, 250);
-        let mut f = Finder { live, query: Field::new(&words.join(" ")), kind, all: vec![], total: 0, words: vec![], answered: false, at: 0, art: HashMap::new(), came, studio, press: None, k: 1.0, home };
+        let mut f = Finder { live, query: Field::new(&words), kind, all: vec![], total: 0, words: vec![], answered: false, at: 0, art: HashMap::new(), came, studio, press: None, k: 1.0, home };
         f.ask(d);
         f.status(d);
         Ok(f)
@@ -484,7 +484,12 @@ impl Program for Finder {
                 }
             }
             Ev::Drop => {
-                win::dropped();
+                // Outro programa mandou procurar.
+                if let Some(q) = win::dropped().pop() {
+                    self.query = Field::new(&q.to_string_lossy());
+                    self.ask(d);
+                    d.paint();
+                }
             }
             _ => {}
         }
@@ -492,9 +497,13 @@ impl Program for Finder {
     }
 }
 
+/// O que já veio para procurar: `Smooth Find.exe conta de luz`.
+fn asked() -> String {
+    std::env::args().skip(1).filter(|a| !a.starts_with("--")).collect::<Vec<_>>().join(" ")
+}
 fn main() {
     // Uma busca só: a segunda cópia chama a que já está aberta.
-    if win::hand_over(Finder::ABOUT.class, None) {
+    if win::hand_text(Finder::ABOUT.class, asked().into()) {
         return;
     }
     shell::run::<Finder>();

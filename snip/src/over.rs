@@ -46,7 +46,8 @@ extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
             }
             WM_RBUTTONUP | WM_CLOSE => push(Ev::Cancel),
             WM_KEYDOWN => push(Ev::Key(w.0 as u16)),
-            WM_KILLFOCUS if !cfg!(debug_assertions) => push(Ev::Cancel),
+            // As teclas do véu chegam por aqui, mesmo que o teclado esteja com outro programa.
+            WM_HOTKEY => push(Ev::Key((l.0 >> 16) as u16)),
             WM_SETCURSOR => {
                 if let Ok(c) = LoadCursorW(None, IDC_CROSS) {
                     SetCursor(Some(c));
@@ -103,6 +104,13 @@ impl Veil {
         let y = if r.bottom() + 40.0 * k < all.bottom() { r.bottom() + 10.0 * k } else { r.bottom() - 38.0 * k };
         self.size.visual.SetOpacity(1.0)?;
         smooth_compose::parts::glide(&self.size.visual, x.round(), y.round(), on)
+    }
+    /// O aviso fica no alto da tela em que está o ponteiro, ou embaixo quando a lente passaria por cima.
+    fn dodge(&self, at: (i32, i32), wide: f32, all: Rect) -> (f32, f32) {
+        let k = self.look.k;
+        let (x, y) = (at.0 as f32, at.1 as f32);
+        let near = y - all.y < 240.0 * k && (x - all.cx()).abs() < (wide / 2.0 + 180.0) * k;
+        ((all.cx() - wide * k / 2.0).round(), if near { all.bottom() - 82.0 * k } else { all.y + 22.0 * k }.round())
     }
     /// A lente: os pontos em volta do ponteiro, bem ampliados, e a cor do que está no meio.
     fn look(&self, s: &Shot, x: i32, y: i32, all: Rect) -> Result<()> {
@@ -211,15 +219,23 @@ unsafe fn veil(gfx: &Rc<Gfx>, s: &Shot, look: Look, film: bool, hwnd: HWND) -> R
         s.windows.iter().find(|w| inside(&w.0, p)).copied().unwrap_or((screen(p), 0))
     };
     let m = f(screen(at));
-    v.hint.visual.SetOffset(Vector3 { X: (m.cx() - wide * k / 2.0).round(), Y: (m.y + 22.0 * k).round(), Z: 0.0 })?;
+    let mut told = v.dodge(at, wide, m);
+    v.hint.visual.SetOffset(Vector3 { X: told.0, Y: told.1, Z: 0.0 })?;
     let mut hover = f(under(at).0);
     v.frame(hover, None, m)?;
     if cfg!(debug_assertions) {
         let _ = ShowWindow(hwnd, SW_SHOWNA);
     } else {
+        // Chamado por um atalho, este programa não tem direito ao teclado; o Windows o dá a quem mandou
+        // o último movimento. As teclas são pedidas também à parte, para não depender disso.
+        let nothing = [INPUT { r#type: INPUT_MOUSE, ..Default::default() }];
+        SendInput(&nothing, size_of::<INPUT>() as i32);
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
         let _ = SetFocus(Some(hwnd));
+        for (i, key) in [VK_ESCAPE, VK_RETURN, VK_SPACE, VK_C].into_iter().enumerate().filter(|x| x.1 != VK_C || !film) {
+            let _ = RegisterHotKey(Some(hwnd), i as i32 + 1, MOD_NOREPEAT, key.0 as u32);
+        }
     }
     fade(&v.dim, Some(0.0), 0.5, v.look.motion.popover(), Duration::ZERO)?;
     let mut from: Option<(i32, i32)> = None;
@@ -238,6 +254,13 @@ unsafe fn veil(gfx: &Rc<Gfx>, s: &Shot, look: Look, film: bool, hwnd: HWND) -> R
                 Ev::Move(x, y) => {
                     at = (x.clamp(0, w as i32 - 1), y.clamp(0, h as i32 - 1));
                     let m = f(screen(at));
+                    let to = v.dodge(at, wide, m);
+                    if to != told {
+                        // Para outra tela não atravessa: já aparece lá.
+                        let on = if to.0 == told.0 { v.look.motion.follow() } else { None };
+                        told = to;
+                        smooth_compose::parts::glide(&v.hint.visual, to.0, to.1, on)?;
+                    }
                     if let Some(a) = from.filter(|a| drawn.is_some() || (a.0 - at.0).abs() + (a.1 - at.1).abs() > 5) {
                         let r = RECT { left: a.0.min(at.0), top: a.1.min(at.1), right: a.0.max(at.0) + 1, bottom: a.1.max(at.1) + 1 };
                         v.frame(f(r), None, m)?;

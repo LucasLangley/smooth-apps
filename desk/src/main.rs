@@ -801,7 +801,7 @@ impl Program for Ground {
             return false;
         }
         self.remember();
-        real::icons(true);
+        real::give_back();
         true
     }
     fn placed(&mut self, d: &mut Desk<Self>, fresh: bool) -> Result<()> {

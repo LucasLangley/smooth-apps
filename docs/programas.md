@@ -184,7 +184,7 @@ Mostra em blocos o que ocupa espaço num disco ou numa pasta. Clicar entra, Back
 
 ## Smooth Emoji
 
-Emojis e símbolos, com busca em português. Escolher escreve onde você estava escrevendo; Ctrl+C só copia. O `Win+.` continua com o Windows.
+Emojis e símbolos, com busca em português. Escolher escreve onde você estava escrevendo; Ctrl+C só copia. O `Win+.` continua com o Windows, a não ser no [Smooth ajustado](https://github.com/LucasLangley/smooth), em que abre este.
 
 ## Smooth Zones
 
