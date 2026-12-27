@@ -1163,7 +1163,7 @@ impl Program for Mail {
             #[cfg(debug_assertions)]
             fake: None,
         };
-        #[cfg_attr(debug_assertions, allow(unused_assignments, unused_mut))]
+        #[allow(unused_assignments, unused_mut)]
         let mut all = store::load(&s.dir.join("contas.bin")).and_then(|b| store::read_accounts(&b)).unwrap_or_default();
         // Nas versões de teste só se fala com o servidor de mentira.
         #[cfg(debug_assertions)]

@@ -238,6 +238,8 @@ mod tests {
         let mut b = std::fs::read(&z).unwrap();
         let n = b.len();
         b[n / 3..n / 3 + 40].fill(0xAA);
+        // Num arquivo novo: o antivírus ainda pode estar lendo o que o tar acabou de criar.
+        let z = d.join("estragado.7z");
         std::fs::write(&z, &b).unwrap();
         let a = Archive::open(&z).unwrap();
         assert!(a.extract(a.items.iter(), "", &d.join("ruim"), &mut |_| true).is_err());

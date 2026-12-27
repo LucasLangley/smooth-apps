@@ -2567,6 +2567,7 @@ impl App {
                 let (x, y) = dip(x, y);
                 self.up(x, y)
             }
+            Ev::Locked => Ok(()),
             Ev::Lost => {
                 self.hold = None;
                 match &self.page {
