@@ -2,7 +2,7 @@
 
 [Português](README.md)
 
-More than forty everyday Windows 11 programs rewritten in Rust, with the glass and the springs of [Smooth](https://github.com/fursonek/smooth): every movement has weight, can be interrupted halfway and carries on from where it was.
+More than fifty everyday Windows 11 programs rewritten in Rust, with the glass and the springs of [Smooth](https://github.com/fursonek/smooth): every movement has weight, can be interrupted halfway and carries on from where it was.
 
 They speak Portuguese and English, following the language of Windows.
 
@@ -22,10 +22,14 @@ They speak Portuguese and English, following the language of Windows.
 | **Smooth Desk**: the desktop, on every screen | **Smooth Clip**: cuts and joins videos |
 | **Smooth Pass**: a password vault, only on your computer | **Smooth Mail**: mail from any IMAP provider |
 | **Smooth Calendar**: events, reminders and subscribed calendars | **Smooth Update**: finds and installs new versions |
+| **Smooth Write**: a document editor, for RTF and Word | **Smooth People**: contacts, only on your computer |
+| **Smooth Compare**: what changed between two files or folders | **Smooth Remap**: swaps keys, makes shortcuts and quick texts |
+| **Smooth Mixer**: the volume of each program | **Smooth Saver**: a screen saver with six scenes |
+| **Smooth Resize**: size and format of many images | **Smooth Net**: tests the internet and shows the network |
 | **Smooth Camera**: photos and videos with the camera | **Smooth Scan**: scans papers and photos, with searchable text |
 | **Smooth Weather**: the weather now and in the coming days | **Smooth Speak**: reads texts aloud |
 | **Smooth Sticky**: sticky notes on the screen | **Smooth Todo**: a to-do list that understands dates as you write them |
-| **Smooth Board**: an endless whiteboard | **Smooth Games**: Solitaire and Minesweeper |
+| **Smooth Board**: an endless whiteboard | **Smooth Games**: Solitaire, FreeCell, Spider and Minesweeper |
 | **Smooth Color**: a color picker for the whole screen | **Smooth Fonts**: fonts and the character map |
 | **Smooth Lens**: a magnifier, full screen or around the pointer | **Smooth Keys**: an on-screen keyboard |
 | **Smooth Run**: the Run window, with memory and suggestions | **Smooth Store**: finds, installs and updates programs |

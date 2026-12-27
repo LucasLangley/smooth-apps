@@ -30,7 +30,11 @@ O instalador faz pastas, discos e `Win+E` abrirem nele; a Lixeira, o Painel de C
 | F2 com vários escolhidos | renomear todos, pelo Smooth Rename |
 | F5 | ler a pasta de novo |
 
-Zip, 7z, rar, tar e cab abrem por dentro, como uma pasta; os quatro últimos são só para ler, pelo leitor do próprio Windows. O menu do botão direito compacta em zip e extrai. Arquivo com senha ainda não abre aqui.
+Zip, 7z, rar, tar e cab abrem por dentro, como uma pasta; os quatro últimos são só para ler, pelo leitor do próprio Windows. O menu do botão direito compacta em zip e extrai. Zip com senha pede a senha e abre; 7z e rar com senha ainda não.
+
+Uma imagem de disco (`.iso`) abre como um disco, com uma letra só dela; **Ejetar**, no botão direito do disco, tira.
+
+O menu do botão direito também cria pasta, arquivo de texto e atalho, abre um programa como administrador e põe uma imagem no papel de parede.
 
 **Mais opções do Windows**, no menu do botão direito, mostra o menu completo do Windows, com o que os outros programas acrescentam, no mesmo vidro.
 
@@ -254,6 +258,151 @@ A sua agenda é um arquivo `.ics` comum em `%LOCALAPPDATA%\Smooth Calendar`, que
 
 Com avisos marcados, fechar a janela deixa o programa perto do relógio. Para os avisos chegarem sempre, ligue **Abrir junto com o Windows** no menu.
 
+## Smooth Write
+
+Um editor de documentos no lugar do WordPad, que a Microsoft tirou do Windows. Abre e salva `.docx`, `.rtf` e `.txt`, e lê páginas `.html`.
+
+Tem títulos, fontes e tamanhos, cores e marca-texto, alinhamento, espaço entre linhas, recuo, listas, links e imagens. Procura e troca, mostra a folha como ela sai, imprime e cria PDF.
+
+Tabelas, cabeçalhos, notas e comentários do Word não cabem aqui. Quando um arquivo tem algo assim, um aviso embaixo diz o quê, e antes de salvar por cima ele pergunta e oferece uma cópia. Um `.doc` antigo ou um arquivo com senha não abre.
+
+O que ainda não foi salvo fica num rascunho no seu computador, e volta se o programa ou a energia cair. Depois de montar o arquivo, ele lê o resultado de volta e só grava se o texto for o mesmo.
+
+| Tecla | O que faz |
+| --- | --- |
+| `Ctrl+N`, `Ctrl+O` | documento novo, abrir |
+| `Ctrl+S`, `Ctrl+Shift+S` | salvar, salvar como |
+| `Ctrl+P` | imprimir |
+| `Ctrl+B`, `Ctrl+I`, `Ctrl+U` | negrito, itálico, sublinhado |
+| `Ctrl+L`, `Ctrl+E`, `Ctrl+R`, `Ctrl+J` | à esquerda, no centro, à direita, dos dois lados |
+| `Ctrl+K` | link; `Ctrl+clique` abre |
+| `Ctrl+F`, `Ctrl+H` | procurar, trocar |
+| `Ctrl+Shift+V` | colar só o texto |
+| `Ctrl+Enter` | outra página |
+| `Ctrl+Z`, `Ctrl+Y` | desfazer, refazer |
+
+## Smooth People
+
+Os contatos, num arquivo só seu, no seu computador.
+
+- Telefones, e-mails, endereços, sites, aniversário, notas, grupos e foto, que dá para recortar ali mesmo.
+- A busca acha por nome, telefone, e-mail, empresa ou grupo, com ou sem acento.
+- **Prováveis repetidos** mostra os que parecem ser a mesma pessoa e como vão ficar juntos, antes de juntar.
+- **Aniversários** lista os próximos doze meses.
+- Traz e leva arquivos `.vcf` e `.csv`, os que o celular, o Gmail e o Outlook exportam. Antes de trazer, mostra quem já está na agenda.
+
+Nada é mandado para a internet, e também não há sincronização com o celular: para passar de um para o outro, exporte e importe o arquivo. Quem você apaga fica 30 dias na lixeira.
+
+| Tecla | O que faz |
+| --- | --- |
+| `Ctrl+N` | contato novo |
+| `Ctrl+E` | muda o contato |
+| `Ctrl+D` | favorito |
+| `Ctrl+F` | busca |
+| `Ctrl+B` | aniversários |
+| `Ctrl+J` | repetidos |
+| `Ctrl+O` e `Ctrl+S` | traz de um arquivo e exporta |
+| `Ctrl+Z` | desfaz |
+
+## Smooth Compare
+
+O que mudou entre dois arquivos ou duas pastas. No Smooth Files, escolha os dois e use **Comparar** no botão direito.
+
+- **Textos** lado a lado, com as palavras que mudaram marcadas e um mapa das diferenças. Cada trecho vai de um lado ao outro pelas setas, com desfazer, e só é gravado quando você guarda, na mesma codificação de antes.
+- **Pastas**, por tamanho e data ou lendo o conteúdo. Dá para copiar o que falta de um lado para o outro; o arquivo substituído vai para a Lixeira.
+- **Imagens** lado a lado ou uma sobre a outra, com um divisor que se arrasta.
+- **Outros arquivos**: diz se são iguais e onde está a primeira diferença.
+
+Diferença só de fim de linha é ignorada, e espaços e maiúsculas também podem ser: está no menu. Se um arquivo mudou fora dali depois de aberto, ele avisa antes de gravar.
+
+| Tecla | O que faz |
+| --- | --- |
+| `F8`, `Shift+F8` | próxima diferença, anterior |
+| `Alt+→`, `Alt+←` | leva o trecho, ou copia os itens escolhidos |
+| `Ctrl+S` | guarda |
+| `Ctrl+Z`, `Ctrl+Y` | desfaz, refaz |
+| `F5` | compara de novo |
+| `Esc` | volta |
+
+## Smooth Remap
+
+Teclas, atalhos e textos rápidos.
+
+- **Trocar teclas**: uma tecla faz o papel de outra ou de um atalho, ou deixa de fazer qualquer coisa. Vale em todos os programas, só em alguns ou em todos menos alguns.
+- **Atalhos**: abrem um programa, uma pasta ou um site, ou escrevem um texto, de qualquer lugar.
+- **Textos rápidos**: uma abreviação, como `;fim`, vira um texto inteiro. Entram a data, a hora e o que você copiou.
+- **Janela à frente**: `Win+Ctrl+T` prende a janela da frente por cima das outras, e solta.
+- **Manter acordado**: o computador não dorme por um tempo, ou até você desligar.
+
+Para trocar teclas e textos, o programa precisa escutar o teclado, e só escuta se você criou alguma troca ou texto. As últimas letras ficam na memória por instantes, para reconhecer a abreviação; nada é gravado nem enviado. Em campos de senha, e quando não dá para saber se o campo é de senha, nada é anotado.
+
+As trocas valem enquanto o programa está aberto, perto do relógio. Ele não recebe teclas de programas abertos como administrador. Se o teclado ficar estranho, `Ctrl+Alt+Pause`, ou os dois `Shift` por três segundos, param tudo.
+
+| Tecla | O que faz |
+| --- | --- |
+| `Ctrl+1` a `Ctrl+5` | troca de página |
+| `Ctrl+N` | cria um item |
+| `Espaço` | liga ou desliga o item |
+| `Enter` | muda o item |
+| `Ctrl+Z` | desfaz |
+
+## Smooth Mixer
+
+O volume de cada programa, no lugar do misturador do Windows.
+
+- Cada programa que faz som tem a sua barra, com o som passando na hora, e o botão que o deixa mudo.
+- Em cima ficam a saída e o microfone, com o volume geral de cada um. Um clique troca o aparelho em uso.
+- **Ouvir só este** cala os outros programas, e **Ligar o som de todos** desfaz.
+
+O Windows guarda o volume de cada programa, então ele vale também da próxima vez que o programa abrir.
+
+## Smooth Saver
+
+Proteção de tela com seis cenas: aurora, relógio, fotos de uma pasta, estrelas, bolhas e tela preta.
+
+- A prévia mostra a cena como ela vai ficar antes de você ligar.
+- **Ver agora** abre a cena na tela toda. Qualquer tecla ou movimento do mouse fecha.
+- A espera e o pedido de senha na volta são os ajustes do próprio Windows.
+
+Ela vem desligada. Instalar não troca a sua proteção de tela; quem liga é você, na janela do programa.
+
+## Smooth Resize
+
+Muda o tamanho e o formato de muitas imagens de uma vez. O original fica como está.
+
+- Pelo lado maior, por porcentagem ou para caber numa caixa, com ou sem corte.
+- Grava em JPG ou PNG, ou no formato de cada uma, com a qualidade que você escolher.
+- As cópias vão para a pasta "Redimensionadas" ou ficam ao lado das originais, e nunca por cima de outro arquivo.
+- A lista mostra o tamanho de antes e o de depois, e quanto cada arquivo passou a ocupar.
+
+A cópia não leva o lugar da foto nem os dados da câmera. De um GIF animado fica só o primeiro quadro. No Smooth Files, está no botão direito das imagens.
+
+| Tecla | O que faz |
+| --- | --- |
+| `Ctrl+O` ou `Ctrl+V` | acrescenta imagens |
+| `Ctrl+Tab` | troca o jeito de medir |
+| `Enter` | começa |
+| `Esc` | para; parado, fecha |
+
+## Smooth Net
+
+A internet e a rede de casa, no lugar dos comandos `ping`, `tracert`, `nslookup` e `arp`.
+
+- **Resposta**: pergunta a um endereço uma vez por segundo e mostra quanto demora, quanto se perde e o que isso quer dizer.
+- **Caminho**: cada aparelho entre você e o endereço, com o tempo de cada um.
+- **Nomes**: os endereços, o e-mail e quem cuida de um nome. Com um endereço, procura o nome.
+- **Aparelhos**: quem está ligado ao mesmo roteador. Só procura em rede particular, e só nos 254 endereços vizinhos.
+- **Consumo**: quanto está chegando e saindo agora, e os endereços deste computador. Um clique copia.
+
+Nada é perguntado sozinho: cada busca começa quando você pede. O botão **Internet** pergunta ao 1.1.1.1, um endereço público da Cloudflare.
+
+| Tecla | O que faz |
+| --- | --- |
+| `Enter` ou `F5` | começa |
+| `Esc` | para; parado, fecha |
+| `Ctrl+Tab` | troca de página |
+| `Ctrl+C` | copia a lista |
+
 ## Smooth Camera
 
 Tira fotos e grava vídeos com a câmera do computador. As fotos saem em JPEG, na maior resolução que a câmera tem, em `Imagens\Câmera`; os vídeos, em MP4 com o som do microfone, em `Vídeos\Câmera`. Nenhum arquivo é gravado por cima de outro.
@@ -396,16 +545,18 @@ Com algo escolhido, a cor, o tamanho e a bolinha do canto mudam a peça. O quadr
 
 ## Smooth Games
 
-Paciência e Campo minado, sem anúncios e sem internet.
+Paciência, FreeCell, Spider e Campo minado, sem anúncios e sem internet.
 
 - **Paciência**: virando uma carta ou três. Arraste, ou só clique, e a carta vai para onde couber. Tem dica, desfazer sem limite, e termina sozinha quando não há mais nada escondido. A partida continua de onde parou.
+- **FreeCell**: as regras de sempre, com quatro lugares livres. Leva várias cartas de uma vez quando há espaço para isso.
+- **Spider**: com um, dois ou quatro naipes. As sequências do rei ao ás saem sozinhas da mesa.
 - **Campo minado**: fácil, médio e difícil. O primeiro clique nunca acerta uma mina. O botão direito põe a bandeira; clicar num número com as bandeiras certas abre o que falta em volta.
 
 | Tecla | O que faz |
 | --- | --- |
 | `F2` ou `Ctrl+N` | jogo novo |
 | `Ctrl+Tab` | troca de jogo |
-| `Espaço` | vira o monte; no Campo minado, põe a bandeira |
+| `Espaço` | vira o monte ou distribui; no Campo minado, põe a bandeira |
 | `H` | dica |
 | `Ctrl+Z` | desfaz |
 | Setas e `Enter` | andam e abrem, no Campo minado |
@@ -587,7 +738,7 @@ Quando o Windows não deixa mudar algo, explica e oferece reabrir como administr
 
 ## Smooth Info
 
-As Propriedades de arquivos, pastas e discos: tamanho contado enquanto você olha, datas, detalhes, quem assinou o programa, quem pode mexer e os códigos MD5, SHA-1 e SHA-256 para comparar com os de quem publicou. Também é a janela de "Abrir com". Ele trabalha dentro do Smooth Files: Alt+Enter.
+As Propriedades de arquivos, pastas e discos: tamanho contado enquanto você olha, datas, detalhes, quem assinou o programa, quem pode mexer e os códigos MD5, SHA-1 e SHA-256 para comparar com os de quem publicou. Quando um arquivo não quer sair, diz qual programa está com ele aberto. Também é a janela de "Abrir com". Ele trabalha dentro do Smooth Files: Alt+Enter.
 
 ## Smooth Look e Smooth Rename
 

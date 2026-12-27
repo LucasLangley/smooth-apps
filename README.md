@@ -2,7 +2,7 @@
 
 [English](README.en.md)
 
-Mais de quarenta programas do Windows 11 refeitos em Rust, com o vidro e as molas do [Smooth](https://github.com/fursonek/smooth): cada movimento tem peso, pode ser interrompido no meio e continua de onde estava.
+Mais de cinquenta programas do Windows 11 refeitos em Rust, com o vidro e as molas do [Smooth](https://github.com/fursonek/smooth): cada movimento tem peso, pode ser interrompido no meio e continua de onde estava.
 
 Eles falam português e inglês, conforme a língua do Windows.
 
@@ -22,10 +22,14 @@ Eles falam português e inglês, conforme a língua do Windows.
 | **Smooth Desk**: a área de trabalho, em todas as telas | **Smooth Clip**: corta e junta vídeos |
 | **Smooth Pass**: cofre de senhas, só no seu computador | **Smooth Mail**: e-mail de qualquer provedor com IMAP |
 | **Smooth Calendar**: agenda, avisos e feriados | **Smooth Update**: busca e instala versões novas |
+| **Smooth Write**: editor de documentos, em RTF e Word | **Smooth People**: contatos, só no seu computador |
+| **Smooth Compare**: o que mudou entre dois arquivos ou pastas | **Smooth Remap**: troca teclas, cria atalhos e textos rápidos |
+| **Smooth Mixer**: volume de cada programa | **Smooth Saver**: proteção de tela com seis cenas |
+| **Smooth Resize**: tamanho e formato de muitas imagens | **Smooth Net**: testa a internet e mostra a rede |
 | **Smooth Camera**: fotos e vídeos com a câmera | **Smooth Scan**: digitaliza papéis e fotos, com texto pesquisável |
 | **Smooth Weather**: o tempo agora e nos próximos dias | **Smooth Speak**: lê textos em voz alta |
 | **Smooth Sticky**: notas adesivas na tela | **Smooth Todo**: lista de tarefas que entende "sexta 14h" |
-| **Smooth Board**: quadro branco sem fim | **Smooth Games**: Paciência e Campo minado |
+| **Smooth Board**: quadro branco sem fim | **Smooth Games**: Paciência, FreeCell, Spider e Campo minado |
 | **Smooth Color**: conta-gotas para a tela toda | **Smooth Fonts**: fontes e mapa de caracteres |
 | **Smooth Lens**: lupa, da tela toda ou em volta do ponteiro | **Smooth Keys**: teclado na tela, com ç e acentos |
 | **Smooth Run**: o Executar, com memória e sugestões | **Smooth Store**: acha, instala e atualiza programas |
@@ -52,7 +56,7 @@ Para que as janelas de **abrir e salvar dos outros programas** também sejam o S
 
 O Smooth Desk vem instalado e desligado: ele só toma o lugar da área de trabalho quando você o abre, e os ícones do Windows voltam quando ele sai.
 
-Os itens "Editar no Bloco de Notas", "Editar com o Paint" e "Abrir no Terminal" do botão direito dão lugar aos do Smooth, e o `Win+R` abre os nossos quando você escreve `notepad`, `mspaint`, `regedit`, `osk`, `magnify`, `cleanmgr` ou `dfrgui`. Para deixar como era, acrescente `-SemMenus`. No menu do Explorador, a troca aparece depois de sair e entrar na conta.
+Os itens "Editar no Bloco de Notas", "Editar com o Paint" e "Abrir no Terminal" do botão direito dão lugar aos do Smooth, e o `Win+R` abre os nossos quando você escreve `notepad`, `mspaint`, `regedit`, `osk`, `magnify`, `cleanmgr`, `dfrgui`, `sndvol` ou `write`. Para deixar como era, acrescente `-SemMenus`. No menu do Explorador, a troca aparece depois de sair e entrar na conta.
 
 Fotos, músicas, textos e PDFs continuam no programa que você já usa. Para mudar, procure o Smooth Photos, o Smooth Play, o Smooth Notes, o Smooth Calendar ou o Smooth PDF em **Configurações → Aplicativos → Aplicativos padrão**: o Windows só deixa a própria pessoa fazer essa escolha.
 
@@ -74,7 +78,11 @@ Os programas não têm assinatura digital, então o Windows pode avisar que não
 | ![Smooth Emoji](docs/img/emoji.png) | ![Smooth Zones](docs/img/zones.png) |
 | ![Smooth Send](docs/img/send.png) | ![Smooth Clip](docs/img/clip.png) |
 | ![Smooth Pass](docs/img/pass.png) | ![Smooth Mail](docs/img/mail.png) |
-| ![Smooth Calendar](docs/img/calendar.png) | ![Smooth Camera](docs/img/camera.png) |
+| ![Smooth Calendar](docs/img/calendar.png) | ![Smooth Write](docs/img/write.png) |
+| ![Smooth People](docs/img/people.png) | ![Smooth Compare](docs/img/compare.png) |
+| ![Smooth Remap](docs/img/remap.png) | ![Smooth Mixer](docs/img/mixer.png) |
+| ![Smooth Saver](docs/img/saver.png) | ![Smooth Resize](docs/img/resize.png) |
+| ![Smooth Net](docs/img/net.png) | ![Smooth Camera](docs/img/camera.png) |
 | ![Smooth Scan](docs/img/scan.png) | ![Smooth Weather](docs/img/weather.png) |
 | ![Smooth Speak](docs/img/speak.png) | ![Smooth Sticky](docs/img/sticky.png) |
 | ![Smooth Todo](docs/img/todo.png) | ![Smooth Board](docs/img/board.png) |
@@ -102,7 +110,7 @@ powershell -ExecutionPolicy Bypass -File .\empacotar.ps1
 
 O segundo comando compila tudo e deixa os programas e o instalador em `dist`. Fora do `--release`, os programas só fingem mexer na área de transferência e nos ajustes do Windows.
 
-Cada programa tem a sua pasta (`photos`, `tasks`, `calc`, `notes`, `clock`, `snip`, `play`, `voice`, `paint`, `term`, `sets`, `pdf`, `find`, `disk`, `emoji`, `zones`, `send`, `desk`, `clip`, `pass`, `mail`, `cal`, `camera`, `scan`, `weather`, `speak`, `sticky`, `todo`, `board`, `color`, `fonts`, `lens`, `keys`, `run`, `store`, `backup`, `clean`, `drives`, `manage`, `reg`, `info`, `look`, `rename` e `update`), o Smooth Files é a raiz e `base` é o que todos têm em comum. `zip` lê e cria arquivos zip, `ask` pede ao Smooth Files uma escolha de arquivo e `dialog` é a biblioteca que os outros programas carregam.
+Cada programa tem a sua pasta (`photos`, `tasks`, `calc`, `notes`, `clock`, `snip`, `play`, `voice`, `paint`, `term`, `sets`, `pdf`, `find`, `disk`, `emoji`, `zones`, `send`, `desk`, `clip`, `pass`, `mail`, `cal`, `write`, `people`, `compare`, `remap`, `mixer`, `saver`, `resize`, `net`, `camera`, `scan`, `weather`, `speak`, `sticky`, `todo`, `board`, `color`, `fonts`, `lens`, `keys`, `run`, `store`, `backup`, `clean`, `drives`, `manage`, `reg`, `info`, `look`, `rename` e `update`), o Smooth Files é a raiz e `base` é o que todos têm em comum. `zip` lê e cria arquivos zip, `ask` pede ao Smooth Files uma escolha de arquivo e `dialog` é a biblioteca que os outros programas carregam.
 
 ## Licença e créditos
 
