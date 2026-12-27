@@ -2636,3 +2636,6 @@
 "trocar as cores" = "invert the colours"
 "Alguns destes atalhos já são de outro programa." = "Another program already uses some of these shortcuts."
 "Com Ctrl e Alt, de qualquer lugar." = "With Ctrl and Alt, from anywhere."
+"Backup" = "Backup"
+"Clima" = "Weather"
+"Limpa o que sobra no disco" = "Cleans up leftovers on the disk"

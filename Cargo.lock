@@ -89,6 +89,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-backup"
+version = "1.4.0"
+dependencies = [
+ "smooth-base",
+ "smooth-compose",
+ "smooth-motion",
+ "smooth-shapes",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
 name = "smooth-base"
 version = "1.4.0"
 dependencies = [
@@ -132,6 +146,20 @@ dependencies = [
 
 [[package]]
 name = "smooth-camera"
+version = "1.4.0"
+dependencies = [
+ "smooth-base",
+ "smooth-compose",
+ "smooth-motion",
+ "smooth-shapes",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
+name = "smooth-clean"
 version = "1.4.0"
 dependencies = [
  "smooth-base",
@@ -425,6 +453,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-paste"
+version = "1.4.0"
+dependencies = [
+ "smooth-base",
+ "smooth-compose",
+ "smooth-motion",
+ "smooth-shapes",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
 name = "smooth-pdf"
 version = "1.4.0"
 dependencies = [
@@ -631,6 +673,20 @@ dependencies = [
 
 [[package]]
 name = "smooth-voice"
+version = "1.4.0"
+dependencies = [
+ "smooth-base",
+ "smooth-compose",
+ "smooth-motion",
+ "smooth-shapes",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
+name = "smooth-weather"
 version = "1.4.0"
 dependencies = [
  "smooth-base",
