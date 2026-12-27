@@ -81,6 +81,8 @@ enum Msg {
     /// A imagem de disco ficou nesta letra; e se o disco saiu.
     Mounted(Option<PathBuf>),
     Ejected(bool),
+    /// Se a imagem foi para o papel de parede.
+    Walled(bool),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -218,6 +220,13 @@ pub enum Do {
     Properties,
     More,
     NewFolder,
+    NewText,
+    /// Criar um atalho ao lado.
+    Link,
+    /// Pôr a imagem no papel de parede.
+    Wall,
+    /// Abrir como administrador.
+    Boss,
     All,
     Refresh,
     Pack,
@@ -1499,6 +1508,7 @@ impl App {
                     self.look_drives();
                     self.go(root, How::Aside, Trail::New, None);
                 }
+                Msg::Walled(ok) => self.say(if ok { tr!("Papel de parede trocado") } else { tr!("O Windows não quis esta imagem") }),
                 Msg::Mounted(None) => self.say(tr!("O Windows não conseguiu montar esta imagem")),
                 Msg::Ejected(ok) => {
                     self.look_drives();
@@ -2075,9 +2085,9 @@ impl App {
 
     fn act_on(&mut self, d: Do, v: Vec<PathBuf>) -> Result<()> {
         // Dentro de um zip só se olha e se tira.
-        if v.iter().any(|p| files::zipped(p).is_some_and(|z| !z.1.is_empty())) || self.packed() && [Do::Paste, Do::NewFolder].contains(&d) {
+        if v.iter().any(|p| files::zipped(p).is_some_and(|z| !z.1.is_empty())) || self.packed() && [Do::Paste, Do::NewFolder, Do::NewText].contains(&d) {
             match d {
-                Do::Cut | Do::Paste | Do::Rename | Do::Recycle | Do::NewFolder | Do::Pack => {
+                Do::Cut | Do::Paste | Do::Rename | Do::Recycle | Do::NewFolder | Do::NewText | Do::Link | Do::Pack => {
                     self.say(tr!("Aqui dentro não dá para mudar nada; extraia primeiro"));
                     return Ok(());
                 }
@@ -2208,15 +2218,34 @@ impl App {
             Do::Properties => self.job = Some(Job::Properties(v)),
             Do::More => self.job = Some(Job::More(v)),
             Do::NewFolder => {
-                let mut w = self.wish(&Op::Recycle(vec![]));
                 match ops::new_folder(&self.path) {
-                    Ok(p) => {
-                        self.born(&p);
-                        (w.after, w.rename) = (vec![p], true);
-                        self.hope = Some(w);
-                        self.again();
-                    }
+                    Ok(p) => self.born(tr!("a pasta nova"), vec![p], true),
                     Err(_) => self.say(tr!("O Windows não deixa criar pastas aqui")),
+                }
+            }
+            Do::NewText => match ops::new_text(&self.path) {
+                Ok(p) => self.born(tr!("o texto novo"), vec![p], true),
+                Err(_) => self.say(tr!("O Windows não deixa criar arquivos aqui")),
+            },
+            Do::Link => {
+                let made: Vec<PathBuf> = v.iter().filter_map(|p| ops::new_link(p).ok()).collect();
+                if made.len() < v.len() {
+                    self.say(tr!("O Windows não deixa criar atalhos aqui"));
+                }
+                if !made.is_empty() {
+                    self.born(tr!("o atalho novo"), made, false);
+                }
+            }
+            Do::Wall => {
+                let (tx, h) = (self.tx.clone(), self.hwnd.0 as isize);
+                std::thread::spawn(move || {
+                    let _ = tx.send(Msg::Walled(v.first().is_some_and(|p| smooth_base::theme::hang(p))));
+                    post(h);
+                });
+            }
+            Do::Boss => {
+                if let Some(p) = v.into_iter().next() {
+                    std::thread::spawn(move || boss(&p));
                 }
             }
             Do::All => {
@@ -2271,6 +2300,7 @@ impl App {
             } else {
             vec![
                 may(item('\u{E8F4}', tr!("Nova pasta"), "Ctrl+Shift+N", Do::NewFolder), here),
+                may(item('\u{E8A5}', tr!("Novo arquivo de texto"), "", Do::NewText), here),
                 may(item('\u{E77F}', tr!("Colar"), "Ctrl+V", Do::Paste), here && ops::any_held()),
                 may(item('\u{E7A7}', tr!("Desfazer"), "Ctrl+Z", Do::Undo), !self.undo.is_empty()),
                 Row::Line,
@@ -2303,6 +2333,9 @@ impl App {
                 v.push(may(item('\u{E89F}', tr!("Abrir ao lado"), "", Do::Beside), n == 1));
                 v.push(may(item('\u{E756}', tr!("Abrir o terminal aqui"), "", Do::Terminal), n == 1));
             } else {
+                if n == 1 && commands(&self.subject[0]) {
+                    v.push(item('\u{E7EF}', tr!("Executar como administrador"), "", Do::Boss));
+                }
                 if n == 1 && stand::editor(&self.subject[0]).is_some() {
                     v.push(item('\u{E70F}', tr!("Editar"), "", Do::Edit));
                 }
@@ -2326,10 +2359,12 @@ impl App {
                 item('\u{E71B}', if n > 1 { tr!("Copiar caminhos") } else { tr!("Copiar caminho") }, "Ctrl+Shift+C", Do::CopyPath),
                 Row::Line,
                 may(item('\u{E8AC}', if n > 1 { tr!("Renomear vários") } else { tr!("Renomear") }, "F2", Do::Rename), n == 1 || ops::sibling("Rename").is_some()),
+                item('\u{E8A7}', if n > 1 { tr!("Criar atalhos") } else { tr!("Criar atalho") }, "", Do::Link),
                 item('\u{E74D}', tr!("Mover para a Lixeira"), "Del", Do::Recycle),
                 Row::Line,
                 item('\u{E8B2}', if n > 1 { tr!("Juntar em um vídeo") } else { tr!("Cortar vídeo") }, "", Do::Clip),
                 item('\u{E740}', if n > 1 { tr!("Redimensionar imagens") } else { tr!("Redimensionar imagem") }, "", Do::Resize),
+                item('\u{E7F4}', tr!("Usar como papel de parede"), "", Do::Wall),
                 item('\u{E89A}', tr!("Comparar"), "", Do::Compare),
                 item('\u{E8EA}', tr!("Enviar para o celular"), "", Do::Send),
                 item('\u{E946}', tr!("Propriedades"), "Alt+Enter", Do::Properties),
@@ -2352,6 +2387,12 @@ impl App {
         let picture = |p: &PathBuf| p.extension().is_some_and(|e| ["jpg", "jpeg", "png", "bmp", "webp", "heic", "heif", "avif", "tif", "tiff"].iter().any(|x| e.eq_ignore_ascii_case(x)));
         if ops::sibling("Resize").is_none() || self.subject.is_empty() || !self.subject.iter().all(picture) {
             rows.retain(|r| !matches!(r, Row::Item(i) if i.act == Do::Resize));
+        }
+        if self.subject.len() != 1 || !self.subject.iter().all(picture) {
+            rows.retain(|r| !matches!(r, Row::Item(i) if i.act == Do::Wall));
+        }
+        if self.pick.is_some() {
+            rows.retain(|r| !matches!(r, Row::Item(i) if [Do::Link, Do::Wall, Do::NewText].contains(&i.act)));
         }
         if !self.subject.first().is_some_and(|p| smooth_base::disc::loose(p)) {
             rows.retain(|r| !matches!(r, Row::Item(i) if i.act == Do::Eject));
@@ -2945,6 +2986,24 @@ impl App {
 }
 
 /// Abre um arquivo sem segurar a janela.
+/// Se é um programa, ou um atalho para um.
+fn commands(p: &Path) -> bool {
+    let runs = |p: &Path| p.extension().is_some_and(|e| ["exe", "bat", "cmd"].iter().any(|x| e.eq_ignore_ascii_case(x)));
+    runs(p) || p.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) && files::target(p).is_some_and(|t| runs(&t))
+}
+/// O Windows pergunta antes; se a pessoa disser não, nada acontece.
+fn boss(p: &Path) {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let dir = HSTRING::from(p.parent().unwrap_or(p).as_os_str());
+    unsafe {
+        use windows::Win32::System::Com::*;
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        windows::Win32::UI::Shell::ShellExecuteW(None, w!("runas"), &HSTRING::from(p.as_os_str()), None, &dir, SW_SHOWNORMAL);
+        CoUninitialize();
+    }
+}
 fn launch(p: PathBuf) {
     // Fotos vão sempre para o nosso visualizador, quando ele está na mesma pasta que este programa.
     let ours = ops::sibling("Photos");

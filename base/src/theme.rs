@@ -40,6 +40,18 @@ fn smooth(key: &str) -> Option<String> {
     None
 }
 
+/// Põe esta imagem no papel de parede de todas as telas. Fora da thread da janela: pode demorar.
+pub fn hang(p: &std::path::Path) -> bool {
+    if cfg!(debug_assertions) {
+        return true;
+    }
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let r = CoCreateInstance::<_, IDesktopWallpaper>(&DesktopWallpaper, None, CLSCTX_ALL).and_then(|d| d.SetWallpaper(PCWSTR::null(), &HSTRING::from(p.as_os_str())));
+        CoUninitialize();
+        r.is_ok()
+    }
+}
 /// A imagem do papel de parede, bem pequena, só para tirar a cor dela.
 fn wallpaper() -> Option<Vec<u8>> {
     unsafe {

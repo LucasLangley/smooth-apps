@@ -160,6 +160,33 @@ pub fn new_folder(dir: &Path) -> std::io::Result<PathBuf> {
     unreachable!()
 }
 
+/// Um arquivo de texto vazio, com um nome que ninguém tem.
+pub fn new_text(dir: &Path) -> std::io::Result<PathBuf> {
+    for n in 1.. {
+        let p = dir.join(numbered(tr!("Novo texto"), ".txt", n));
+        match std::fs::File::options().write(true).create_new(true).open(&p) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            r => return r.map(|_| p),
+        }
+    }
+    unreachable!()
+}
+/// Um atalho para `p`, ao lado dele.
+pub fn new_link(p: &Path) -> Result<PathBuf> {
+    let dir = p.parent().ok_or(E_INVALIDARG)?;
+    let name = if p.is_dir() { p.file_name() } else { p.file_stem() }.unwrap_or_default().to_string_lossy();
+    let to = free(dir, &tr!("{} - Atalho", name), ".lnk");
+    unsafe {
+        let l: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        l.SetPath(&HSTRING::from(p.as_os_str()))?;
+        // Um programa espera começar na pasta dele.
+        if !p.is_dir() {
+            l.SetWorkingDirectory(&HSTRING::from(dir.as_os_str()))?;
+        }
+        l.cast::<IPersistFile>()?.Save(&HSTRING::from(to.as_os_str()), true)?;
+    }
+    Ok(to)
+}
 /// O que o Windows não aceita num nome.
 pub fn allowed(c: char) -> bool {
     !c.is_control() && !r#"\/:*?"<>|"#.contains(c)
@@ -525,6 +552,22 @@ mod tests {
     use super::*;
     fn p(s: &str) -> PathBuf {
         s.into()
+    }
+    #[test]
+    fn texto_e_atalho_novos() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+        let d = std::env::temp_dir().join(format!("smooth-novos-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("Fotos")).unwrap();
+        let (a, b) = (new_text(&d).unwrap(), new_text(&d).unwrap());
+        assert!(a != b && a.is_file() && b.is_file());
+        for p in [&a, &d.join("Fotos")] {
+            let (l, m) = (new_link(p).unwrap(), new_link(p).unwrap());
+            assert!(l != m && l.parent() == Some(&d));
+            assert_eq!(crate::files::target(&l).unwrap().canonicalize().unwrap(), p.canonicalize().unwrap());
+        }
+        std::fs::remove_dir_all(d).unwrap();
     }
     /// Numa estação de janelas só deste teste, que tem a sua própria área de transferência: a da
     /// pessoa não é lida nem mudada. Troca a estação do processo inteiro, então roda sozinho.

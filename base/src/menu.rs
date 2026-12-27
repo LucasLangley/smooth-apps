@@ -40,13 +40,16 @@ const WIDE: f32 = 276.0;
 impl<D: Copy> Menu<D> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(gfx: &Rc<Gfx>, pal: &Palette, m: &Motion, live: bool, k: f32, window: (f32, f32), at: (f32, f32), rows: &[Row<D>]) -> Result<Menu<D>> {
+        // Numa janela baixa os itens se apertam, para caberem todos.
+        let lines = rows.iter().filter(|r| matches!(r, Row::Line)).count();
+        let each = ((window.1 - 28.0 - lines as f32 * 9.0) / (rows.len() - lines).max(1) as f32).floor().clamp(22.0, 34.0);
         let mut y = 6.0;
         let mut items = vec![];
         for r in rows {
             match r {
                 Row::Item(i) => {
-                    items.push((rect(6.0, y, WIDE - 12.0, 34.0), i.act, i.on));
-                    y += 34.0;
+                    items.push((rect(6.0, y, WIDE - 12.0, each), i.act, i.on));
+                    y += each;
                 }
                 Row::Line => y += 9.0,
             }

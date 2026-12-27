@@ -487,8 +487,13 @@ impl App {
             Op::Recycle(_) => tr!("a exclusão"),
         }
     }
-    pub(super) fn born(&mut self, p: &Path) {
-        self.past(tr!("a pasta nova"), vec![Step::Throw(p.to_path_buf())]);
+    /// Algo novo nasceu nesta pasta: escolhe, e abre o nome para trocar se for um só.
+    pub(super) fn born(&mut self, name: &'static str, made: Vec<PathBuf>, rename: bool) {
+        let mut w = self.wish(&Op::Recycle(vec![]));
+        self.past(name, made.iter().cloned().map(Step::Throw).collect());
+        (w.after, w.rename) = (made, rename);
+        self.hope = Some(w);
+        self.again();
     }
 }
 #[cfg(test)]
