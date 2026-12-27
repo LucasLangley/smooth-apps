@@ -285,6 +285,7 @@ pub struct App {
     places: Vec<Place>,
     /// A versão nova dos programas, se houver.
     news: Option<String>,
+    peek: smooth_base::peek::Peek,
     drives: Vec<Drive>,
     path: PathBuf,
     all: Vec<Entry>,
@@ -450,6 +451,7 @@ impl App {
             path: PathBuf::new(),
             drives: vec![],
             news: None,
+            peek: Default::default(),
             all: vec![],
             failed: None,
             zip: None,
@@ -2372,7 +2374,22 @@ impl App {
             _ => Ok(()),
         }
     }
+    /// O que está escolhido e dá para mostrar: dentro de um zip não há arquivo de verdade.
+    fn seen(&self) -> Option<PathBuf> {
+        let p = self.page.as_ref()?;
+        p.items.get(p.chosen?).filter(|e| !e.packed).map(|e| e.path.clone())
+    }
     pub fn handle(&mut self, e: Ev) -> Result<()> {
+        if e == Ev::Key(VK_ESCAPE.0) && self.peek.on() {
+            self.peek.hide(self.hwnd);
+            return Ok(());
+        }
+        let r = self.happen(e);
+        let p = self.seen();
+        self.peek.follow(self.hwnd, p.as_deref());
+        r
+    }
+    fn happen(&mut self, e: Ev) -> Result<()> {
         let k = self.k;
         let dip = |x: i32, y: i32| (x as f32 / k, y as f32 / k);
         match e {
@@ -2508,6 +2525,8 @@ impl App {
                 let mut f = self.query.clone();
                 if !self.focus {
                     if c == ' ' {
+                        let p = self.seen();
+                        self.peek.toggle(self.hwnd, p.as_deref());
                         return Ok(());
                     }
                     self.focus = true;

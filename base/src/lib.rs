@@ -13,6 +13,7 @@ pub mod native;
 pub mod net;
 pub mod news;
 pub mod ops;
+pub mod peek;
 pub mod pic;
 pub mod pick;
 pub mod sheet;

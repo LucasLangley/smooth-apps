@@ -49,6 +49,7 @@ $apps = @(
     @{ Name = 'Smooth Zones'; About = 'Janelas arrumadas em zonas' }
     @{ Name = 'Smooth Send'; About = 'Troca arquivos com o celular pelo Wi-Fi' }
     @{ Name = 'Smooth Desk'; About = 'Área de trabalho' }
+    @{ Name = 'Smooth Look'; About = 'Prévia com a barra de espaço'; Quiet = $true }
     @{ Name = 'Smooth Update'; About = 'Atualiza os programas Smooth' }
 )
 
@@ -209,6 +210,8 @@ $com = New-Object -ComObject WScript.Shell
 foreach ($a in $apps) {
     $exe = Join-Path $Destino "$($a.Name).exe"
     if ($PSScriptRoot -ne $Destino) { Copy-Item (Join-Path $PSScriptRoot "$($a.Name).exe") $exe -Force }
+    # Quem só trabalha para os outros não aparece no menu Iniciar.
+    if ($a.Quiet) { continue }
     $link = $com.CreateShortcut((Join-Path $Atalhos "$($a.Name).lnk"))
     $link.TargetPath = $exe
     $link.Description = $a.About

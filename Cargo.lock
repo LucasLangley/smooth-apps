@@ -223,6 +223,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-look"
+version = "0.1.0"
+dependencies = [
+ "smooth-base",
+ "smooth-compose",
+ "smooth-motion",
+ "smooth-shapes",
+ "smooth-zip",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
 name = "smooth-motion"
 version = "0.6.0"
 

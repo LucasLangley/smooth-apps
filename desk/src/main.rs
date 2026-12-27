@@ -132,6 +132,7 @@ struct Ground {
     origin: (f32, f32),
     area: RECT,
     leave: bool,
+    peek: smooth_base::peek::Peek,
     /// Só nos testes: um papel de parede para as fotos.
     paper: Option<Layer>,
 }
@@ -775,7 +776,7 @@ impl Program for Ground {
         win::floor(d.hwnd, inside(area));
         let [hover, band, aim] = halos(d)?;
         let size = d.saved("tamanho").and_then(|s| s.parse().ok()).filter(|s| *s < 3).unwrap_or(1);
-        let mut g = Ground { homes, things: vec![], saved, size, auto: d.saved("sozinho") == Some("1"), sel: HashSet::new(), lead: None, press: None, edit: None, hover, band, aim, pictures: HashMap::new(), studio, tx, rx, past: vec![], future: vec![], cut: HashSet::new(), spot, sheet: None, gone: None, selecting: false, origin: (0.0, 0.0), area, leave: false, paper: None };
+        let mut g = Ground { homes, things: vec![], saved, size, auto: d.saved("sozinho") == Some("1"), sel: HashSet::new(), lead: None, press: None, edit: None, hover, band, aim, pictures: HashMap::new(), studio, tx, rx, past: vec![], future: vec![], cut: HashSet::new(), spot, sheet: None, gone: None, selecting: false, origin: (0.0, 0.0), area, leave: false, peek: Default::default(), paper: None };
         let mut c = RECT::default();
         unsafe { windows::Win32::UI::WindowsAndMessaging::GetClientRect(d.hwnd, &mut c)? };
         (d.k, d.size) = (win::scale(d.hwnd), (c.right as f32 / win::scale(d.hwnd), c.bottom as f32 / win::scale(d.hwnd)));
@@ -976,7 +977,21 @@ impl Program for Ground {
         self.show(d)
     }
     fn event(&mut self, d: &mut Desk<Self>, e: Ev) -> Result<()> {
+        // O espaço mostra o que está escolhido, e as setas passam de um para outro.
+        let still = self.edit.is_none() && self.sheet.is_none();
+        let seen = |s: &Self| s.lead.clone().filter(|p| still && s.sel.contains(p) && !p.to_string_lossy().starts_with("::"));
+        if e == Ev::Char(' ') && still {
+            let p = seen(self);
+            self.peek.toggle(d.hwnd, p.as_deref());
+            return Ok(());
+        }
+        if e == Ev::Key(VK_ESCAPE.0) && self.peek.on() {
+            self.peek.hide(d.hwnd);
+            return Ok(());
+        }
         self.happen(d, e)?;
+        let p = seen(self);
+        self.peek.follow(d.hwnd, p.as_deref());
         self.show(d)
     }
 }

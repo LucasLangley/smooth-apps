@@ -51,6 +51,7 @@ struct Line {
     e: Option<Entry>,
 }
 struct Finder {
+    peek: smooth_base::peek::Peek,
     live: Arc<Live>,
     query: Field,
     kind: Kind,
@@ -226,7 +227,7 @@ impl Program for Finder {
         let home = if cfg!(debug_assertions) { "SMOOTH_FIND_ROOT" } else { "USERPROFILE" };
         let home = std::env::var_os(home).map(PathBuf::from).unwrap_or_default();
         d.timer(COUNT, 250);
-        let mut f = Finder { live, query: Field::new(&words), kind, all: vec![], total: 0, words: vec![], answered: false, at: 0, art: HashMap::new(), came, studio, press: None, k: 1.0, home };
+        let mut f = Finder { live, query: Field::new(&words), kind, all: vec![], total: 0, words: vec![], answered: false, at: 0, art: HashMap::new(), came, studio, press: None, k: 1.0, home, peek: Default::default() };
         f.ask(d);
         f.status(d);
         Ok(f)
@@ -408,6 +409,25 @@ impl Program for Finder {
         Ok(())
     }
     fn event(&mut self, d: &mut Desk<Self>, e: Ev) -> Result<()> {
+        // O espaço sozinho é da busca; com Ctrl, mostra o escolhido.
+        let ctrl = win::held(VK_CONTROL);
+        if e == Ev::Key(VK_SPACE.0) && ctrl {
+            let p = self.all.get(self.at).map(|l| l.f.path.clone());
+            self.peek.toggle(d.hwnd, p.as_deref());
+            return Ok(());
+        }
+        if e == Ev::Key(VK_ESCAPE.0) && self.peek.on() {
+            self.peek.hide(d.hwnd);
+            return Ok(());
+        }
+        let quiet = ctrl && matches!(e, Ev::Char(' '));
+        let r = if quiet { Ok(()) } else { self.happen(d, e) };
+        self.peek.follow(d.hwnd, self.all.get(self.at).map(|l| l.f.path.as_path()));
+        r
+    }
+}
+impl Finder {
+    fn happen(&mut self, d: &mut Desk<Self>, e: Ev) -> Result<()> {
         let spot = |d: &Desk<Self>, s: &Self, x: i32, y: i32| {
             let (x, y, v) = (x as f32 / d.k, y as f32 / d.k, s.view(d.size));
             v.contains(x, y).then(|| ((y - v.y + d.unrolled()) / ROW) as usize).filter(|i| *i < s.all.len())

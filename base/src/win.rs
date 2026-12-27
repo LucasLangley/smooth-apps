@@ -473,17 +473,19 @@ pub fn hand_text(class: &str, text: std::ffi::OsString) -> bool {
     if cfg!(debug_assertions) {
         return false;
     }
-    unsafe {
-        let Ok(h) = FindWindowW(&HSTRING::from(class), None) else { return false };
-        let s: Vec<u16> = HSTRING::from(text.as_os_str()).to_vec();
-        let c = COPYDATASTRUCT { dwData: HAND, cbData: s.len() as u32 * 2, lpData: s.as_ptr() as _ };
-        let mut r = 0;
-        let sent = SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&c as *const _ as _), SMTO_ABORTIFHUNG, 3000, Some(&mut r));
-        if sent.0 == 0 || r != 1 {
-            return false;
-        }
+    let Ok(h) = (unsafe { FindWindowW(&HSTRING::from(class), None) }) else { return false };
+    tell(h, &text) && {
         show(h);
         true
+    }
+}
+/// Manda um texto a uma janela nossa, que o recebe como se o tivessem soltado nela.
+pub fn tell(h: HWND, text: &std::ffi::OsStr) -> bool {
+    unsafe {
+        let s: Vec<u16> = HSTRING::from(text).to_vec();
+        let c = COPYDATASTRUCT { dwData: HAND, cbData: s.len() as u32 * 2, lpData: s.as_ptr() as _ };
+        let mut r = 0;
+        SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&c as *const _ as _), SMTO_ABORTIFHUNG, 3000, Some(&mut r)).0 != 0 && r == 1
     }
 }
 /// Traz a janela para a frente, esteja escondida ou minimizada.
