@@ -1,7 +1,7 @@
 [package]
 name = "smooth-info"
 description = "Propriedades de arquivos e pastas, no estilo do Smooth"
-version = "1.7.1"
+version = "1.7.2"
 edition = "2021"
 license = "GPL-3.0-only"
 publish = false

@@ -244,7 +244,9 @@ mod tests {
                 assert_eq!(get(&a).unwrap_err().kind(), ErrorKind::PermissionDenied);
                 a.key = Some("outra".into());
                 assert!(!a.fits());
-                assert_eq!(get(&a).unwrap_err().kind(), ErrorKind::PermissionDenied);
+                // Na cifra antiga, umas poucas senhas erradas passam pela abertura e dão em lixo.
+                let e = get(&a).unwrap_err().kind();
+                assert!(e == ErrorKind::PermissionDenied || how == "traditional" && e == ErrorKind::InvalidData, "{how} {pack}: {e:?}");
                 a.key = Some("segredo 9".into());
                 assert!(a.fits());
                 let to = d.join(format!("fora-{how}-{pack}"));
