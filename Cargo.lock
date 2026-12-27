@@ -150,6 +150,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-disk"
+version = "0.1.0"
+dependencies = [
+ "smooth-base",
+ "smooth-compose",
+ "smooth-motion",
+ "smooth-shapes",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
 name = "smooth-files"
 version = "0.3.0"
 dependencies = [
