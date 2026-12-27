@@ -70,7 +70,7 @@ $apps = @(
     @{ Name = 'Smooth Drives'; About = (Say 'Cuida dos discos' 'Looks after the drives') }
     @{ Name = 'Smooth Store'; About = (Say 'Acha, instala e atualiza programas' 'Finds, installs and updates programs') }
     @{ Name = 'Smooth Board'; About = (Say 'Quadro branco sem fim' 'An endless whiteboard') }
-    @{ Name = 'Smooth Games'; About = (Say 'Paciência e Campo minado' 'Solitaire and Minesweeper') }
+    @{ Name = 'Smooth Games'; About = (Say 'Paciência, FreeCell, Spider e Campo minado' 'Solitaire, FreeCell, Spider and Minesweeper') }
     @{ Name = 'Smooth Write'; About = (Say 'Editor de documentos' 'Document editor'); Types = 'rtf docx' }
     @{ Name = 'Smooth People'; About = (Say 'Contatos' 'Contacts'); Types = 'vcf' }
     @{ Name = 'Smooth Compare'; About = (Say 'Compara arquivos e pastas' 'Compares files and folders') }
@@ -166,7 +166,7 @@ $menus = @(
 )
 # Tipos em que "Editar" ou "Abrir" ainda chama o Bloco de Notas antigo.
 $texts = 'SystemFileAssociations\text', 'batfile', 'cmdfile', 'regfile', 'VBSFile', 'VBEFile', 'JSFile', 'JSEFile', 'WSFFile', 'inifile', 'inffile', 'txtfile', 'txtfilelegacy'
-$runs = @{ 'notepad.exe' = 'Smooth Notes'; 'mspaint.exe' = 'Smooth Paint'; 'SnippingTool.exe' = 'Smooth Snip'; 'regedit.exe' = 'Smooth Registry'; 'osk.exe' = 'Smooth Keys'; 'magnify.exe' = 'Smooth Lens'; 'cleanmgr.exe' = 'Smooth Clean'; 'dfrgui.exe' = 'Smooth Drives' }
+$runs = @{ 'notepad.exe' = 'Smooth Notes'; 'mspaint.exe' = 'Smooth Paint'; 'SnippingTool.exe' = 'Smooth Snip'; 'regedit.exe' = 'Smooth Registry'; 'osk.exe' = 'Smooth Keys'; 'magnify.exe' = 'Smooth Lens'; 'cleanmgr.exe' = 'Smooth Clean'; 'dfrgui.exe' = 'Smooth Drives'; 'sndvol.exe' = 'Smooth Mixer'; 'write.exe' = 'Smooth Write'; 'wordpad.exe' = 'Smooth Write' }
 function Test-Ours([string]$command) { $command -like '*\Smooth Apps\Smooth *.exe*' -or $command -like "*$Destino\*" }
 function Restore-Menus {
     foreach ($m in $menus) { $user.DeleteSubKeyTree("$classes\$($m.At)\shell\$($m.App -replace ' ', '.')", $false) }

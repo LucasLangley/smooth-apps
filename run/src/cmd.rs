@@ -17,7 +17,7 @@ macro_rules! n {
         || tr!($s)
     };
 }
-pub const TOOLS: [Tool; 44] = [
+pub const TOOLS: [Tool; 45] = [
     (n!("Prompt de Comando"), "cmd", '\u{E756}'),
     (n!("PowerShell"), "powershell", '\u{E756}'),
     (n!("Bloco de notas"), "notepad", '\u{E70F}'),
@@ -39,6 +39,7 @@ pub const TOOLS: [Tool; 44] = [
     (n!("Painel de Controle"), "control", '\u{E713}'),
     (n!("Programas e recursos"), "appwiz.cpl", '\u{E74C}'),
     (n!("Conexões de rede"), "ncpa.cpl", '\u{E839}'),
+    (n!("Volume de cada programa"), "sndvol", '\u{E9E9}'),
     (n!("Som"), "mmsys.cpl", '\u{E767}'),
     (n!("Mouse"), "main.cpl", '\u{E962}'),
     (n!("Data e hora"), "timedate.cpl", '\u{E823}'),
@@ -64,9 +65,13 @@ pub const TOOLS: [Tool; 44] = [
     (n!("Lixeira"), "shell:recyclebinfolder", '\u{E74D}'),
 ];
 /// O nosso que faz o mesmo que o do Windows, e com que pedido abre.
-const OURS: [(&str, &str, &str); 21] = [
+const OURS: [(&str, &str, &str); 25] = [
     ("notepad", "Notes", ""),
-    ("write", "Notes", ""),
+    ("write", "Write", ""),
+    ("wordpad", "Write", ""),
+    ("sndvol", "Mixer", ""),
+    ("wab", "People", ""),
+    ("fc", "Compare", ""),
     ("calc", "Calc", ""),
     ("mspaint", "Paint", ""),
     ("pbrush", "Paint", ""),

@@ -200,6 +200,8 @@ pub enum Do {
     CopyPath,
     Rename,
     Clip,
+    Resize,
+    Compare,
     Edit,
     With,
     Terminal,
@@ -2095,6 +2097,21 @@ impl App {
                     let _ = std::process::Command::new(x).args(v).spawn();
                 }
             }
+            Do::Resize => {
+                // Muitos caminhos não cabem na linha de comando: vão pela entrada.
+                use std::io::Write;
+                if let Some(mut c) = ops::sibling("Resize").and_then(|x| std::process::Command::new(x).arg("--lista").stdin(std::process::Stdio::piped()).spawn().ok()) {
+                    let all: Vec<_> = v.iter().map(|p| p.to_string_lossy()).collect();
+                    if let Some(mut i) = c.stdin.take() {
+                        let _ = i.write_all(all.join("\n").as_bytes());
+                    }
+                }
+            }
+            Do::Compare => {
+                if let Some(x) = ops::sibling("Compare") {
+                    let _ = std::process::Command::new(x).args(v).spawn();
+                }
+            }
             Do::Edit => {
                 if let Some(n) = v.first().and_then(|p| stand::editor(p)) {
                     stand::run(n, &v);
@@ -2225,6 +2242,8 @@ impl App {
                 item('\u{E74D}', tr!("Mover para a Lixeira"), "Del", Do::Recycle),
                 Row::Line,
                 item('\u{E8B2}', if n > 1 { tr!("Juntar em um vídeo") } else { tr!("Cortar vídeo") }, "", Do::Clip),
+                item('\u{E740}', if n > 1 { tr!("Redimensionar imagens") } else { tr!("Redimensionar imagem") }, "", Do::Resize),
+                item('\u{E89A}', tr!("Comparar"), "", Do::Compare),
                 item('\u{E8EA}', tr!("Enviar para o celular"), "", Do::Send),
                 item('\u{E946}', tr!("Propriedades"), "Alt+Enter", Do::Properties),
                 item('\u{E712}', tr!("Mais opções do Windows"), "", Do::More),
@@ -2242,6 +2261,14 @@ impl App {
         let film = |p: &PathBuf, more: &[&str]| p.extension().is_some_and(|e| FILMS.iter().chain(more).any(|x| e.eq_ignore_ascii_case(x)));
         if ops::sibling("Clip").is_none() || !self.subject.iter().any(|p| film(p, &[])) || !self.subject.iter().all(|p| film(p, &["jpg", "jpeg", "png", "mp3", "m4a", "wav"])) {
             rows.retain(|r| !matches!(r, Row::Item(i) if i.act == Do::Clip));
+        }
+        let picture = |p: &PathBuf| p.extension().is_some_and(|e| ["jpg", "jpeg", "png", "bmp", "webp", "heic", "heif", "avif", "tif", "tiff"].iter().any(|x| e.eq_ignore_ascii_case(x)));
+        if ops::sibling("Resize").is_none() || self.subject.is_empty() || !self.subject.iter().all(picture) {
+            rows.retain(|r| !matches!(r, Row::Item(i) if i.act == Do::Resize));
+        }
+        // Dois arquivos, ou duas pastas.
+        if ops::sibling("Compare").is_none() || self.subject.len() != 2 || self.subject[0].is_dir() != self.subject[1].is_dir() {
+            rows.retain(|r| !matches!(r, Row::Item(i) if i.act == Do::Compare));
         }
         if self.pick.is_some() {
             rows.retain(|r| !matches!(r, Row::Item(i) if [Do::OpenTab, Do::Beside].contains(&i.act)));

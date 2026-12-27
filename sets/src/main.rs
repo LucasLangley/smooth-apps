@@ -814,7 +814,12 @@ impl Program for Sets {
             }
             Act::Choose(w, i) => self.choose(d, w, i),
             Act::Link(i) => {
-                if sys::REAL && !files::open(Path::new(LINKS[i].uri)) {
+                let done = match LINKS[i].uri.strip_prefix("smooth:") {
+                    _ if !sys::REAL => true,
+                    Some(n) => ops::sibling(n).is_some_and(|x| std::process::Command::new(x).spawn().is_ok()),
+                    None => files::open(Path::new(LINKS[i].uri)),
+                };
+                if !done {
                     d.say(tr!("O Windows não abriu essa tela"));
                 }
                 Ok(())

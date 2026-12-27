@@ -3386,3 +3386,7 @@
 "As sequências do rei ao ás, do mesmo naipe, vêm para cá." = "Runs from king to ace, all of one suit, come here."
 "Ponha uma carta em cada coluna vazia antes de distribuir." = "Put a card in every empty column before dealing."
 "Há uma coluna vazia" = "A column is empty"
+"Trocar teclas e criar atalhos" = "Swap keys and make shortcuts"
+"Comparar" = "Compare"
+"Comparar com…" = "Compare with…"
+"Redimensionar imagem" = "Resize image"

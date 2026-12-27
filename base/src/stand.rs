@@ -17,7 +17,9 @@ const APPS: [(&str, &str); 8] = [
     ("microsoft.windowsterminal_", "Terminal"),
     ("microsoft.mediaplayer", "Play"),
 ];
-const FILES: [(&str, &str); 6] = [("notepad.exe", "Notes"), ("wordpad.exe", "Notes"), ("wmplayer.exe", "Play"), ("mspaint.exe", "Paint"), ("photoviewer.dll", "Photos"), ("fontview.exe", "Fonts")];
+const FILES: [(&str, &str); 7] = [("notepad.exe", "Notes"), ("wordpad.exe", "Write"), ("wab.exe", "People"), ("wmplayer.exe", "Play"), ("mspaint.exe", "Paint"), ("photoviewer.dll", "Photos"), ("fontview.exe", "Fonts")];
+/// O que o Windows não sabe abrir sozinho, e um dos nossos sabe.
+const KINDS: [(&str, &str); 8] = [("rtf", "Write"), ("docx", "Write"), ("vcf", "People"), ("ics", "Calendar"), ("heic", "Photos"), ("avif", "Photos"), ("flac", "Play"), ("mkv", "Play")];
 const FILMS: [&str; 9] = ["mp4", "m4v", "mov", "mkv", "avi", "wmv", "webm", "m2ts", "3gp"];
 /// O que o nosso programa de desenho abre.
 const DRAWN: [&str; 11] = ["png", "jpg", "jpeg", "jpe", "jfif", "bmp", "dib", "gif", "tif", "tiff", "webp"];
@@ -37,7 +39,16 @@ fn same(app: Option<&str>, exe: Option<&str>, ext: &str) -> Option<&'static str>
     if let Some(n) = app.and_then(|a| APPS.iter().find(|x| a.starts_with(x.0))) {
         return Some(n.1);
     }
-    let name = exe?.rsplit('\\').next()?;
+    let kind = || KINDS.iter().find(|x| x.0 == ext).map(|x| x.1);
+    // O correio da Microsoft também se oferece para os eventos.
+    if ext == "ics" && app.is_some_and(|a| a.starts_with("microsoft.outlookforwindows_")) {
+        return kind();
+    }
+    let Some(name) = exe.and_then(|e| e.rsplit('\\').next()) else { return if app.is_none() { kind() } else { None } };
+    // Ninguém abre este tipo: o Windows perguntaria com o quê.
+    if name == "openwith.exe" {
+        return kind();
+    }
     if let Some(n) = FILES.iter().find(|x| x.0 == name) {
         return Some(n.1);
     }
@@ -59,11 +70,13 @@ fn start(name: &str, v: &[PathBuf]) -> bool {
 pub fn open(p: &Path) -> bool {
     p.is_file() && ours(p, "open").is_some_and(|n| start(n, &[p.to_path_buf()]))
 }
-/// O programa nosso que muda este arquivo: texto ou imagem.
+/// O programa nosso que muda este arquivo: texto, documento ou imagem.
 pub fn editor(p: &Path) -> Option<&'static str> {
     let e = ext(p);
     let n = if DRAWN.contains(&e.as_str()) {
         "Paint"
+    } else if ours(p, "open") == Some("Write") {
+        "Write"
     } else if ours(p, "open") == Some("Notes") || ours(p, "edit") == Some("Notes") {
         "Notes"
     } else {
@@ -132,6 +145,11 @@ mod tests {
         assert_eq!(f(None, Some(r"c:\programas\outro\editor.exe"), "txt"), None);
         assert_eq!(f(Some("videolan.vlc"), Some(r"c:\vlc\vlc.exe"), "mp4"), None);
         assert_eq!(f(None, None, "txt"), None);
+        assert_eq!(f(None, Some(r"c:\windows\system32\openwith.exe"), "rtf"), Some("Write"));
+        assert_eq!(f(None, Some(r"c:\windows\system32\openwith.exe"), "xyz"), None);
+        assert_eq!(f(Some("outro.editor!app"), None, "docx"), None);
+        assert_eq!(f(None, Some(r"c:\office\winword.exe"), "docx"), None);
+        assert_eq!(f(Some("microsoft.outlookforwindows_8wekyb3d8bbwe!app"), Some(r"c:\olk.exe"), "ics"), Some("Calendar"));
     }
     #[test]
     fn pasta_e_nada_ficam_com_o_windows() {
