@@ -481,6 +481,20 @@ name = "smooth-motion"
 version = "0.6.0"
 
 [[package]]
+name = "smooth-net"
+version = "1.4.0"
+dependencies = [
+ "smooth-base",
+ "smooth-compose",
+ "smooth-motion",
+ "smooth-shapes",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
 name = "smooth-notes"
 version = "1.4.0"
 dependencies = [

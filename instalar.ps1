@@ -78,6 +78,7 @@ $apps = @(
     @{ Name = 'Smooth Mixer'; About = (Say 'Volume de cada programa' 'Volume of each program') }
     @{ Name = 'Smooth Saver'; About = (Say 'Proteção de tela' 'Screen saver') }
     @{ Name = 'Smooth Resize'; About = (Say 'Muda tamanho e formato de imagens' 'Changes the size and format of images') }
+    @{ Name = 'Smooth Net'; About = (Say 'Testa a internet e mostra a rede' 'Tests the internet and shows the network') }
     @{ Name = 'Smooth Clean'; About = (Say 'Limpeza do disco' 'Disk cleanup') }
     @{ Name = 'Smooth Lens'; About = (Say 'Lupa' 'Magnifier') }
     @{ Name = 'Smooth Keys'; About = (Say 'Teclado na tela' 'On-screen keyboard') }

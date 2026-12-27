@@ -22,6 +22,7 @@ pub const LINKS: &[Link] = &[
     l(Sound, '\u{E15E}', "Painel de som antigo", "mmsys.cpl", "sons do sistema espacial"),
     l(Network, '\u{E701}', "Escolher uma rede Wi-Fi", "ms-availablenetworks:", "senha internet conectar"),
     l(Network, '\u{E702}', "Parear um aparelho Bluetooth", "ms-settings:bluetooth", "fone controle teclado mouse"),
+    l(Network, '\u{E9D9}', "Testar a internet e ver a rede", "smooth:Net", "ping lenta caindo aparelhos consumo caminho"),
     l(Network, '\u{E705}', "VPN", "ms-settings:network-vpn", ""),
     l(Network, '\u{E774}', "Proxy", "ms-settings:network-proxy", ""),
     l(Network, '\u{E88A}', "Compartilhar a internet", "ms-settings:network-mobilehotspot", "hotspot roteador"),
