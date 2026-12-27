@@ -1,4 +1,4 @@
-//! 7z com senha, ou compactado em PPMd, que o leitor do Windows erra. Os outros continuam com ele.
+//! 7z com senha, ou compactado de um jeito que o leitor do Windows erra, como PPMd. Os outros continuam com ele.
 use crate::bzip::Bzip;
 use crate::chain::Chain;
 use crate::crc;
@@ -20,7 +20,11 @@ const BIG: u64 = 256 << 20;
 const AES: u64 = 0x06f1_0701;
 /// Os que sabemos desfazer, além da AES.
 const PPMD: u64 = 0x30401;
-const KNOWN: [u64; 12] = [0, 3, 4, 0x21, 0x30101, PPMD, 0x40108, 0x40109, 0x40202, 0x303_0103, 0x303_011b, AES];
+/// O que o leitor do Windows também sabe.
+const COMMON: [u64; 8] = [0, 0x21, 0x30101, 0x40108, 0x40202, 4, 0x303_0103, 0x303_011b];
+fn known(id: u64) -> bool {
+    COMMON.contains(&id) || [3, 0x40109, PPMD, AES].contains(&id) || crate::jumps::of(id).is_some()
+}
 
 struct Coder {
     id: u64,
@@ -308,7 +312,7 @@ impl<'a> Text<'a> {
             let (size, sum) = spot.map_or((0, None), |(f, k)| s.subs[f][k]);
             let shut = spot.and_then(|(f, _)| {
                 let f = &s.folders[f];
-                if f.coders.iter().any(|c| !KNOWN.contains(&c.id)) { Some(Why::Method) } else { f.locked().then_some(Why::Locked) }
+                if f.coders.iter().any(|c| !known(c.id)) { Some(Why::Method) } else { f.locked().then_some(Why::Locked) }
             });
             items.push(Item { name, dir, size: if dir { 0 } else { size }, packed: 0, time: times[i], crc: sum.unwrap_or(0), shut, seal: None, method: 0, at: i as u64 });
         }
@@ -431,21 +435,20 @@ impl Streams {
             _ if c.ins != 1 => return Err(broken()),
             0 => one,
             3 => Box::new(Delta::new(one, &c.props)?),
-            4 | 0x303_0103 => Box::new(Bcj::new(one)),
             0x21 => Box::new(Lzma2::new(one, &c.props, all)?),
             0x30101 => Box::new(Lzma::new(one, &c.props, all)?),
             0x40108 | 0x40109 => Box::new(Piped::new(one, c.id == 0x40109)),
             0x40202 => Box::new(Bzip::new(one)),
             PPMD => Box::new(Ppmd::new(one, &c.props, all)?),
             AES => Box::new(Aes::new(one, &c.props, key)?),
-            _ => return Err(Error::new(ErrorKind::Unsupported, "usa uma compactação que este programa não conhece")),
+            id => Box::new(Bcj::new(one, id, &c.props)?.ok_or_else(|| Error::new(ErrorKind::Unsupported, "usa uma compactação que este programa não conhece"))?),
         };
         Ok(Box::new(r.take(all)))
     }
 }
 
 impl Book {
-    /// Nada se não há senha nem PPMd nele: aí o Windows lê. Sem `key`, um que esconde até os nomes
+    /// Nada se o Windows sabe lê-lo sozinho. Sem `key`, um que esconde até os nomes
     /// dá `PermissionDenied`.
     pub fn open(p: &Path, key: Option<&str>) -> Result<Option<(Book, Vec<Item>)>> {
         let mut f = Chain::open(p)?;
@@ -495,8 +498,8 @@ impl Book {
                     }
                     let (items, spots) = if id == 5 { t.files(&s)? } else { (vec![], vec![]) };
                     let all = || s.folders.iter().flat_map(|f| &f.coders).map(|c| c.id);
-                    // Com PPMd, só se dermos conta do resto também.
-                    let any = hidden || s.folders.iter().any(Folder::locked) || all().any(|c| c == PPMD) && all().all(|c| KNOWN.contains(&c));
+                    // Sem senha, só o que ele não saberia, e se dermos conta de tudo.
+                    let any = hidden || s.folders.iter().any(Folder::locked) || all().any(|c| !COMMON.contains(&c)) && all().all(known);
                     return Ok(any.then_some((Book { s, spots }, items)));
                 }
                 23 => {
@@ -664,7 +667,16 @@ mod tests {
             }
         }
         // Um filtro de que não sabemos nada: diz isso, e não que a senha está errada.
-        let z = seven(&d, &["-m0=ppc", "-m1=lzma", "-pa"], "ppc.7z");
+        let z = seven(&d, &["-m0=ppc", "-m1=lzma", "-mhc=off", "-pa"], "ppc.7z");
+        let mut b = std::fs::read(&z).unwrap();
+        let at = b.windows(4).rposition(|w| w == [3, 3, 2, 5]).unwrap();
+        b[at + 3] = 0x7f;
+        let head = 32 + u64::from_le_bytes(b[12..20].try_into().unwrap()) as usize;
+        let sum = crate::crc(0, &b[head..]).to_le_bytes();
+        b[28..32].copy_from_slice(&sum);
+        let sum = crate::crc(0, &b[12..32]).to_le_bytes();
+        b[8..12].copy_from_slice(&sum);
+        std::fs::write(&z, b).unwrap();
         assert!(Archive::open(&z).unwrap().items.iter().any(|i| i.shut == Some(Why::Method)));
         std::fs::remove_dir_all(d).unwrap();
     }
@@ -678,7 +690,7 @@ mod tests {
         wide.extend(wide.clone());
         wide.extend([7; 200_000]);
         std::fs::write(d.join("Coisas/longe.bin"), wide).unwrap();
-        for m in ["Deflate64", "BZip2", "LZMA"] {
+        for m in ["Deflate64", "BZip2", "LZMA", "xz", "PPMd"] {
             for lock in ["", "-mem=AES256", "-mem=ZipCrypto"] {
                 let how = format!("-mm={m}");
                 let mut how = vec!["-tzip", how.as_str()];
@@ -699,12 +711,100 @@ mod tests {
                     a.read(i, &mut b, &mut |_| true).unwrap_or_else(|e| panic!("{m} {lock} {}: {e}", i.name));
                     assert!(b == std::fs::read(d.join(&i.name)).unwrap(), "{m} {lock} {}", i.name);
                 }
-                // Um estragado no meio não passa.
-                let mut b = std::fs::read(&z).unwrap();
-                let half = b.len() / 2;
-                b[half] ^= 1;
-                std::fs::write(&z, b).unwrap();
-                assert!(a.items.iter().any(|i| !i.dir && a.read(i, &mut std::io::sink(), &mut |_| true).is_err()), "{m} {lock}");
+                // Um estragado no meio não passa, seja onde for, nem derruba.
+                let good = std::fs::read(&z).unwrap();
+                let from = good.windows(8).position(|w| w == b"prog.exe").unwrap() + 200;
+                for k in 0..if lock.is_empty() { 24 } else { 2 } {
+                    let mut b = good.clone();
+                    let at = from + k * 4001;
+                    b[at] ^= 1 << (k % 8);
+                    std::fs::write(&z, b).unwrap();
+                    let bad = a.items.iter().any(|i| !i.dir && a.read(i, &mut std::io::sink(), &mut |_| true).is_err());
+                    assert!(bad, "{m} {lock} {at}");
+                }
+            }
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    /// Muito texto e pouca memória: aí o PPMd do zip recomeça, ou se poda, muitas vezes.
+    #[test]
+    #[ignore = "precisa de um 7-Zip, em SMOOTH_7Z"]
+    fn abre_ppmd_de_zip() {
+        let d = place("k");
+        let mut text = vec![];
+        for f in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() {
+            text.extend(std::fs::read(f.unwrap().path()).unwrap());
+        }
+        // Números que não se repetem, para gastar a memória.
+        let mut n = 1u32;
+        for _ in 0..200_000 {
+            n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            text.extend(format!("{:x} ", n >> 9).bytes());
+        }
+        text.extend(text.clone());
+        std::fs::write(d.join("Coisas/texto.txt"), text).unwrap();
+        for (i, (level, how)) in [("-mx=5", "o=6:mem=1m"), ("-mx=9", "o=8:mem=1m"), ("-mx=9", "o=16:mem=2m"), ("-mx=9", "o=2:mem=1m"), ("-mx=9", "o=12:mem=16m"), ("-mx=3", "o=16:mem=1m")].iter().enumerate() {
+            let z = seven(&d, &["-tzip", level, &format!("-mm=PPMd:{how}")], &format!("{i}.zip"));
+            let a = Archive::open(&z).unwrap();
+            for i in a.items.iter().filter(|i| !i.dir) {
+                let mut b = vec![];
+                a.read(i, &mut b, &mut |_| true).unwrap_or_else(|e| panic!("{level} {how} {}: {e}", i.name));
+                assert!(b == std::fs::read(d.join(&i.name)).unwrap(), "{level} {how} {}", i.name);
+            }
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    /// Os saltos de cada processador voltam ao que eram, com e sem senha.
+    #[test]
+    #[ignore = "precisa de um 7-Zip, em SMOOTH_7Z"]
+    fn abre_de_outros_processadores() {
+        let d = place("j");
+        // Instruções inventadas, com muitos saltos de todos eles.
+        let (mut b, mut n) = (vec![], 7u64);
+        while b.len() < 700_001 {
+            n = n.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            let v = (n >> 32) as u32;
+            let near = v >> 8 & 0x3ff;
+            match v % 11 {
+                0 => b.extend((0x4800_0001 | near << 2).to_be_bytes()),
+                1 => b.extend((0xeb00_0000 | near).to_le_bytes()),
+                2 => b.extend((0x4000_0000 | near).to_be_bytes()),
+                3 => b.extend((0x7fff_ff00 | near).to_be_bytes()),
+                4 => b.extend((0x9400_0000 | near).to_le_bytes()),
+                5 => b.extend((0x9000_0000 | v & 0x60ff_ffe0).to_le_bytes()),
+                6 => b.extend([v as u8, 0xf0 | (v >> 8 & 7) as u8, (v >> 16) as u8, 0xf8 | (v >> 24 & 7) as u8]),
+                7 => b.extend([0xef, (v >> 8) as u8 & 0xf2, (v >> 16) as u8, (v >> 24) as u8]),
+                8 => {
+                    // Um par que o RISC-V usa, com o mesmo registro nas duas.
+                    let r = v >> 8 & 31;
+                    b.extend((0x17 | r << 7 | v & 0x000f_f000).to_le_bytes());
+                    b.extend((0x3 | r << 15 | v & 0xfff0_0f80).to_le_bytes());
+                }
+                9 => {
+                    // Três instruções do Itanium, das quais algumas são saltos.
+                    let one = 5u128 << 37 | (near as u128) << 13;
+                    b.resize(b.len().next_multiple_of(16), 0);
+                    b.extend(([0x10u128, 0x12, 0x16, 0x1c][near as usize & 3] | one << 5 | one << 46 | one << 87).to_le_bytes());
+                }
+                _ => b.extend(v.to_le_bytes()),
+            }
+        }
+        std::fs::write(d.join("Coisas/saltos.bin"), &b).unwrap();
+        for f in ["PPC", "IA64", "ARM", "ARMT", "SPARC", "ARM64", "RISCV", "SWAP2", "SWAP4", "Delta:4"] {
+            for lock in [false, true] {
+                let m = format!("-m0={f}");
+                let mut how = vec![m.as_str(), "-m1=lzma2"];
+                how.extend(lock.then_some("-pção 1é"));
+                let z = seven(&d, &how, &format!("{}{lock}.7z", &f[..3]));
+                let mut a = Archive::open(&z).unwrap();
+                assert_eq!(a.asks(), lock);
+                a.key = lock.then(|| "ção 1é".into());
+                for i in a.items.iter().filter(|i| !i.dir) {
+                    let mut b = vec![];
+                    a.read(i, &mut b, &mut |_| true).unwrap_or_else(|e| panic!("{f} {}: {e}", i.name));
+                    assert!(b == std::fs::read(d.join(&i.name)).unwrap(), "{f} {}", i.name);
+                }
+                std::fs::remove_file(z).unwrap();
             }
         }
         std::fs::remove_dir_all(d).unwrap();

@@ -6,26 +6,78 @@ use crate::read::bad;
 use std::io::{Error, ErrorKind, Read, Result};
 
 /// O tamanho de uma unidade: um contexto, ou dois símbolos.
-const UNIT: u32 = 12;
-const KINDS: usize = 38;
-const MOST: u32 = 124;
-const PERIOD: u32 = 7;
-const ESCAPES: [u8; 16] = [25, 14, 9, 7, 5, 5, 4, 4, 4, 3, 3, 3, 2, 2, 2, 2];
-const START: [u16; 8] = [0x3cdd, 0x1f3f, 0x59bf, 0x48f3, 0x64a1, 0x5abc, 0x6632, 0x6051];
+pub(crate) const UNIT: u32 = 12;
+pub(crate) const KINDS: usize = 38;
+pub(crate) const MOST: u32 = 124;
+pub(crate) const PERIOD: u32 = 7;
+pub(crate) const ESCAPES: [u8; 16] = [25, 14, 9, 7, 5, 5, 4, 4, 4, 3, 3, 3, 2, 2, 2, 2];
+pub(crate) const START: [u16; 8] = [0x3cdd, 0x1f3f, 0x59bf, 0x48f3, 0x64a1, 0x5abc, 0x6632, 0x6051];
 
 #[derive(Clone, Copy)]
-struct See {
-    sum: u16,
-    shift: u8,
-    count: u8,
+pub(crate) struct See {
+    pub sum: u16,
+    pub shift: u8,
+    pub count: u8,
 }
 /// Um símbolo num contexto: quantas vezes veio e para onde leva.
 #[derive(Clone, Copy)]
-struct State {
-    sym: u8,
-    freq: u8,
-    next: u32,
+pub(crate) struct State {
+    pub sym: u8,
+    pub freq: u8,
+    pub next: u32,
 }
+/// Os dois modelos leem e escrevem a memória do mesmo jeito.
+macro_rules! memory {
+    ($t:ty) => {
+        impl $t {
+            fn get16(&self, p: u32) -> u32 {
+                let p = p as usize;
+                u16::from_le_bytes([self.m[p], self.m[p + 1]]) as u32
+            }
+            fn get32(&self, p: u32) -> u32 {
+                u32::from_le_bytes(self.m[p as usize..p as usize + 4].try_into().unwrap())
+            }
+            fn put16(&mut self, p: u32, v: u32) {
+                self.m[p as usize..p as usize + 2].copy_from_slice(&(v as u16).to_le_bytes());
+            }
+            fn put32(&mut self, p: u32, v: u32) {
+                self.m[p as usize..p as usize + 4].copy_from_slice(&v.to_le_bytes());
+            }
+            fn sym(&self, s: u32) -> u8 {
+                self.m[s as usize]
+            }
+            fn freq(&self, s: u32) -> u32 {
+                self.m[s as usize + 1] as u32
+            }
+            fn next(&self, s: u32) -> u32 {
+                self.get32(s + 2)
+            }
+            fn state(&self, s: u32) -> State {
+                State { sym: self.sym(s), freq: self.m[s as usize + 1], next: self.next(s) }
+            }
+            fn set(&mut self, s: u32, v: State) {
+                (self.m[s as usize], self.m[s as usize + 1]) = (v.sym, v.freq);
+                self.put32(s + 2, v.next);
+            }
+            fn swap(&mut self, a: u32, b: u32) {
+                let (x, y) = (self.state(a), self.state(b));
+                self.set(a, y);
+                self.set(b, x);
+            }
+            fn sum(&self, c: u32) -> u32 {
+                self.get16(c + 2)
+            }
+            fn stats(&self, c: u32) -> u32 {
+                self.get32(c + 4)
+            }
+            fn suffix(&self, c: u32) -> u32 {
+                self.get32(c + 8)
+            }
+        }
+    };
+}
+pub(crate) use memory;
+memory!(Model);
 /// Um contexto tem, em 12 bytes: quantos símbolos, a soma deles, onde estão e o contexto menor.
 /// O de um símbolo só guarda o símbolo no lugar da soma e do endereço.
 struct Model {
@@ -57,20 +109,25 @@ struct Model {
     ns_see: [u8; 256],
     ns_bin: [u8; 256],
 }
+/// Os tamanhos de pedaço que há, e o menor deles que serve para cada conta.
+pub(crate) fn sizes() -> ([u8; KINDS], [u8; 128]) {
+    let (mut to_units, mut to_kind, mut k) = ([0; KINDS], [0; 128], 0);
+    for (i, u) in to_units.iter_mut().enumerate() {
+        for _ in 0..if i >= 12 { 4 } else { (i >> 2) + 1 } {
+            to_kind[k] = i as u8;
+            k += 1;
+        }
+        *u = k as u8;
+    }
+    (to_units, to_kind)
+}
 /// Não coube: o modelo começa de novo.
-struct Full;
+pub(crate) struct Full;
 
 impl Model {
     fn new(order: u32, size: u32) -> Model {
         let base = 4 - (size & 3);
-        let (mut to_units, mut to_kind, mut k) = ([0; KINDS], [0; 128], 0);
-        for (i, u) in to_units.iter_mut().enumerate() {
-            for _ in 0..if i >= 12 { 4 } else { (i >> 2) + 1 } {
-                to_kind[k] = i as u8;
-                k += 1;
-            }
-            *u = k as u8;
-        }
+        let (to_units, to_kind) = sizes();
         let (mut ns_see, mut m, mut k) = ([0u8; 256], 3, 1);
         for (i, v) in ns_see.iter_mut().enumerate() {
             if i < 3 {
@@ -128,51 +185,8 @@ impl Model {
         }
     }
 
-    fn get16(&self, p: u32) -> u32 {
-        let p = p as usize;
-        u16::from_le_bytes([self.m[p], self.m[p + 1]]) as u32
-    }
-    fn get32(&self, p: u32) -> u32 {
-        u32::from_le_bytes(self.m[p as usize..p as usize + 4].try_into().unwrap())
-    }
-    fn put16(&mut self, p: u32, v: u32) {
-        self.m[p as usize..p as usize + 2].copy_from_slice(&(v as u16).to_le_bytes());
-    }
-    fn put32(&mut self, p: u32, v: u32) {
-        self.m[p as usize..p as usize + 4].copy_from_slice(&v.to_le_bytes());
-    }
-    fn sym(&self, s: u32) -> u8 {
-        self.m[s as usize]
-    }
-    fn freq(&self, s: u32) -> u32 {
-        self.m[s as usize + 1] as u32
-    }
-    fn next(&self, s: u32) -> u32 {
-        self.get32(s + 2)
-    }
-    fn state(&self, s: u32) -> State {
-        State { sym: self.sym(s), freq: self.m[s as usize + 1], next: self.next(s) }
-    }
-    fn set(&mut self, s: u32, v: State) {
-        (self.m[s as usize], self.m[s as usize + 1]) = (v.sym, v.freq);
-        self.put32(s + 2, v.next);
-    }
-    fn swap(&mut self, a: u32, b: u32) {
-        let (x, y) = (self.state(a), self.state(b));
-        self.set(a, y);
-        self.set(b, x);
-    }
     fn many(&self, c: u32) -> u32 {
         self.get16(c)
-    }
-    fn sum(&self, c: u32) -> u32 {
-        self.get16(c + 2)
-    }
-    fn stats(&self, c: u32) -> u32 {
-        self.get32(c + 4)
-    }
-    fn suffix(&self, c: u32) -> u32 {
-        self.get32(c + 8)
     }
     /// Onde está o símbolo `y` neste contexto, que o tem com certeza.
     fn seek(&self, c: u32, y: u8) -> u32 {

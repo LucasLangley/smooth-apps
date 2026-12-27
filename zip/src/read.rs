@@ -2,6 +2,9 @@ use crate::chain::{lacks, missing, sliced, Chain};
 use crate::bzip::Bzip;
 use crate::inflate::undo;
 use crate::lzma::{Lzma, Src};
+use crate::ppmd8::Ppmd8;
+use crate::xz::Xz;
+use crate::zstd::Zstd;
 use crate::lock::{Clear, Seal};
 use crate::{rar, seven};
 use crate::{crc, stopped};
@@ -267,7 +270,7 @@ impl Archive {
             if let Some(name) = safe(&name) {
                 let locked = flags & 1 != 0;
                 // O bit 6 é uma cifra que quase ninguém usou.
-                let shut = if ![0, 8, 9, 12, 14].contains(&method) || locked && flags & 0x40 != 0 { Some(Why::Method) } else if locked { Some(Why::Locked) } else { None };
+                let shut = if ![0, 8, 9, 12, 14, 93, 95, 98].contains(&method) || locked && flags & 0x40 != 0 { Some(Why::Method) } else if locked { Some(Why::Locked) } else { None };
                 let seal = locked.then(|| aes.unwrap_or(Seal::Old([h[19], h[13]])));
                 items.push(Item { name, dir, size, packed, time, crc: u32at(h, 16), shut, seal, method, at });
             }
@@ -349,19 +352,23 @@ impl Archive {
             0 => pour(&mut r)?,
             8 | 9 => undo(&mut r, &mut out, i.method == 9)?,
             m => {
-                // Os dois querem ser donos de onde leem, e depois ainda falta a conferência da senha.
+                // Estes querem ser donos de onde leem, e depois ainda falta a conferência da senha.
                 let lent = Arc::new(Mutex::new(r));
                 let mut src: Src = Box::new(Lent(lent.clone()));
-                if m == 12 {
-                    pour(&mut Bzip::new(src))?;
-                } else {
-                    // A versão, o tamanho do que segue, e o que segue.
-                    let mut h = [0u8; 9];
-                    src.read_exact(&mut h)?;
-                    if u16at(&h, 2) != 5 {
-                        return Err(bad("os dados estão estragados"));
+                match m {
+                    12 => pour(&mut Bzip::new(src))?,
+                    93 => pour(&mut Zstd::new(src))?,
+                    95 => pour(&mut Xz::new(src, i.size))?,
+                    98 => pour(&mut Ppmd8::new(src, i.size)?)?,
+                    _ => {
+                        // A versão, o tamanho do que segue, e o que segue.
+                        let mut h = [0u8; 9];
+                        src.read_exact(&mut h)?;
+                        if u16at(&h, 2) != 5 {
+                            return Err(bad("os dados estão estragados"));
+                        }
+                        pour(&mut Lzma::new(src, &h[4..], i.size)?.take(i.size))?;
                     }
-                    pour(&mut Lzma::new(src, &h[4..], i.size)?.take(i.size))?;
                 }
                 r = Arc::into_inner(lent).and_then(|m| m.into_inner().ok()).ok_or_else(|| bad("os dados estão estragados"))?;
             }

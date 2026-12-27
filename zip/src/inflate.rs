@@ -177,28 +177,36 @@ pub fn inflate(r: &mut impl Read, w: &mut impl FnMut(&[u8]) -> Result<()>) -> Re
 }
 /// O mesmo, aos pedidos: quem trabalha é outra linha, que para quando ninguém mais quer.
 pub(crate) struct Piped {
-    from: std::sync::mpsc::Receiver<Result<Vec<u8>>>,
+    from: Option<std::sync::mpsc::Receiver<Result<Vec<u8>>>>,
+    work: Option<std::thread::JoinHandle<()>>,
     now: Vec<u8>,
     at: usize,
 }
 impl Piped {
     pub fn new(mut src: crate::lzma::Src, wide: bool) -> Piped {
         let (tx, from) = std::sync::mpsc::sync_channel(2);
-        std::thread::spawn(move || {
+        let work = std::thread::spawn(move || {
             let r = undo(&mut src, &mut |b| tx.send(Ok(b.to_vec())).map_err(|_| crate::stopped()), wide);
             if let Err(e) = r {
                 let _ = tx.send(Err(e));
             }
         });
-        Piped { from, now: vec![], at: 0 }
+        Piped { from: Some(from), work: Some(work), now: vec![], at: 0 }
+    }
+}
+impl Drop for Piped {
+    /// Espera a outra linha: quando a leitura acaba, o arquivo já está fechado.
+    fn drop(&mut self) {
+        self.from = None;
+        self.work.take().map(|w| w.join());
     }
 }
 impl Read for Piped {
     fn read(&mut self, b: &mut [u8]) -> Result<usize> {
         while self.at == self.now.len() {
-            match self.from.recv() {
-                Ok(v) => (self.now, self.at) = (v?, 0),
-                Err(_) => return Ok(0),
+            match self.from.as_ref().map(|f| f.recv()) {
+                Some(Ok(v)) => (self.now, self.at) = (v?, 0),
+                _ => return Ok(0),
             }
         }
         let n = b.len().min(self.now.len() - self.at);

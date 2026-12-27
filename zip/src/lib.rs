@@ -2,12 +2,16 @@
 mod blake;
 mod bzip;
 mod chain;
+mod jumps;
 pub mod deflate;
 pub mod inflate;
 mod lock;
 mod lzma;
 mod other;
 mod ppmd;
+mod ppmd8;
+mod xz;
+mod zstd;
 mod rar;
 mod read;
 mod seven;

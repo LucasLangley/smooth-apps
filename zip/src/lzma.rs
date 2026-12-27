@@ -438,6 +438,7 @@ impl Read for Lzma2 {
 /// Endereços de saltos que ficaram absolutos para compactar melhor voltam a ser relativos.
 pub(crate) struct Bcj {
     src: Src,
+    undo: crate::jumps::Undo,
     buf: Vec<u8>,
     at: usize,
     /// Até onde já está pronto.
@@ -447,65 +448,14 @@ pub(crate) struct Bcj {
     end: bool,
 }
 impl Bcj {
-    pub fn new(src: Src) -> Bcj {
-        Bcj { src, buf: vec![], at: 0, good: 0, ip: 0, state: 0, end: false }
-    }
-}
-fn edge(b: u8) -> bool {
-    b == 0 || b == 0xff
-}
-/// Devolve quantos bytes ficaram prontos: os últimos dependem dos que ainda vêm.
-fn x86(d: &mut [u8], ip: u32, state: &mut u32) -> usize {
-    const FINE: [bool; 8] = [true, true, true, false, true, false, false, false];
-    const WHERE: [usize; 8] = [0, 1, 2, 2, 3, 3, 3, 3];
-    if d.len() < 5 {
-        return 0;
-    }
-    let (ip, limit) = (ip.wrapping_add(5), d.len() - 4);
-    let (mut at, mut last, mut mask) = (0usize, usize::MAX, *state & 7);
-    loop {
-        while at < limit && d[at] & 0xfe != 0xe8 {
-            at += 1;
-        }
-        if at >= limit {
-            break;
-        }
-        let gap = at.wrapping_sub(last);
-        last = at;
-        if gap > 3 {
-            mask = 0;
-        } else {
-            mask = mask << (gap - 1) & 7;
-            if mask != 0 && (!FINE[mask as usize] || edge(d[at + 4 - WHERE[mask as usize]])) {
-                mask = mask << 1 & 7 | 1;
-                at += 1;
-                continue;
-            }
-        }
-        if !edge(d[at + 4]) {
-            mask = mask << 1 & 7 | 1;
-            at += 1;
-            continue;
-        }
-        let mut src = u32::from_le_bytes(d[at + 1..at + 5].try_into().unwrap());
-        let to = loop {
-            let to = src.wrapping_sub(ip.wrapping_add(at as u32));
-            if mask == 0 {
-                break to;
-            }
-            let i = WHERE[mask as usize] as u32 * 8;
-            if !edge((to >> (24 - i)) as u8) {
-                break to;
-            }
-            src = to ^ ((1u64 << (32 - i)) - 1) as u32;
+    /// Nada se não conhecemos este processador. `props` pode dizer em que endereço começa.
+    pub fn new(src: Src, id: u64, props: &[u8]) -> Result<Option<Bcj>> {
+        let ip = match props {
+            [] => 0,
+            p => u32::from_le_bytes(p.try_into().map_err(|_| broken())?),
         };
-        d[at + 1..at + 4].copy_from_slice(&to.to_le_bytes()[..3]);
-        d[at + 4] = if to >> 24 & 1 == 1 { 0xff } else { 0 };
-        at += 5;
+        Ok(crate::jumps::of(id).map(|undo| Bcj { src, undo, buf: vec![], at: 0, good: 0, ip, state: 0, end: false }))
     }
-    let gap = at.wrapping_sub(last);
-    *state = if gap > 3 { 0 } else { mask << (gap - 1) & 7 };
-    at
 }
 impl Read for Bcj {
     fn read(&mut self, b: &mut [u8]) -> Result<usize> {
@@ -516,7 +466,7 @@ impl Read for Bcj {
             let n = fill(&mut self.src, &mut self.buf[had..])?;
             self.buf.truncate(had + n);
             self.end = self.buf.len() < 1 << 16;
-            self.good = x86(&mut self.buf, self.ip, &mut self.state);
+            self.good = (self.undo)(&mut self.buf, self.ip, &mut self.state);
             self.ip = self.ip.wrapping_add(self.good as u32);
             if self.end {
                 self.good = self.buf.len();
