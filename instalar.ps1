@@ -21,6 +21,9 @@ param(
     [string]$Chave = 'Software'
 )
 $ErrorActionPreference = 'Stop'
+# Na língua do Windows, como os programas.
+$lang = if ($env:SMOOTH_APPS_LANG) { $env:SMOOTH_APPS_LANG } else { (Get-UICulture).Name }
+function Say([string]$pt, [string]$en) { if ($lang -like 'pt*') { $pt } else { $en } }
 $user = [Microsoft.Win32.Registry]::CurrentUser
 $classes = "$Chave\Classes"
 $newWindow = "$classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}"
@@ -30,32 +33,32 @@ $dialogs = '{DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7}', '{C0B4E2F3-BA21-4773-8DBA-3
 $dll = 'Smooth Dialog.dll'
 
 $apps = @(
-    @{ Name = 'Smooth Files'; About = 'Gerenciador de arquivos' }
-    @{ Name = 'Smooth Photos'; About = 'Visualizador de imagens'; Types = 'jpg jpeg jpe jfif png bmp dib gif tif tiff ico webp heic heif avif jxl' }
-    @{ Name = 'Smooth Tasks'; About = 'Gerenciador de tarefas' }
-    @{ Name = 'Smooth Calc'; About = 'Calculadora' }
-    @{ Name = 'Smooth Notes'; About = 'Bloco de notas'; Types = 'txt log md ini cfg json csv' }
-    @{ Name = 'Smooth Clock'; About = 'Relógio, alarme, timer e cronômetro' }
-    @{ Name = 'Smooth Snip'; About = 'Captura de tela' }
-    @{ Name = 'Smooth Play'; About = 'Player de música e vídeo'; Types = 'mp3 m4a aac flac wav wma ogg opus aif aiff mp4 m4v mkv avi mov wmv webm mpg mpeg m2ts 3gp flv' }
-    @{ Name = 'Smooth Clip'; About = 'Corta e junta vídeos' }
-    @{ Name = 'Smooth Voice'; About = 'Gravador de voz' }
-    @{ Name = 'Smooth Paint'; About = 'Desenho e edição de imagem'; Types = 'png jpg jpeg bmp' }
-    @{ Name = 'Smooth Terminal'; About = 'Terminal' }
-    @{ Name = 'Smooth Settings'; About = 'Configurações do Windows' }
-    @{ Name = 'Smooth PDF'; About = 'Leitor de PDF'; Types = 'pdf' }
-    @{ Name = 'Smooth Find'; About = 'Busca de arquivos no computador todo' }
-    @{ Name = 'Smooth Disk'; About = 'O que ocupa espaço no disco' }
-    @{ Name = 'Smooth Emoji'; About = 'Emojis e símbolos' }
-    @{ Name = 'Smooth Zones'; About = 'Janelas arrumadas em zonas' }
-    @{ Name = 'Smooth Send'; About = 'Troca arquivos com o celular pelo Wi-Fi' }
-    @{ Name = 'Smooth Pass'; About = 'Cofre de senhas' }
-    @{ Name = 'Smooth Mail'; About = 'E-mail' }
-    @{ Name = 'Smooth Calendar'; About = 'Calendário' }
-    @{ Name = 'Smooth Desk'; About = 'Área de trabalho' }
-    @{ Name = 'Smooth Rename'; About = 'Renomear vários de uma vez'; Quiet = $true }
-    @{ Name = 'Smooth Look'; About = 'Prévia com a barra de espaço'; Quiet = $true }
-    @{ Name = 'Smooth Update'; About = 'Atualiza os programas Smooth' }
+    @{ Name = 'Smooth Files'; About = (Say 'Gerenciador de arquivos' 'File manager') }
+    @{ Name = 'Smooth Photos'; About = (Say 'Visualizador de imagens' 'Image viewer'); Types = 'jpg jpeg jpe jfif png bmp dib gif tif tiff ico webp heic heif avif jxl' }
+    @{ Name = 'Smooth Tasks'; About = (Say 'Gerenciador de tarefas' 'Task manager') }
+    @{ Name = 'Smooth Calc'; About = (Say 'Calculadora' 'Calculator') }
+    @{ Name = 'Smooth Notes'; About = (Say 'Bloco de notas' 'Notepad'); Types = 'txt log md ini cfg json csv' }
+    @{ Name = 'Smooth Clock'; About = (Say 'Relógio, alarme, timer e cronômetro' 'Clock, alarm, timer and stopwatch') }
+    @{ Name = 'Smooth Snip'; About = (Say 'Captura de tela' 'Screenshots') }
+    @{ Name = 'Smooth Play'; About = (Say 'Player de música e vídeo' 'Music and video player'); Types = 'mp3 m4a aac flac wav wma ogg opus aif aiff mp4 m4v mkv avi mov wmv webm mpg mpeg m2ts 3gp flv' }
+    @{ Name = 'Smooth Clip'; About = (Say 'Corta e junta vídeos' 'Cuts and joins videos') }
+    @{ Name = 'Smooth Voice'; About = (Say 'Gravador de voz' 'Voice recorder') }
+    @{ Name = 'Smooth Paint'; About = (Say 'Desenho e edição de imagem' 'Drawing and image editing'); Types = 'png jpg jpeg bmp' }
+    @{ Name = 'Smooth Terminal'; About = (Say 'Terminal' 'Terminal') }
+    @{ Name = 'Smooth Settings'; About = (Say 'Configurações do Windows' 'Windows settings') }
+    @{ Name = 'Smooth PDF'; About = (Say 'Leitor de PDF' 'PDF reader'); Types = 'pdf' }
+    @{ Name = 'Smooth Find'; About = (Say 'Busca de arquivos no computador todo' 'Finds files across the whole computer') }
+    @{ Name = 'Smooth Disk'; About = (Say 'O que ocupa espaço no disco' 'What takes up disk space') }
+    @{ Name = 'Smooth Emoji'; About = (Say 'Emojis e símbolos' 'Emoji and symbols') }
+    @{ Name = 'Smooth Zones'; About = (Say 'Janelas arrumadas em zonas' 'Windows arranged in zones') }
+    @{ Name = 'Smooth Send'; About = (Say 'Troca arquivos com o celular pelo Wi-Fi' 'Swaps files with your phone over Wi-Fi') }
+    @{ Name = 'Smooth Pass'; About = (Say 'Cofre de senhas' 'Password vault') }
+    @{ Name = 'Smooth Mail'; About = (Say 'E-mail' 'Mail') }
+    @{ Name = 'Smooth Calendar'; About = (Say 'Calendário' 'Calendar'); Types = 'ics' }
+    @{ Name = 'Smooth Desk'; About = (Say 'Área de trabalho' 'Desktop') }
+    @{ Name = 'Smooth Rename'; About = (Say 'Renomear vários de uma vez' 'Renames many at once'); Quiet = $true }
+    @{ Name = 'Smooth Look'; About = (Say 'Prévia com a barra de espaço' 'Preview with the space bar'); Quiet = $true }
+    @{ Name = 'Smooth Update'; About = (Say 'Atualiza os programas Smooth' 'Updates the Smooth programs') }
 )
 
 # CreateSubKey abre a chave que já existe; New-Item -Force apagaria o que outros programas puseram nela.
@@ -108,7 +111,7 @@ function Set-Folders([string]$exe) {
         $shell = "$classes\$kind\shell"
         $before = Get-Value $shell ''
         if ($before) { Set-Value "$Chave\Smooth Apps\Antes" $kind $before }
-        Set-Value "$shell\open" '' 'Abrir no Smooth Files'
+        Set-Value "$shell\open" '' (Say 'Abrir no Smooth Files' 'Open in Smooth Files')
         Set-Value "$shell\open" 'Icon' "`"$exe`""
         Set-Value "$shell\open\command" '' "`"$exe`" `"%1`""
         Set-Value $shell '' 'open'
@@ -162,11 +165,11 @@ trap {
 if ($Atualizar -and $Espera) { Wait-Process -Id $Espera -Timeout 60 -ErrorAction SilentlyContinue }
 
 $open = @(Get-Process -Name 'Smooth *' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (Split-Path $_.Path) -eq $Destino })
-if ($open -and $Atualizar) { throw "Ainda estão abertos: $((($open | ForEach-Object Name) | Sort-Object -Unique) -join ', ')" }
+if ($open -and $Atualizar) { throw "$(Say 'Ainda estão abertos' 'Still open'): $((($open | ForEach-Object Name) | Sort-Object -Unique) -join ', ')" }
 if ($open) {
-    Write-Host "Feche antes: $((($open | ForEach-Object Name) | Sort-Object -Unique) -join ', ')"
-    if ($open | Where-Object Name -eq 'Smooth Zones') { Write-Host 'O Smooth Zones sai pelo botão direito no ícone dele, perto do relógio.' }
-    if ($open | Where-Object Name -eq 'Smooth Desk') { Write-Host 'O Smooth Desk sai pelo botão direito num espaço vazio da área de trabalho, em "Voltar para a área do Windows".' }
+    Write-Host "$(Say 'Feche antes' 'Close first'): $((($open | ForEach-Object Name) | Sort-Object -Unique) -join ', ')"
+    if ($open | Where-Object Name -eq 'Smooth Zones') { Write-Host (Say 'O Smooth Zones sai pelo botão direito no ícone dele, perto do relógio.' 'Smooth Zones quits from the right-click menu of its icon, near the clock.') }
+    if ($open | Where-Object Name -eq 'Smooth Desk') { Write-Host (Say 'O Smooth Desk sai pelo botão direito num espaço vazio da área de trabalho, em "Voltar para a área do Windows".' 'Smooth Desk quits from the right-click menu on an empty spot of the desktop, "Back to the Windows desktop".') }
     exit 1
 }
 
@@ -191,15 +194,15 @@ if ($Remover) {
         if ((Test-Path $dir) -and -not (Get-ChildItem $dir -Force)) { Remove-Item $dir }
     }
     Update-Shell
-    Write-Host 'Pronto: os programas Smooth saíram e as pastas voltaram a abrir no Explorador.'
-    if (Get-ChildItem $Destino -Filter '*.velha' -ErrorAction SilentlyContinue) { Write-Host "Sobrou em $Destino um arquivo que outro programa ainda usa; pode apagar a pasta depois de reiniciar." }
+    Write-Host (Say 'Pronto: os programas Smooth saíram e as pastas voltaram a abrir no Explorador.' 'Done: the Smooth programs are gone and folders open in Explorer again.')
+    if (Get-ChildItem $Destino -Filter '*.velha' -ErrorAction SilentlyContinue) { Write-Host (Say "Sobrou em $Destino um arquivo que outro programa ainda usa; pode apagar a pasta depois de reiniciar." "A file in $Destino is still in use by another program; you can delete the folder after restarting.") }
     exit 0
 }
 
 $missing = @($apps | Where-Object { -not (Test-Path (Join-Path $PSScriptRoot "$($_.Name).exe")) } | ForEach-Object { $_.Name })
-if ($missing -and $Atualizar) { throw "O pacote veio sem: $($missing -join ', ')" }
+if ($missing -and $Atualizar) { throw "$(Say 'O pacote veio sem' 'The package is missing'): $($missing -join ', ')" }
 if ($missing) {
-    Write-Host "Faltam nesta pasta: $($missing -join ', ')"
+    Write-Host "$(Say 'Faltam nesta pasta' 'Missing from this folder'): $($missing -join ', ')"
     exit 1
 }
 if ($Atualizar) {
@@ -246,19 +249,21 @@ if ($PSScriptRoot -ne $Destino) { Copy-Item $PSCommandPath (Join-Path $Destino '
 Restore-Folders
 if (-not $SemPastas) { Set-Folders (Join-Path $Destino 'Smooth Files.exe') }
 
+# A versão é a que está escrita nos programas.
+$versao = (Get-Item (Join-Path $Destino 'Smooth Files.exe')).VersionInfo.ProductVersion
 $gone = "$Chave\Microsoft\Windows\CurrentVersion\Uninstall\Smooth Apps"
 Set-Value $gone 'DisplayName' 'Smooth Apps'
-Set-Value $gone 'DisplayVersion' '1.3.0'
+Set-Value $gone 'DisplayVersion' $versao
 Set-Value $gone 'DisplayIcon' (Join-Path $Destino 'Smooth Files.exe')
 Set-Value $gone 'InstallLocation' $Destino
 Set-Value $gone 'UninstallString' "powershell.exe -ExecutionPolicy Bypass -File `"$(Join-Path $Destino 'instalar.ps1')`" -Remover"
 Set-Value $gone 'NoModify' 1
 Set-Value $gone 'NoRepair' 1
 Update-Shell
-Write-Host "Pronto: $($apps.Count) programas em $Destino"
-if (-not $SemPastas) { Write-Host 'Pastas e Win+E agora abrem no Smooth Files.' }
-if (Test-Dialog) { Write-Host 'As janelas de abrir e salvar dos outros programas agora são o Smooth Files.' }
+Write-Host (Say "Pronto: $($apps.Count) programas em $Destino" "Done: $($apps.Count) programs in $Destino")
+if (-not $SemPastas) { Write-Host (Say 'Pastas e Win+E agora abrem no Smooth Files.' 'Folders and Win+E now open in Smooth Files.') }
+if (Test-Dialog) { Write-Host (Say 'As janelas de abrir e salvar dos outros programas agora são o Smooth Files.' 'The open and save windows of other programs are now Smooth Files.') }
 if ($Atualizar) {
     Remove-Item $bak -Recurse -Force -ErrorAction SilentlyContinue
-    Open-Again '--pronto' '1.3.0'
+    Open-Again '--pronto' $versao
 }

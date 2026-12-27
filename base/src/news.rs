@@ -7,7 +7,7 @@ use windows::core::*;
 use windows::Data::Json::JsonObject;
 
 /// A versão do conjunto. O instalador e o README dizem a mesma.
-pub const VERSION: &str = "1.3.0";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const ASK: &str = "https://api.github.com/repos/LucasLangley/smooth-apps/releases/latest";
 const FROM: &str = "https://github.com/LucasLangley/smooth-apps/releases/download/";
 pub const PACK: &str = "smooth-apps.zip";
@@ -117,7 +117,16 @@ mod tests {
             assert!(!newer(v, "0.0.1"), "{v}");
         }
         // O instalador escreve a mesma versão no Windows.
-        assert!(include_str!("../../instalar.ps1").contains(&format!("'DisplayVersion' '{VERSION}'")));
+        // Todos os programas saem com a mesma versão, e o instalador lê a deles.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut n = 0;
+        for d in std::fs::read_dir(root).unwrap().flatten() {
+            if let Ok(s) = std::fs::read_to_string(d.path().join("Cargo.toml")) {
+                assert!(s.replace("\r\n", "\n").contains(&format!("\nversion = \"{VERSION}\"\n")), "{:?}", d.path());
+                n += 1;
+            }
+        }
+        assert!(n > 25);
     }
     #[test]
     fn le_a_resposta() {

@@ -1,7 +1,7 @@
 [package]
 name = "smooth-calc"
 description = "Uma calculadora com o vidro e as molas do Smooth"
-version = "0.1.0"
+version = "1.3.0"
 edition = "2021"
 license = "GPL-3.0-only"
 publish = false
