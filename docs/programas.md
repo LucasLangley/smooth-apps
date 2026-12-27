@@ -262,7 +262,7 @@ Com avisos marcados, fechar a janela deixa o programa perto do relógio. Para os
 
 Um editor de documentos no lugar do WordPad, que a Microsoft tirou do Windows. Abre e salva `.docx`, `.rtf` e `.txt`, e lê páginas `.html`.
 
-Tem títulos, fontes e tamanhos, cores e marca-texto, alinhamento, espaço entre linhas, recuo, listas, links e imagens. Procura e troca, mostra a folha como ela sai, imprime e cria PDF.
+Tem títulos, fontes e tamanhos, cores e marca-texto, alinhamento, espaço entre linhas, recuo, listas, links e imagens. A folha fica no centro, e pode ser escura no tema escuro. Procura e troca, conta palavras, imprime e cria PDF.
 
 Tabelas, cabeçalhos, notas e comentários do Word não cabem aqui. Quando um arquivo tem algo assim, um aviso embaixo diz o quê, e antes de salvar por cima ele pergunta e oferece uma cópia. Um `.doc` antigo ou um arquivo com senha não abre.
 
@@ -276,7 +276,9 @@ O que ainda não foi salvo fica num rascunho no seu computador, e volta se o pro
 | `Ctrl+B`, `Ctrl+I`, `Ctrl+U` | negrito, itálico, sublinhado |
 | `Ctrl+L`, `Ctrl+E`, `Ctrl+R`, `Ctrl+J` | à esquerda, no centro, à direita, dos dois lados |
 | `Ctrl+K` | link; `Ctrl+clique` abre |
-| `Ctrl+F`, `Ctrl+H` | procurar, trocar |
+| `Ctrl+F`, `Ctrl+H`, `F3` | procurar, trocar, próximo |
+| `Tab`, `Shift+Tab` | mais ou menos recuo na lista |
+| `Ctrl+Espaço` | tira o formato |
 | `Ctrl+Shift+V` | colar só o texto |
 | `Ctrl+Enter` | outra página |
 | `Ctrl+Z`, `Ctrl+Y` | desfazer, refazer |
