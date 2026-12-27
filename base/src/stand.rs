@@ -70,6 +70,10 @@ fn start(name: &str, v: &[PathBuf]) -> bool {
 pub fn open(p: &Path) -> bool {
     p.is_file() && ours(p, "open").is_some_and(|n| start(n, &[p.to_path_buf()]))
 }
+/// Se este tipo é o próprio Windows que abre, ou ninguém: nenhum outro programa foi escolhido.
+pub fn windows_own(p: &Path) -> bool {
+    ask(ASSOCSTR_EXECUTABLE, &ext(p), "open").is_none_or(|e| ["explorer.exe", "openwith.exe", "isoburn.exe"].iter().any(|x| e.ends_with(x)))
+}
 /// O programa nosso que muda este arquivo: texto, documento ou imagem.
 pub fn editor(p: &Path) -> Option<&'static str> {
     let e = ext(p);

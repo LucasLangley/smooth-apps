@@ -64,6 +64,7 @@ enum Row {
 }
 enum Back {
     Icon(Option<Image>),
+    Users(Vec<String>),
     Facts(Vec<(String, Vec<(String, String)>)>),
     Rights(std::result::Result<(String, Vec<facts::Right>), String>),
     Seal(check::Seal),
@@ -84,6 +85,7 @@ struct Info {
     foreign: bool,
     taken: Option<u64>,
     opener: Option<String>,
+    users: Vec<String>,
     sum: Arc<read::Sum>,
     icon: Option<Rc<Bitmap>>,
     facts: Option<Vec<(String, Vec<(String, String)>)>>,
@@ -146,6 +148,8 @@ impl Info {
         }
         if self.alone() && !self.dir {
             away(&self.tx, d.bell(), move || Back::Icon(apps::icon(&p, px)));
+            let p = self.one().to_path_buf();
+            away(&self.tx, d.bell(), move || Back::Users(smooth_base::disc::users(&p).into_iter().filter(|u| u.0 != std::process::id()).map(|u| u.1).collect()));
         }
     }
     /// O que a aba aberta precisa e ainda não foi lido.
@@ -227,6 +231,9 @@ impl Info {
                 if t > 0 {
                     pair(&mut v, k, files::when(t));
                 }
+            }
+            if !self.users.is_empty() {
+                pair(&mut v, tr!("Em uso por"), self.users.join(", "));
             }
         }
         v.push(Row::Gap);
@@ -414,7 +421,7 @@ impl Program for Info {
             (_, true, _) | (_, _, true) => vec![Tab::Main, Tab::Rights],
             _ => vec![Tab::Main, Tab::Facts, Tab::Rights, Tab::Check],
         };
-        let mut s = Info { open, tab: 0, tabs, kind: if alone { read::kind(&one) } else { String::new() }, dir, drive, link: read::link(&one).filter(|_| alone), times: Default::default(), marks: [None; 2], foreign: false, taken: read::taken(&one).filter(|_| alone && !dir), opener: read::opener(&one), sum: Arc::default(), icon: None, facts: None, rights: None, seal: None, sums: None, adding: false, done: Arc::default(), stop: Arc::default(), paste: Field::default(), left: 0.0, held: false, apps: None, pick: 0, rows: vec![], tx, rx, v };
+        let mut s = Info { open, tab: 0, tabs, kind: if alone { read::kind(&one) } else { String::new() }, dir, drive, link: read::link(&one).filter(|_| alone), times: Default::default(), marks: [None; 2], foreign: false, taken: read::taken(&one).filter(|_| alone && !dir), opener: read::opener(&one), users: vec![], sum: Arc::default(), icon: None, facts: None, rights: None, seal: None, sums: None, adding: false, done: Arc::default(), stop: Arc::default(), paste: Field::default(), left: 0.0, held: false, apps: None, pick: 0, rows: vec![], tx, rx, v };
         s.refresh();
         if open {
             d.title = tr!("Abrir com").into();
@@ -640,6 +647,7 @@ impl Program for Info {
                 while let Ok(b) = self.rx.try_recv() {
                     match b {
                         Back::Icon(i) => self.icon = i.map(|i| i.bitmap()),
+                        Back::Users(v) => self.users = v,
                         Back::Facts(v) => self.facts = Some(v),
                         Back::Rights(r) => self.rights = Some(r),
                         Back::Seal(s) => self.seal = Some(s),

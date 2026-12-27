@@ -78,6 +78,9 @@ enum Msg {
     Rewound(Wish, &'static str, bool, Result<Told>),
     /// Quem pediu um arquivo respondeu.
     Heard,
+    /// A imagem de disco ficou nesta letra; e se o disco saiu.
+    Mounted(Option<PathBuf>),
+    Ejected(bool),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -202,6 +205,8 @@ pub enum Do {
     Clip,
     Resize,
     Compare,
+    Mount,
+    Eject,
     Edit,
     With,
     Terminal,
@@ -1242,8 +1247,36 @@ impl App {
             self.go(e.path, How::Dive(Some(at)), Trail::New, None);
             return Ok(());
         }
+        // Ninguém escolheu outro programa para as imagens de disco: abre aqui mesmo.
+        if smooth_base::disc::image(&e.path) && stand::windows_own(&e.path) {
+            self.mount(e.path);
+            return Ok(());
+        }
         launch(e.path);
         Ok(())
+    }
+    /// Põe a imagem de disco numa letra e entra nela.
+    fn mount(&mut self, p: PathBuf) {
+        self.say(tr!("Montando…"));
+        let (tx, h) = (self.tx.clone(), self.hwnd.0 as isize);
+        std::thread::spawn(move || {
+            let _ = tx.send(Msg::Mounted(smooth_base::disc::mount(&p).ok()));
+            post(h);
+        });
+    }
+    fn eject(&mut self, root: PathBuf) {
+        // Quem está dentro dele sai antes.
+        if self.path.starts_with(&root) {
+            if let Some(p) = self.places.first() {
+                self.go(p.path.clone(), How::Aside, Trail::New, None);
+            }
+        }
+        let (tx, h) = (self.tx.clone(), self.hwnd.0 as isize);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            let _ = tx.send(Msg::Ejected(smooth_base::disc::eject(&root).is_ok()));
+            post(h);
+        });
     }
     fn act(&mut self, a: Act) -> Result<()> {
         match a {
@@ -1446,6 +1479,15 @@ impl App {
             match m {
                 Msg::Listed(g, r) if g == id => self.arrive(r)?,
                 Msg::Heard => self.heard(),
+                Msg::Mounted(Some(root)) => {
+                    self.look_drives();
+                    self.go(root, How::Aside, Trail::New, None);
+                }
+                Msg::Mounted(None) => self.say(tr!("O Windows não conseguiu montar esta imagem")),
+                Msg::Ejected(ok) => {
+                    self.look_drives();
+                    self.say(if ok { tr!("Pode tirar o disco") } else { tr!("Algum programa ainda usa este disco") });
+                }
                 Msg::Again(p, v) if p != self.path => self.far_again(&p, &v)?,
                 Msg::Again(p, mut v) => {
                     self.far_again(&p, &v)?;
@@ -2107,6 +2149,16 @@ impl App {
                     }
                 }
             }
+            Do::Mount => {
+                if let Some(p) = v.into_iter().next() {
+                    self.mount(p);
+                }
+            }
+            Do::Eject => {
+                if let Some(p) = v.into_iter().next() {
+                    self.eject(p);
+                }
+            }
             Do::Compare => {
                 if let Some(x) = ops::sibling("Compare") {
                     let _ = std::process::Command::new(x).args(v).spawn();
@@ -2169,7 +2221,7 @@ impl App {
         });
         let mut rows = if let Some(p) = side {
             self.subject = vec![p];
-            vec![item('\u{E8A7}', tr!("Abrir em nova aba"), "", Do::OpenTab), item('\u{E89F}', tr!("Abrir ao lado"), "", Do::Beside), item('\u{E8C8}', tr!("Copiar caminho"), "", Do::CopyPath), Row::Line, item('\u{E946}', tr!("Propriedades"), "", Do::Properties), item('\u{E712}', tr!("Mais opções do Windows"), "", Do::More)]
+            vec![item('\u{E8A7}', tr!("Abrir em nova aba"), "", Do::OpenTab), item('\u{E89F}', tr!("Abrir ao lado"), "", Do::Beside), item('\u{E8C8}', tr!("Copiar caminho"), "", Do::CopyPath), Row::Line, item('\u{F847}', tr!("Ejetar"), "", Do::Eject), item('\u{E946}', tr!("Propriedades"), "", Do::Properties), item('\u{E712}', tr!("Mais opções do Windows"), "", Do::More)]
         } else if !s.contains(x, y) {
             return Ok(());
         } else if self.picks().is_empty() {
@@ -2222,6 +2274,9 @@ impl App {
                 if n == 1 && stand::editor(&self.subject[0]).is_some() {
                     v.push(item('\u{E70F}', tr!("Editar"), "", Do::Edit));
                 }
+                if n == 1 && smooth_base::disc::image(&self.subject[0]) {
+                    v.push(item('\u{E958}', tr!("Montar a imagem de disco"), "", Do::Mount));
+                }
                 v.push(item('\u{E7AC}', tr!("Abrir com…"), "", Do::With));
             }
             if self.far_path().is_some() {
@@ -2265,6 +2320,9 @@ impl App {
         let picture = |p: &PathBuf| p.extension().is_some_and(|e| ["jpg", "jpeg", "png", "bmp", "webp", "heic", "heif", "avif", "tif", "tiff"].iter().any(|x| e.eq_ignore_ascii_case(x)));
         if ops::sibling("Resize").is_none() || self.subject.is_empty() || !self.subject.iter().all(picture) {
             rows.retain(|r| !matches!(r, Row::Item(i) if i.act == Do::Resize));
+        }
+        if !self.subject.first().is_some_and(|p| smooth_base::disc::loose(p)) {
+            rows.retain(|r| !matches!(r, Row::Item(i) if i.act == Do::Eject));
         }
         // Dois arquivos, ou duas pastas.
         if ops::sibling("Compare").is_none() || self.subject.len() != 2 || self.subject[0].is_dir() != self.subject[1].is_dir() {
