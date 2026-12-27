@@ -1,7 +1,7 @@
 //! O resto dos ajustes: cor de destaque, proxy, endereço e DNS, nome do computador, ponteiro,
 //! botões de energia e as ajudas do teclado.
 use crate::sys::{announce, num, scheme, string, wallpaper, write, REAL};
-use smooth_base::boss;
+use smooth_base::{boss, tr};
 use std::os::windows::process::CommandExt;
 use windows::core::*;
 use windows::Win32::Foundation::*;
@@ -244,6 +244,8 @@ fn apply(op: &[String]) -> Result<()> {
         ["hora", "desligar"] => set_type("NoSync").and_then(|_| tool("w32tm.exe", &["/config", "/update"]).or(Ok(()))),
         ["hora", "acertar"] => sync(),
         ["hora", "por", t] => crate::time::set_clock(t),
+        ["horario", from, to] => set_hours(index(from)?, index(to)?),
+        ["ponto", "criar"] => point(),
         // O que abre com o Windows para todo mundo: só um que já está na lista.
         ["inicio", how @ ("ligar" | "desligar"), key, value] => {
             let s = crate::sys::startups().into_iter().find(|s| s.admin && s.key == key && s.value == value).ok_or_else(|| Error::from(E_INVALIDARG))?;
@@ -268,6 +270,75 @@ pub fn serve(op: &[String]) -> i32 {
         return E_INVALIDARG.0;
     }
     boss::code(apply(op))
+}
+
+// O horário em que o Windows não reinicia sozinho.
+
+const UPDATE: &str = r"SOFTWARE\Microsoft\WindowsUpdate\UX\Settings";
+/// Mais que isso o Windows não aceita.
+pub const SPAN: u32 = 18;
+/// De que hora a que hora.
+pub fn hours() -> (u32, u32) {
+    let n = |name, usual| num(HKEY_LOCAL_MACHINE, UPDATE, name).filter(|h| *h < 24).unwrap_or(usual);
+    (n("ActiveHoursStart", 8), n("ActiveHoursEnd", 17))
+}
+/// Quantas horas vão de uma à outra, passando pela meia-noite se for o caso.
+pub fn span((from, to): (u32, u32)) -> u32 {
+    (to + 24 - from) % 24
+}
+fn set_hours(from: u32, to: u32) -> Result<()> {
+    if from > 23 || to > 23 || !(1..=SPAN).contains(&span((from, to))) {
+        return Err(E_INVALIDARG.into());
+    }
+    // Senão o Windows volta a escolher sozinho, pelo uso.
+    for (name, v) in [("SmartActiveHoursState", 0), ("ActiveHoursStart", from), ("ActiveHoursEnd", to)] {
+        write(HKEY_LOCAL_MACHINE, UPDATE, name, REG_DWORD, &v.to_le_bytes())?;
+    }
+    Ok(())
+}
+
+// Os pontos de restauração.
+
+const POINTS: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore";
+/// Guarda como o Windows está agora. Leva até uns minutos.
+fn point() -> Result<()> {
+    use windows::Win32::System::Com::*;
+    use windows::Win32::System::Restore::*;
+    type Set = unsafe extern "system" fn(*const RESTOREPOINTINFOW, *mut STATEMGRSTATUS) -> BOOL;
+    const RARELY: &str = "SystemRestorePointCreationFrequency";
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+        // Os serviços do Windows respondem chamando este programa de volta, e precisam poder.
+        CoInitializeSecurity(None, -1, None, None, RPC_C_AUTHN_LEVEL_PKT_PRIVACY, RPC_C_IMP_LEVEL_IDENTIFY, None, EOAC_NONE, None)?;
+        let dll = LoadLibraryExW(w!("srclient.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)?;
+        let set: Set = std::mem::transmute(GetProcAddress(dll, s!("SRSetRestorePointW")).ok_or_else(Error::from_thread)?);
+        let mut i = RESTOREPOINTINFOW { dwEventType: BEGIN_SYSTEM_CHANGE, dwRestorePtType: MODIFY_SETTINGS, ..Default::default() };
+        let mut name = [0u16; 256];
+        for (a, b) in name.iter_mut().zip(tr!("Criado no Smooth Settings").encode_utf16().take(255)) {
+            *a = b;
+        }
+        i.szDescription = name;
+        // Se já houve um nas últimas 24 horas, o Windows diz que criou e não cria. Zero desliga isso.
+        let was = num(HKEY_LOCAL_MACHINE, POINTS, RARELY);
+        write(HKEY_LOCAL_MACHINE, POINTS, RARELY, REG_DWORD, &0u32.to_le_bytes())?;
+        let mut s = STATEMGRSTATUS::default();
+        let ok = set(&i, &mut s).as_bool();
+        match was {
+            Some(n) => write(HKEY_LOCAL_MACHINE, POINTS, RARELY, REG_DWORD, &n.to_le_bytes())?,
+            None => RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, &HSTRING::from(POINTS), &HSTRING::from(RARELY)).ok()?,
+        }
+        if !ok {
+            return Err(HRESULT::from_win32({ s.nStatus }.0).into());
+        }
+        i.dwEventType = END_SYSTEM_CHANGE;
+        i.llSequenceNumber = s.llSequenceNumber;
+        let _ = set(&i, &mut s);
+        Ok(())
+    }
+}
+/// A proteção do sistema está desligada: não há onde guardar.
+pub fn unguarded(e: &Error) -> bool {
+    e.code() == ERROR_SERVICE_DISABLED.to_hresult()
 }
 
 // O ponteiro.

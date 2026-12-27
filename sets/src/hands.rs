@@ -85,7 +85,7 @@ fn text(b: &[u8]) -> String {
 /// Windows no fim, como `@…\main.cpl,-1020`.
 fn split(id: &str, s: &str, mine: bool) -> Set {
     let v: Vec<&str> = s.split(',').map(str::trim).collect();
-    let mut name = id.to_string();
+    let mut name = if mine && id == PAINTED { tr!("De uma cor só").to_string() } else { id.to_string() };
     if let (Some(a), Some(b)) = (v.get(COUNT).filter(|s| s.starts_with('@')), v.get(COUNT + 1)) {
         let mut out = [0u16; 260];
         if unsafe { SHLoadIndirectString(&HSTRING::from(format!("{},{b}", full(a))), &mut out, None) }.is_ok() {
@@ -273,6 +273,9 @@ fn guess(all: &[PathBuf]) -> Vec<Option<PathBuf>> {
 }
 /// Onde ficam os que a pessoa trouxe: o pacote pode ser apagado depois.
 fn home() -> Option<PathBuf> {
+    if !REAL {
+        return Some(std::env::temp_dir().join("smooth-ponteiros-teste"));
+    }
     Some(smooth_base::shell::folder("Smooth Settings")?.join("ponteiros"))
 }
 /// Acha os ponteiros de um pacote a partir de um arquivo dele: o `.inf`, ou qualquer desenho.
@@ -292,6 +295,8 @@ fn pack(from: &Path) -> Option<(String, Vec<Option<PathBuf>>)> {
     // No registro a vírgula separa os arquivos, e o nome vira pasta.
     let name: String = name.chars().filter(|c| !c.is_control() && !r#"\/:*?"<>|,%"#.contains(*c)).take(60).collect();
     let name = name.trim().trim_end_matches('.').to_string();
+    // Este lugar é dos pintados por nós.
+    let name = if name.eq_ignore_ascii_case(PAINTED) { format!("{name} 2") } else { name };
     // Sem o ponteiro normal não é um conjunto.
     (files[0].is_some() && !name.is_empty()).then_some((name, files))
 }
@@ -322,6 +327,148 @@ pub fn bring(from: &Path) -> Result<Set> {
     }
     let s = bring_to(from, &home().ok_or_else(|| Error::from(E_FAIL))?)?;
     write(HKEY_CURRENT_USER, MINE, &s.id, REG_EXPAND_SZ, &wide(&s.files.join(",")))?;
+    Ok(s)
+}
+
+// O ponteiro da cor que a pessoa quiser.
+
+/// As sugestões; qualquer outra se escreve.
+pub const INKS: [u32; 12] = [0xffd000, 0xff8c00, 0xff3b30, 0xff2d92, 0xc44dff, 0x7a5cff, 0x2f80ff, 0x00b7ff, 0x00d5c8, 0x2ecc40, 0x9be000, 0x8e8e93];
+/// O conjunto pintado, no registro e na pasta.
+const PAINTED: &str = "Smooth";
+
+/// A cor do primeiro destes, se fomos nós que pintamos: está no nome do arquivo.
+pub fn color(now: &[String]) -> Option<u32> {
+    let p = Path::new(now.first()?);
+    (p.parent()?.file_name()? == PAINTED).then_some(())?;
+    u32::from_str_radix(p.file_stem()?.to_str()?.split_once('-')?.1, 16).ok()
+}
+/// A cor de um ponto. O branco do desenho vira a cor, e o preto, o contorno; o que já é colorido,
+/// como o anel de espera, continua como é. `dark`: neste desenho o miolo é que é preto.
+fn dye(p: [u8; 3], c: u32, dark: bool) -> [u8; 3] {
+    let (lo, hi) = (*p.iter().min().unwrap(), *p.iter().max().unwrap());
+    if hi - lo > 60 {
+        return p;
+    }
+    let fill = [c >> 16, c >> 8, c].map(|v| (v & 0xff) as f32);
+    let light = fill[0] * 0.299 + fill[1] * 0.587 + fill[2] * 0.114;
+    // Uma cor escura precisa de um contorno claro para aparecer.
+    let edge = if light > 90.0 { 0.0 } else { 255.0 };
+    let l = (hi as f32 + lo as f32) / 510.0;
+    let l = if dark { 1.0 - l } else { l };
+    fill.map(|f| (edge + (f - edge) * l).round() as u8)
+}
+fn u16_at(b: &[u8], i: usize) -> Option<usize> {
+    Some(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?) as usize)
+}
+fn u32_at(b: &[u8], i: usize) -> Option<usize> {
+    Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?) as usize)
+}
+/// Um `.cur` com cada tamanho dele pintado, sempre em 32 bits.
+fn dye_cur(b: &[u8], c: u32, dark: bool) -> Option<Vec<u8>> {
+    let n = u16_at(b, 4).filter(|n| (1..=32).contains(n))?;
+    let (mut dir, mut data) = (b.get(..6)?.to_vec(), vec![]);
+    for e in 0..n {
+        let e = b.get(6 + e * 16..22 + e * 16)?;
+        let one = b.get(u32_at(e, 12)?..)?;
+        let (head, w, h) = (u32_at(one, 0)?, u32_at(one, 4)?, u32_at(one, 8)? / 2);
+        let (bits, packed) = (u16_at(one, 14)?, u32_at(one, 16)?);
+        if head != 40 || packed != 0 || !(1..=256).contains(&w) || !(1..=256).contains(&h) || !matches!(bits, 1 | 4 | 8 | 32) {
+            return None;
+        }
+        let colors = if bits > 8 { 0 } else { Some(u32_at(one, 32)?).filter(|n| *n > 0).unwrap_or(1 << bits) };
+        let (row, thin) = ((w * bits).div_ceil(32) * 4, w.div_ceil(32) * 4);
+        let px = one.get(40 + colors * 4..)?;
+        let mask = px.get(row * h..row * h + thin * h)?;
+        let (mut out, mut holes) = (one[..40].to_vec(), vec![0u8; thin * h]);
+        out[14..16].copy_from_slice(&32u16.to_le_bytes());
+        out[20..24].copy_from_slice(&((w * h * 4 + thin * h) as u32).to_le_bytes());
+        out[32..40].fill(0);
+        for y in 0..h {
+            for x in 0..w {
+                let hole = mask[y * thin + x / 8] >> (7 - x % 8) & 1 == 1;
+                let (p, a) = if bits == 32 {
+                    let i = y * row + x * 4;
+                    ([px[i + 2], px[i + 1], px[i]], px[i + 3])
+                } else {
+                    let i = px[y * row + x * bits / 8] as usize >> (8 - bits - x * bits % 8) & ((1 << bits) - 1);
+                    let q = one.get(40 + i * 4..43 + i * 4)?;
+                    ([q[2], q[1], q[0]], if hole { 0 } else { 255 })
+                };
+                let q = if a == 0 { [0; 3] } else { dye(p, c, dark) };
+                out.extend([q[2], q[1], q[0], a]);
+                holes[y * thin + x / 8] |= u8::from(a == 0) << (7 - x % 8);
+            }
+        }
+        out.extend(holes);
+        dir.extend(&e[..2]);
+        dir.extend([0, 0]);
+        dir.extend(&e[4..8]);
+        dir.extend((out.len() as u32).to_le_bytes());
+        dir.extend(((6 + n * 16 + data.len()) as u32).to_le_bytes());
+        data.extend(out);
+    }
+    dir.extend(data);
+    Some(dir)
+}
+/// Um `.ani` é uma pilha de `.cur`. Só serve se cada um continuar do mesmo tamanho.
+fn dye_ani(b: &[u8], c: u32) -> Option<Vec<u8>> {
+    let (mut out, mut at, mut n) = (b.to_vec(), 12, 0);
+    while let (Some(id), Some(long)) = (b.get(at..at + 4), u32_at(b, at + 4)) {
+        // As figuras ficam dentro de uma lista; o resto se pula.
+        if id == b"LIST" && b.get(at + 8..at + 12)? == b"fram" {
+            at += 12;
+            continue;
+        }
+        if id == b"icon" {
+            let new = dye_cur(b.get(at + 8..at + 8 + long)?, c, false)?;
+            out.get_mut(at + 8..at + 8 + new.len()).filter(|_| new.len() == long)?.copy_from_slice(&new);
+            n += 1;
+        }
+        at += 8 + long + long % 2;
+    }
+    (n > 0).then_some(out)
+}
+fn paint_to(c: u32, own: &Set, dir: &Path) -> Result<Set> {
+    let io = |e: std::io::Error| Error::from(HRESULT::from_win32(e.raw_os_error().unwrap_or(5) as u32));
+    std::fs::create_dir_all(dir).map_err(io)?;
+    let mut files = vec![];
+    for (i, f) in own.paths().into_iter().enumerate() {
+        // Estes dois o Windows desenha por dentro; os do conjunto preto têm a mesma forma.
+        let (from, dark) = match (f.is_empty(), PARTS[i].0) {
+            (true, "Crosshair") => (full(r"%SystemRoot%\cursors\cross_r.cur"), true),
+            (true, "IBeam") => (full(r"%SystemRoot%\cursors\beam_r.cur"), true),
+            (true, _) => {
+                files.push(f);
+                continue;
+            }
+            _ => (f, false),
+        };
+        let b = std::fs::read(&from).map_err(io)?;
+        let ani = b.starts_with(b"RIFF");
+        let new = if ani { dye_ani(&b, c) } else { dye_cur(&b, c, dark) }.ok_or_else(|| Error::from(ERROR_INVALID_DATA))?;
+        let to = dir.join(format!("{}-{c:06X}.{}", PARTS[i].0, if ani { "ani" } else { "cur" }));
+        std::fs::write(&to, new).map_err(io)?;
+        files.push(to.to_string_lossy().into_owned());
+    }
+    Ok(Set { id: PAINTED.into(), name: tr!("De uma cor só").into(), mine: true, files })
+}
+/// Pinta os do Windows e passa a usar. Os da cor de antes saem.
+pub fn paint(c: u32) -> Result<Set> {
+    let all = sets();
+    let own = all.iter().find(|s| s.id == OWN).ok_or_else(|| Error::from(E_FAIL))?;
+    let dir = home().ok_or_else(|| Error::from(E_FAIL))?.join(PAINTED);
+    let s = paint_to(c, own, &dir)?;
+    write(HKEY_CURRENT_USER, MINE, &s.id, REG_EXPAND_SZ, &wide(&s.files.join(",")))?;
+    wear(&s)?;
+    let tail = format!("-{c:06X}");
+    for f in std::fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path()) {
+        // Só os que têm o nome que nós damos.
+        let old = f.file_stem().and_then(|n| n.to_str()).is_some_and(|n| !n.ends_with(&tail) && n.rsplit_once('-').is_some_and(|(p, h)| PARTS.iter().any(|x| x.0 == p) && h.len() == 6 && u32::from_str_radix(h, 16).is_ok()));
+        if old {
+            let _ = std::fs::remove_file(f);
+        }
+    }
     Ok(s)
 }
 /// Apaga um que a pessoa trouxe. Os arquivos só saem se estão na nossa pasta.
@@ -397,6 +544,31 @@ mod tests {
         std::fs::remove_file(from.join("Normal Select.cur")).unwrap();
         assert!(bring_to(&from.join("Link-Select.cur"), &home).is_err());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+    #[test]
+    fn pinta() {
+        // Branco vira a cor, preto o contorno, o meio fica no meio e o azul da espera não muda.
+        assert_eq!(dye([255; 3], 0xff0080, false), [255, 0, 128]);
+        assert_eq!(dye([0; 3], 0x202080, false), [255; 3]);
+        assert_eq!((dye([0; 3], 0xffd000, false), dye([0; 3], 0xffd000, true)), ([0; 3], [255, 208, 0]));
+        assert_eq!(dye([0, 120, 215], 0xff0080, false), [0, 120, 215]);
+        let dir = std::env::temp_dir().join(format!("smooth-cor-{}", std::process::id())).join(PAINTED);
+        let all = sets();
+        let own = all.iter().find(|s| s.id == OWN).unwrap();
+        let s = paint_to(0xffd000, own, &dir).unwrap();
+        assert!(s.files.len() == COUNT && s.files.iter().all(|f| good(Path::new(f))), "{s:?}");
+        assert_eq!((color(&s.paths()), color(&own.paths())), (Some(0xffd000), None));
+        for (i, f) in s.files.iter().enumerate() {
+            let px = picture(Path::new(f), 32).unwrap();
+            let tinted = px.chunks_exact(4).filter(|p| p[3] == 255 && p[2] > 200 && p[1] > 150 && p[0] < 40).count();
+            // Só o anel de espera não tem nada de branco para pintar.
+            assert!(tinted > 8 || PARTS[i].0 == "Wait", "{} {tinted}", PARTS[i].0);
+        }
+        // O ponto que clica continua no mesmo lugar.
+        let (a, b) = (std::fs::read(&own.paths()[0]).unwrap(), std::fs::read(&s.files[0]).unwrap());
+        assert_eq!((a.len(), &a[10..14]), (b.len(), &b[10..14]));
+        assert!(dye_cur(&a[..200], 0, false).is_none() && dye_ani(&a, 0).is_none());
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
     #[test]
     #[ignore = "grava de novo os mesmos ponteiros, na versão final"]

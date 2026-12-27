@@ -18,6 +18,7 @@ use windows::Win32::System::Com::*;
 use windows::Win32::System::Power::*;
 use windows::Win32::System::Registry::*;
 use windows::Win32::System::SystemInformation::*;
+use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -146,6 +147,8 @@ pub enum Flag {
     /// As bordas das letras: suaves, e com as cores de cada ponto da tela.
     Smooth,
     Clear,
+    /// As poucas cores fortes do Windows para quem enxerga pouco.
+    HighContrast,
     /// Um ícone do Windows na área de trabalho, pela posição em `ICONS`.
     Icon(usize),
 }
@@ -199,7 +202,7 @@ fn place(f: Flag) -> Option<Place> {
         Flag::Titles => p(r"Software\Microsoft\Windows\DWM", "ColorPrevalence", 1, 0, false, "ImmersiveColorSet"),
         // Aqui se guarda quem está escondido.
         Flag::Icon(i) => p(r"Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel", ICONS[i].1, 0, 1, ICONS[i].2, "ShellState"),
-        Flag::Animations | Flag::Swap | Flag::Precise | Flag::Snap | Flag::Cues | Flag::Sonar | Flag::Vanish | Flag::Under | Flag::Smooth | Flag::Clear => None,
+        Flag::Animations | Flag::Swap | Flag::Precise | Flag::Snap | Flag::Cues | Flag::Sonar | Flag::Vanish | Flag::Under | Flag::Smooth | Flag::Clear | Flag::HighContrast => None,
     }
 }
 pub fn ask<T: Default>(a: SYSTEM_PARAMETERS_INFO_ACTION) -> T {
@@ -215,6 +218,14 @@ pub fn tell(a: SYSTEM_PARAMETERS_INFO_ACTION, n: u32, p: Option<*mut core::ffi::
     }
     unsafe { SystemParametersInfoW(a, n, p, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) }
 }
+/// `cbSize` zerado: o Windows não respondeu.
+fn contrast() -> HIGHCONTRASTW {
+    let mut c = HIGHCONTRASTW { cbSize: size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
+    if unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, c.cbSize, Some(&mut c as *mut _ as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)) }.is_err() {
+        c.cbSize = 0;
+    }
+    c
+}
 pub fn is(f: Flag) -> bool {
     if let Some(p) = place(f) {
         return num(HKEY_CURRENT_USER, p.key, p.name).map_or(p.usual, |v| v == p.on);
@@ -227,6 +238,7 @@ pub fn is(f: Flag) -> bool {
         Flag::Sonar => ask::<BOOL>(SPI_GETMOUSESONAR).as_bool(),
         Flag::Vanish => ask::<BOOL>(SPI_GETMOUSEVANISH).as_bool(),
         Flag::Under => ask::<u32>(SPI_GETMOUSEWHEELROUTING) != 0,
+        Flag::HighContrast => contrast().dwFlags.contains(HCF_HIGHCONTRASTON),
         Flag::Smooth => ask::<BOOL>(SPI_GETFONTSMOOTHING).as_bool(),
         Flag::Clear => ask::<u32>(SPI_GETFONTSMOOTHINGTYPE) == FE_FONTSMOOTHINGCLEARTYPE,
         _ => ask::<[i32; 3]>(SPI_GETMOUSE)[2] != 0,
@@ -252,6 +264,15 @@ pub fn turn(f: Flag, on: bool) -> Result<()> {
         Flag::Swap => tell(SPI_SETMOUSEBUTTONSWAP, on.into(), None),
         Flag::Snap => tell(SPI_SETWINARRANGING, on.into(), None),
         Flag::Cues => tell(SPI_SETKEYBOARDCUES, 0, Some(usize::from(on) as _)),
+        Flag::HighContrast => {
+            // O tema é o último que a pessoa usou: volta como veio.
+            let mut c = contrast();
+            if c.cbSize == 0 {
+                return Err(E_FAIL.into());
+            }
+            c.dwFlags = if on { HIGHCONTRASTW_FLAGS(c.dwFlags.0 | HCF_HIGHCONTRASTON.0) } else { HIGHCONTRASTW_FLAGS(c.dwFlags.0 & !HCF_HIGHCONTRASTON.0) };
+            tell(SPI_SETHIGHCONTRAST, c.cbSize, Some(&mut c as *mut _ as _))
+        }
         Flag::Smooth => tell(SPI_SETFONTSMOOTHING, on.into(), None),
         Flag::Clear => tell(SPI_SETFONTSMOOTHINGTYPE, 0, Some(if on { FE_FONTSMOOTHINGCLEARTYPE } else { FE_FONTSMOOTHINGSTANDARD } as usize as _)),
         Flag::Sonar => tell(SPI_SETMOUSESONAR, 0, Some(usize::from(on) as _)),
@@ -1021,6 +1042,8 @@ mod tests {
             turn(f, v).unwrap();
             assert_eq!(v, is(f), "{f:?}");
         }
+        // Este só se lê: gravar pisca a tela inteira.
+        assert!(contrast().cbSize != 0);
         let (v, c) = (stay(), dial(Dial::Caret));
         set_stay(v).unwrap();
         slide(Dial::Caret, c).unwrap();

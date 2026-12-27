@@ -116,6 +116,9 @@ enum What {
     /// O conjunto de sons, e o som de uma coisa só.
     Scheme,
     Tune(usize),
+    /// O começo e o fim do horário em que o Windows não reinicia sozinho.
+    From,
+    Till,
     /// O conjunto de ponteiros, e o desenho de um só.
     Hands,
     Hand(usize),
@@ -175,6 +178,8 @@ enum Slot {
     Gate(usize),
     Name,
     Hex,
+    /// A cor do ponteiro.
+    Ink,
     When,
     VpnName,
     VpnServer,
@@ -190,6 +195,7 @@ enum Group {
     Ip(usize),
     Name,
     Hex,
+    Ink,
     When,
     /// Criar uma VPN, e entrar nela.
     Vpn,
@@ -207,6 +213,7 @@ impl Slot {
             Slot::Ip(i) | Slot::Mask(i) | Slot::Gate(i) => Group::Ip(i),
             Slot::Name => Group::Name,
             Slot::Hex => Group::Hex,
+            Slot::Ink => Group::Ink,
             Slot::When => Group::When,
             Slot::VpnName | Slot::VpnServer | Slot::VpnKey => Group::Vpn,
             Slot::VpnUser | Slot::VpnPass => Group::Login,
@@ -221,6 +228,7 @@ impl Group {
             Group::Ip(i) => vec![Slot::Ip(i), Slot::Mask(i), Slot::Gate(i)],
             Group::Name => vec![Slot::Name],
             Group::Hex => vec![Slot::Hex],
+            Group::Ink => vec![Slot::Ink],
             Group::When => vec![Slot::When],
             Group::Vpn => vec![Slot::VpnName, Slot::VpnServer, Slot::VpnKey],
             Group::Login => vec![Slot::VpnUser, Slot::VpnPass],
@@ -290,6 +298,11 @@ enum Act {
     Bring,
     Shed,
     ShedNow,
+    /// O ponteiro nesta cor.
+    Ink(u32),
+    /// Criar um ponto de restauração, e voltar a um.
+    Point,
+    Return,
     Vpn(Tunnel),
 }
 
@@ -324,6 +337,8 @@ enum Piece {
     Modes,
     Wall,
     Colors,
+    /// As cores do ponteiro.
+    Inks,
     Clock,
 }
 fn line(icon: char, name: impl Into<String>, sub: impl Into<String>, ctl: Ctl) -> Piece {
@@ -412,6 +427,8 @@ struct Sets {
     helps: Vec<(Aid, (bool, bool))>,
     tunes: Option<Vec<tunes::Tune>>,
     opts: Option<Vec<power::Opt>>,
+    /// De que hora a que hora o Windows não reinicia sozinho.
+    hours: (u32, u32),
     /// O arquivo de cada ponteiro, e os conjuntos que há.
     hands: Option<(Vec<String>, Vec<hands::Set>)>,
     schemes: Vec<(String, String)>,
@@ -485,6 +502,9 @@ fn seconds(n: u32) -> String {
     if n >= 60 { minutes(n / 60) } else { tr!("{} segundos", n) }
 }
 const IDLES: [u32; 11] = [1, 3, 5, 10, 15, 20, 30, 60, 120, 300, 0];
+fn oclock(h: u32) -> String {
+    if smooth_base::lang::english() { format!("{} {}", (h + 11) % 12 + 1, if h < 12 { "AM" } else { "PM" }) } else { format!("{h}:00") }
+}
 fn minutes(n: u32) -> String {
     match n {
         0 => tr!("Nunca").into(),
@@ -617,7 +637,9 @@ impl Sets {
             }
             Page::System => {
                 self.machine = sys::machine();
-                if !sys::REAL {
+                if sys::REAL {
+                    self.hours = more::hours();
+                } else {
                     self.machine.name = "COMPUTADOR".into();
                 }
                 self.drives = files::drives();
@@ -678,6 +700,7 @@ impl Sets {
             Slot::Gate(i) => net(i, |n| &n.gate),
             Slot::Name => self.machine.name.clone(),
             Slot::Hex => self.accent.map(|c| format!("#{c:06X}")).unwrap_or_default(),
+            Slot::Ink => self.ink().map(|c| format!("#{c:06X}")).unwrap_or_default(),
             Slot::VpnUser => self.tunnel().map(|v| v.user.clone()).unwrap_or_default(),
             Slot::VpnName | Slot::VpnServer | Slot::VpnKey | Slot::VpnPass | Slot::When => String::new(),
         }
@@ -763,6 +786,10 @@ impl Sets {
             }
             Group::Hex => match more::hex(&w(Slot::Hex)) {
                 Some(c) => return self.act(d, Act::Accent(c)),
+                None => d.say(tr!("Escreva assim: #0078D4")),
+            },
+            Group::Ink => match more::hex(&w(Slot::Ink)) {
+                Some(c) => return self.act(d, Act::Ink(c)),
                 None => d.say(tr!("Escreva assim: #0078D4")),
             },
             Group::When => match moment::parse(&w(Slot::When), time::month_first()) {
@@ -1122,6 +1149,7 @@ impl Sets {
             Page::Access => {
                 v.push(Piece::Head(tr!("Ver melhor").into()));
                 v.push(self.slide('\u{E8D3}', tr!("Cursor de texto"), tr!("A grossura da barrinha que pisca"), Dial::Caret, |x| format!("{x:.0}")));
+                v.push(self.flip('\u{E7A1}', tr!("Alto contraste"), tr!("Poucas cores, bem fortes, com o último tema que você usou"), Flag::HighContrast));
                 v.push(self.flip('\u{E8D2}', tr!("Suavizar as letras"), tr!("As bordas dos textos ficam menos serrilhadas"), Flag::Smooth));
                 if self.on(Flag::Smooth) {
                     v.push(self.flip(' ', tr!("ClearType"), tr!("Usa as cores de cada ponto da tela para deixar mais nítido"), Flag::Clear));
@@ -1170,6 +1198,11 @@ impl Sets {
                     }
                 }
                 v.push(self.flip('\u{E74D}', tr!("Limpar sozinho"), tr!("Apaga temporários quando falta espaço"), Flag::StorageSense));
+                v.push(Piece::Head(tr!("Reiniciar e voltar atrás").into()));
+                v.push(line('\u{E777}', tr!("Não reiniciar sozinho a partir das"), tr!("O horário em que você costuma usar"), Ctl::Pick(oclock(self.hours.0), Act::Drop(What::From))));
+                v.push(line(' ', tr!("Até as"), tr!("No máximo 18 horas depois"), Ctl::Pick(oclock(self.hours.1), Act::Drop(What::Till))));
+                v.push(line('\u{E81C}', tr!("Ponto de restauração"), tr!("Guarda como o Windows está agora; seus arquivos não entram"), Ctl::Button(tr!("Criar"), Act::Point)));
+                v.push(line(' ', tr!("Voltar a um ponto"), tr!("Desfaz programas e drivers instalados depois dele"), Ctl::Button(tr!("Escolher"), Act::Return)));
                 v.push(Piece::Head(tr!("Janelas lado a lado").into()));
                 v.push(self.flip('\u{E7C4}', tr!("Encaixar nas bordas"), tr!("Arrastar a janela até a borda, ou Win+setas"), Flag::Snap));
                 if self.on(Flag::Snap) {
@@ -1209,6 +1242,11 @@ impl Sets {
         let Some((now, sets)) = &self.hands else { return v.push(Piece::Note(tr!("Lendo a lista…").into())) };
         let at = hands::which(now, sets).and_then(|i| sets.get(i));
         v.push(line('\u{E8B0}', tr!("Conjunto"), tr!("Troca todos de uma vez"), Ctl::Pick(at.map_or(tr!("Do seu jeito"), |s| &s.name).into(), Act::Drop(What::Hands))));
+        v.push(line('\u{E790}', tr!("De uma cor só"), tr!("Escolha embaixo, ou escreva a cor"), Ctl::Write(Slot::Ink, "#FFD000")));
+        if self.dirty(Group::Ink) {
+            v.push(line('\0', "", "", Ctl::Button(tr!("Usar esta cor"), Act::Save(Group::Ink))));
+        }
+        v.push(Piece::Inks);
         v.push(line('\u{E710}', tr!("Trazer um conjunto"), tr!("Depois de extrair o pacote, escolha um arquivo dele"), Ctl::Button(tr!("Escolher"), Act::Bring)));
         if at.is_some_and(|s| s.mine) {
             v.push(line('\u{E74D}', tr!("Apagar este conjunto"), tr!("Os do Windows voltam no lugar"), Ctl::Button(tr!("Apagar"), Act::Shed)));
@@ -1218,8 +1256,13 @@ impl Sets {
             let f = now.get(i).map(PathBuf::from).unwrap_or_default();
             let own = f.as_os_str().is_empty() || f.as_os_str().eq_ignore_ascii_case(hands::theirs(i, sets));
             let s = f.file_stem().filter(|_| !own).map_or(tr!("O do Windows").to_string(), |s| s.to_string_lossy().into_owned());
+            let s = hands::color(&now[i..]).map_or(s, |c| format!("#{c:06X}"));
             v.push(Piece::Line(Line { icon: ' ', art: Some(f).filter(|f| f.is_file()), name: name.into(), sub: String::new(), ctl: Ctl::Pick(s, Act::Drop(What::Hand(i))) }));
         }
+    }
+    /// A cor do ponteiro, se é um dos que pintamos.
+    fn ink(&self) -> Option<u32> {
+        hands::color(&self.hands.as_ref()?.0)
     }
     /// Lê de novo os ponteiros, depois de uma mudança.
     fn regrip(&mut self, d: &mut Desk<Self>, r: windows::core::Result<()>) {
@@ -1390,6 +1433,7 @@ impl Sets {
             Piece::Screens => 208.0,
             Piece::Modes => 158.0,
             Piece::Wall => 158.0,
+            Piece::Inks => (hands::INKS.len() as f32 / Self::across(w).min(12.0)).ceil() * 44.0 + 14.0,
             Piece::Colors => (more::COLORS.len() as f32 / Self::across(w)).ceil() * 44.0 + 14.0,
             Piece::Clock => 92.0,
         }
@@ -1511,6 +1555,7 @@ impl Program for Sets {
             helps: vec![],
             tunes: None,
             opts: None,
+            hours: (8, 17),
             hands: None,
             schemes: vec![],
             scheme: None,
@@ -1663,6 +1708,17 @@ impl Program for Sets {
                             p.oval(rect(a.cx() - 18.5, a.cy() - 18.5, 37.0, 37.0), 2.0, pal.text);
                         }
                         ui.round(a, 17.0, Act::Accent(*c));
+                    }
+                }
+                Piece::Inks => {
+                    let (n, now) = (Self::across(w).min(12.0) as usize, self.ink());
+                    for (i, c) in hands::INKS.iter().enumerate() {
+                        let a = rect(4.0 + (i % n) as f32 * 44.0, r.y + 10.0 + (i / n) as f32 * 44.0, 34.0, 34.0);
+                        p.circle(a.cx(), a.cy(), 15.0, rgb(*c));
+                        if now == Some(*c) {
+                            p.oval(rect(a.cx() - 18.5, a.cy() - 18.5, 37.0, 37.0), 2.0, pal.text);
+                        }
+                        ui.round(a, 17.0, Act::Ink(*c));
                     }
                 }
                 Piece::Clock => {
@@ -1961,6 +2017,35 @@ impl Program for Sets {
                     d.say(tr!("Este não toca nada"));
                 } else if !tunes::hear(&t.now) {
                     d.say(tr!("Este arquivo não toca"));
+                }
+                Ok(())
+            }
+            Act::Ink(c) => {
+                let r = hands::paint(c);
+                if let (Ok(s), Some((now, all))) = (&r, &mut self.hands) {
+                    *now = s.paths();
+                    all.retain(|x| x.id != s.id);
+                    all.insert(0, s.clone());
+                    self.forget(Group::Ink);
+                }
+                self.regrip(d, r.map(|_| ()));
+                Ok(())
+            }
+            Act::Point => {
+                d.say(tr!("Criando. Pode levar uns minutos"));
+                self.work(d, || match more::ask_boss(&["ponto".into(), "criar".into()]) {
+                    Ok(()) => Got::Did(tr!("Ponto de restauração criado")),
+                    Err(e) if boss::refused(&e) => Got::No,
+                    Err(e) if more::unguarded(&e) => Got::Failed(tr!("a proteção do sistema está desligada").into()),
+                    Err(e) => Got::Failed(e.message()),
+                });
+                Ok(())
+            }
+            Act::Return => {
+                // Quem mostra os pontos, avisa o que muda e pergunta é o próprio Windows.
+                let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+                if sys::REAL && !files::open(&Path::new(&root).join(r"System32\rstrui.exe")) {
+                    d.say(tr!("Não consegui abrir"));
                 }
                 Ok(())
             }
@@ -2432,6 +2517,8 @@ impl Sets {
                 (own(&[tr!("Nenhum"), tr!("O do Windows"), tr!("Outro arquivo…")]), Some(at))
             }
             What::Way => (own(&vpn::ways()), Some(self.way)),
+            What::From => ((0..24).map(oclock).collect(), Some(self.hours.0 as usize)),
+            What::Till => ((1..=more::SPAN).map(|n| oclock((self.hours.0 + n) % 24)).collect(), (more::span(self.hours) as usize).checked_sub(1)),
             What::Hands => self.hands.as_ref().map(|(n, s)| (s.iter().map(|s| s.name.clone()).collect(), hands::which(n, s))).unwrap_or_default(),
             What::Hand(_) => (own(&[tr!("O do Windows"), tr!("Outro arquivo…")]), None),
             What::Opt(i, b) => self.opts.as_ref().and_then(|o| o.get(i)).map(|o| {
@@ -2623,6 +2710,18 @@ impl Sets {
                     o.now[b as usize] = to;
                 }
                 self.changed(d, r);
+            }
+            What::From | What::Till => {
+                let i = i as u32;
+                // Mudar o começo leva o fim junto: o tamanho continua o mesmo.
+                let from = if w == What::From { i } else { self.hours.0 };
+                let long = if w == What::From { more::span(self.hours).clamp(1, more::SPAN) } else { i + 1 };
+                let new = (from, (from + long) % 24);
+                if !sys::REAL {
+                    self.hours = new;
+                }
+                self.boss(d, vec!["horario".into(), new.0.to_string(), new.1.to_string()], tr!("Horário mudado"));
+                self.changed(d, Ok(()));
             }
             What::Hands => {
                 let Some(s) = self.hands.as_ref().and_then(|h| h.1.get(i)) else { return Ok(()) };
