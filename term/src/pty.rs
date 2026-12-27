@@ -1,4 +1,5 @@
 //! O programa que roda dentro do terminal, ligado pelo ConPTY do Windows.
+use smooth_base::tr;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::{Read, Write};
@@ -37,7 +38,7 @@ pub fn shells() -> Vec<Shell> {
     let pwsh = [files.join(r"PowerShell\7\pwsh.exe"), local.join(r"Microsoft\WindowsApps\pwsh.exe")].into_iter().find(|p| p.symlink_metadata().is_ok());
     add("PowerShell 7", pwsh.unwrap_or_default(), &format!(" -NoLogo{quiet}"));
     add("Windows PowerShell", sys.join(r"WindowsPowerShell\v1.0\powershell.exe"), &format!(" -NoLogo{quiet}"));
-    add("Prompt de comando", sys.join("cmd.exe"), "");
+    add(tr!("Prompt de comando"), sys.join("cmd.exe"), "");
     let bash = [files.join(r"Git\bin\bash.exe"), local.join(r"Programs\Git\bin\bash.exe")].into_iter().find(|p| p.exists());
     add("Git Bash", bash.unwrap_or_default(), " -i -l");
     // O wsl.exe existe mesmo sem nenhum Linux instalado.

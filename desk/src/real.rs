@@ -32,7 +32,7 @@ pub fn virtuals() -> Vec<(&'static str, &'static str)> {
         let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\HideDesktopIcons\\NewStartPanel");
         (RegGetValueW(HKEY_CURRENT_USER, key, &HSTRING::from(&id[2..]), RRF_RT_REG_DWORD, None, Some(&mut v as *mut _ as _), Some(&mut n)) == ERROR_SUCCESS).then_some(v != 0)
     };
-    VIRTUAL.iter().filter(|v| if cfg!(debug_assertions) { v.2 } else { !hidden(v.0).unwrap_or(!v.2) }).map(|v| (v.0, v.1)).collect()
+    VIRTUAL.iter().filter(|v| if cfg!(debug_assertions) { v.2 } else { !hidden(v.0).unwrap_or(!v.2) }).map(|v| (v.0, smooth_base::lang::t(v.1))).collect()
 }
 /// Quantos itens há na Lixeira.
 pub fn thrown() -> i64 {

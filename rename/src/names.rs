@@ -1,4 +1,5 @@
 //! As contas: do nome de antes para o de depois.
+use smooth_base::tr;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -100,15 +101,15 @@ pub fn plan(v: &[(PathBuf, bool)], how: &How) -> Vec<(String, Option<&'static st
             let bad = if n == *o {
                 None
             } else if empty {
-                Some("fica sem nome")
+                Some(tr!("fica sem nome"))
             } else if n.encode_utf16().count() > 255 {
-                Some("comprido demais")
+                Some(tr!("comprido demais"))
             } else if reserved(&n) {
-                Some("o Windows reserva este nome")
+                Some(tr!("o Windows reserva este nome"))
             } else if times[&k] > 1 {
-                Some("repetido")
+                Some(tr!("repetido"))
             } else if !from.contains(&k) && smooth_base::ops::exists(&p.0.with_file_name(&n)) {
-                Some("já existe")
+                Some(tr!("já existe"))
             } else {
                 None
             };

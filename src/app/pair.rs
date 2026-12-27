@@ -1,5 +1,6 @@
 //! Duas pastas lado a lado. Só um lado está ativo de cada vez: é o que o resto do programa
 //! enxerga. O outro fica guardado aqui, e clicar nele troca os dois de lugar.
+use smooth_base::tr;
 use super::*;
 
 /// O lado que não está ativo.
@@ -173,7 +174,7 @@ impl App {
         o.failed = None;
         o.all = v.clone();
         if let Some(p) = &mut o.page {
-            p.message = v.is_empty().then(|| ('\u{E8B7}', "Esta pasta está vazia".into()));
+            p.message = v.is_empty().then(|| ('\u{E8B7}', tr!("Esta pasta está vazia").into()));
             p.set(Some(v), list, (s.w, s.h))?;
         }
         self.bind()?;
@@ -223,7 +224,7 @@ impl App {
         self.ch.other.stage.SetOpacity(0.66)?;
         self.ch.other.head.paint(w, HEAD, k, |p| {
             p.text(&title, rect(20.0, 9.0, w - 40.0, 26.0), style(18.0, 650, pal.dim, Align::Left));
-            p.text(&if n == 1 { "1 item".into() } else { format!("{n} itens") }, rect(20.0, 33.0, w - 40.0, 18.0), style(12.0, 400, pal.faint, Align::Left));
+            p.text(&if n == 1 { tr!("1 item").into() } else { tr!("{} itens", n) }, rect(20.0, 33.0, w - 40.0, 18.0), style(12.0, 400, pal.faint, Align::Left));
         })
     }
     /// Arrastando: em que pasta do outro lado cairia, e sobre qual item.

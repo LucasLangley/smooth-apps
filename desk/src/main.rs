@@ -5,6 +5,7 @@ mod grid;
 mod land;
 mod real;
 
+use smooth_base::tr;
 use grid::{Cell, STEP};
 use land::{Land, Spot, Told};
 use real::{BIN, COMPUTER};
@@ -389,7 +390,7 @@ impl Ground {
     /// Desfaz o último passo, ou refaz.
     fn step_back(&mut self, d: &mut Desk<Self>, undo: bool) {
         let Some(v) = (if undo { self.past.pop() } else { self.future.pop() }) else {
-            return d.say(if undo { "Não há o que desfazer" } else { "Não há o que refazer" });
+            return d.say(if undo { tr!("Não há o que desfazer") } else { tr!("Não há o que refazer") });
         };
         let (tx, bell, h) = (self.tx.clone(), d.bell(), d.hwnd.0 as isize);
         work(move || {
@@ -415,7 +416,7 @@ impl Ground {
                 }
             },
             // Cancelar não é erro.
-            Err(e) if ![0x800704C7u32, 0x80270000].contains(&(e.code().0 as u32)) => d.say("O Windows não conseguiu terminar"),
+            Err(e) if ![0x800704C7u32, 0x80270000].contains(&(e.code().0 as u32)) => d.say(tr!("O Windows não conseguiu terminar")),
             _ => {}
         }
         if let Some(op) = &op {
@@ -445,7 +446,7 @@ impl Ground {
     fn open(&mut self, d: &mut Desk<Self>) {
         let v = self.picks();
         if v.len() > 15 {
-            return d.say("São muitos para abrir de uma vez");
+            return d.say(tr!("São muitos para abrir de uma vez"));
         }
         for p in v {
             let dir = self.find(&p).is_some_and(|i| self.things[i].e.dir) || files::shortcut(&p).is_some();
@@ -502,14 +503,14 @@ impl Ground {
                 self.remember();
                 self.rename();
             }
-            Err(_) => d.say("Não foi possível criar aqui"),
+            Err(_) => d.say(tr!("Não foi possível criar aqui")),
         }
         Ok(())
     }
     /// Muda os escolhidos de lugar, tanto para o lado e tanto para baixo.
     fn shift(&mut self, d: &mut Desk<Self>, by: (f32, f32)) -> Result<()> {
         if self.auto {
-            d.say("Os ícones estão se organizando sozinhos; desligue em Exibir");
+            d.say(tr!("Os ícones estão se organizando sozinhos; desligue em Exibir"));
             return self.arrange(d, d.theme.motion.bounce());
         }
         let moving: Vec<usize> = (0..self.things.len()).filter(|i| self.sel.contains(&self.things[*i].e.path)).collect();
@@ -627,7 +628,7 @@ impl Ground {
             |s, d, r| match r {
                 Ok((shell, all)) if !all.is_empty() => s.lay(d, shell, vec![(String::new(), all)]),
                 _ => {
-                    d.say("O Windows não mostrou o menu");
+                    d.say(tr!("O Windows não mostrou o menu"));
                     Ok(())
                 }
             },
@@ -704,52 +705,52 @@ impl Ground {
         let i = |icon, text, keys, on, act| Row::Item(Item { icon, text, keys, on, red: false, act });
         let (all, real) = (self.picks(), self.real());
         if let ([one], true) = (&all[..], real.is_empty()) {
-            let mut v = vec![i('\u{E8E5}', "Abrir", "Enter", true, Act::Open)];
+            let mut v = vec![i('\u{E8E5}', tr!("Abrir"), "Enter", true, Act::Open)];
             if one.as_os_str() == BIN {
-                v.push(Row::Item(Item { icon: '\u{E74D}', text: "Esvaziar a Lixeira", keys: "", on: real::thrown() > 0, red: true, act: Act::Empty }));
+                v.push(Row::Item(Item { icon: '\u{E74D}', text: tr!("Esvaziar a Lixeira"), keys: "", on: real::thrown() > 0, red: true, act: Act::Empty }));
             }
-            v.extend([Row::Line, i('\u{E946}', "Propriedades", "Alt+Enter", true, Act::Properties)]);
+            v.extend([Row::Line, i('\u{E946}', tr!("Propriedades"), "Alt+Enter", true, Act::Properties)]);
             return d.menu(at, &v);
         }
         if !all.is_empty() {
             let one = all.len() == 1;
-            let mut v = vec![i('\u{E8E5}', "Abrir", "Enter", all.len() <= 15, Act::Open)];
+            let mut v = vec![i('\u{E8E5}', tr!("Abrir"), "Enter", all.len() <= 15, Act::Open)];
             if one && real.iter().any(|p| title(&self.things[self.find(p).unwrap_or(0)].e).len() < p.file_name().map_or(0, |n| n.len())) {
-                v.push(i('\u{E838}', "Abrir o local do arquivo", "", true, Act::Where));
+                v.push(i('\u{E838}', tr!("Abrir o local do arquivo"), "", true, Act::Where));
             }
             v.extend([
                 Row::Line,
-                i('\u{E8C6}', "Recortar", "Ctrl+X", !real.is_empty(), Act::Cut),
-                i('\u{E8C8}', "Copiar", "Ctrl+C", !real.is_empty(), Act::Copy),
-                i('\u{E71B}', if one { "Copiar caminho" } else { "Copiar caminhos" }, "Ctrl+Shift+C", !real.is_empty(), Act::CopyPath),
+                i('\u{E8C6}', tr!("Recortar"), "Ctrl+X", !real.is_empty(), Act::Cut),
+                i('\u{E8C8}', tr!("Copiar"), "Ctrl+C", !real.is_empty(), Act::Copy),
+                i('\u{E71B}', if one { tr!("Copiar caminho") } else { tr!("Copiar caminhos") }, "Ctrl+Shift+C", !real.is_empty(), Act::CopyPath),
                 Row::Line,
-                i('\u{E8AC}', "Renomear", "F2", one, Act::Rename),
-                Row::Item(Item { icon: '\u{E74D}', text: "Mover para a Lixeira", keys: "Del", on: !real.is_empty(), red: true, act: Act::Recycle }),
+                i('\u{E8AC}', tr!("Renomear"), "F2", one, Act::Rename),
+                Row::Item(Item { icon: '\u{E74D}', text: tr!("Mover para a Lixeira"), keys: "Del", on: !real.is_empty(), red: true, act: Act::Recycle }),
                 Row::Line,
             ]);
             if ops::sibling("Send").is_some() && real.len() <= 50 && real.iter().all(|p| p.is_file()) {
-                v.push(i('\u{E8EA}', "Enviar para o celular", "", true, Act::Send));
+                v.push(i('\u{E8EA}', tr!("Enviar para o celular"), "", true, Act::Send));
             }
-            v.extend([i('\u{E946}', "Propriedades", "Alt+Enter", true, Act::Properties), i('\u{E712}', "Mais opções do Windows", "", true, Act::More)]);
+            v.extend([i('\u{E946}', tr!("Propriedades"), "Alt+Enter", true, Act::Properties), i('\u{E712}', tr!("Mais opções do Windows"), "", true, Act::More)]);
             return d.menu(at, &v);
         }
         d.menu(
             at,
             &[
-                i('\u{E710}', "Novo", "", true, Act::New),
-                i('\u{E8A9}', "Exibir", "", true, Act::View),
-                i('\u{E8CB}', "Organizar por", "", true, Act::Order),
+                i('\u{E710}', tr!("Novo"), "", true, Act::New),
+                i('\u{E8A9}', tr!("Exibir"), "", true, Act::View),
+                i('\u{E8CB}', tr!("Organizar por"), "", true, Act::Order),
                 Row::Line,
-                i('\u{E77F}', "Colar", "Ctrl+V", ops::any_held(), Act::Paste),
-                i('\u{E7A7}', "Desfazer", "Ctrl+Z", !self.past.is_empty(), Act::Undo),
-                i('\u{E72C}', "Atualizar", "F5", true, Act::Refresh),
+                i('\u{E77F}', tr!("Colar"), "Ctrl+V", ops::any_held(), Act::Paste),
+                i('\u{E7A7}', tr!("Desfazer"), "Ctrl+Z", !self.past.is_empty(), Act::Undo),
+                i('\u{E72C}', tr!("Atualizar"), "F5", true, Act::Refresh),
                 Row::Line,
-                i('\u{E756}', "Abrir o terminal aqui", "", true, Act::Terminal),
-                i('\u{E7F4}', "Configurações de tela", "", true, Act::Screen),
-                i('\u{E771}', "Personalizar", "", true, Act::Personal),
-                i('\u{E712}', "Mais opções do Windows", "", true, Act::More),
+                i('\u{E756}', tr!("Abrir o terminal aqui"), "", true, Act::Terminal),
+                i('\u{E7F4}', tr!("Configurações de tela"), "", true, Act::Screen),
+                i('\u{E771}', tr!("Personalizar"), "", true, Act::Personal),
+                i('\u{E712}', tr!("Mais opções do Windows"), "", true, Act::More),
                 Row::Line,
-                i('\u{E7E8}', "Voltar para a área do Windows", "", true, Act::Leave),
+                i('\u{E7E8}', tr!("Voltar para a área do Windows"), "", true, Act::Leave),
             ],
         )
     }
@@ -836,7 +837,7 @@ impl Program for Ground {
         real::watch(d.hwnd);
         d.timer(CHECK, 3000);
         if new {
-            d.say("Clique com o botão direito num espaço vazio para ver as opções");
+            d.say(tr!("Clique com o botão direito num espaço vazio para ver as opções"));
         }
         Ok(g)
     }
@@ -912,7 +913,7 @@ impl Program for Ground {
                 let v = self.real();
                 self.uncut();
                 if !v.is_empty() && !ops::pretend() && ops::put(&v, a == Act::Cut).is_err() {
-                    d.say("Não foi possível copiar");
+                    d.say(tr!("Não foi possível copiar"));
                 } else if a == Act::Cut {
                     self.cut = v.into_iter().collect();
                     self.things.iter_mut().for_each(|t| t.dirty |= self.cut.contains(&t.e.path));
@@ -920,7 +921,7 @@ impl Program for Ground {
             }
             Act::CopyPath => {
                 let s: Vec<String> = self.real().iter().map(|p| p.display().to_string()).collect();
-                d.say(if ops::put_text(d.hwnd, &s.join("\r\n")).is_ok() { "Caminho copiado" } else { "Não foi possível copiar" });
+                d.say(if ops::put_text(d.hwnd, &s.join("\r\n")).is_ok() { tr!("Caminho copiado") } else { tr!("Não foi possível copiar") });
             }
             Act::Paste => {
                 if let Some((v, cut)) = ops::held().filter(|_| !ops::pretend()) {
@@ -946,11 +947,11 @@ impl Program for Ground {
                 d.modal(move |h| ops::properties(h, &v), |_, _, _| Ok(()));
             }
             Act::More => self.more(d),
-            Act::Empty => d.ask("Esvaziar a Lixeira?", "O que está nela é apagado de vez e não tem como voltar.", vec![Reply { text: "Esvaziar", tone: Tone::Red, act: Some(Act::EmptyYes) }, Reply { text: "Cancelar", tone: Tone::Plain, act: None }])?,
+            Act::Empty => d.ask(tr!("Esvaziar a Lixeira?"), tr!("O que está nela é apagado de vez e não tem como voltar."), vec![Reply { text: tr!("Esvaziar"), tone: Tone::Red, act: Some(Act::EmptyYes) }, Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None }])?,
             Act::EmptyYes => {
                 d.modal(real::empty_bin, |s, d, ok| {
                     if !ok {
-                        d.say("O Windows não conseguiu esvaziar");
+                        d.say(tr!("O Windows não conseguiu esvaziar"));
                     }
                     s.load(d, false)
                 });
@@ -958,24 +959,24 @@ impl Program for Ground {
             Act::Undo => self.step_back(d, true),
             Act::Redo => self.step_back(d, false),
             Act::New => {
-                let v = [i('\u{E76B}', "Novo", true, Act::Back), Row::Line, i('\u{E8F4}', "Pasta", true, Act::Folder), i('\u{E8A5}', "Documento de texto", true, Act::Text)];
+                let v = [i('\u{E76B}', tr!("Novo"), true, Act::Back), Row::Line, i('\u{E8F4}', tr!("Pasta"), true, Act::Folder), i('\u{E8A5}', tr!("Documento de texto"), true, Act::Text)];
                 d.menu(self.origin, &v)?;
             }
             Act::View => {
                 let v = [
-                    i('\u{E76B}', "Exibir", true, Act::Back),
+                    i('\u{E76B}', tr!("Exibir"), true, Act::Back),
                     Row::Line,
-                    i(tick(self.size == 2), "Ícones grandes", true, Act::Size(2)),
-                    i(tick(self.size == 1), "Ícones médios", true, Act::Size(1)),
-                    i(tick(self.size == 0), "Ícones pequenos", true, Act::Size(0)),
+                    i(tick(self.size == 2), tr!("Ícones grandes"), true, Act::Size(2)),
+                    i(tick(self.size == 1), tr!("Ícones médios"), true, Act::Size(1)),
+                    i(tick(self.size == 0), tr!("Ícones pequenos"), true, Act::Size(0)),
                     Row::Line,
-                    i(tick(self.auto), "Organizar sozinho", true, Act::Auto),
-                    i(tick(boot::on(Self::ABOUT.folder)), "Abrir junto com o Windows", true, Act::Boot),
+                    i(tick(self.auto), tr!("Organizar sozinho"), true, Act::Auto),
+                    i(tick(boot::on(Self::ABOUT.folder)), tr!("Abrir junto com o Windows"), true, Act::Boot),
                 ];
                 d.menu(self.origin, &v)?;
             }
             Act::Order => {
-                let v = [i('\u{E76B}', "Organizar por", true, Act::Back), Row::Line, i(' ', "Nome", true, Act::Sort(0)), i(' ', "Tipo", true, Act::Sort(1)), i(' ', "Tamanho", true, Act::Sort(2)), i(' ', "Data", true, Act::Sort(3))];
+                let v = [i('\u{E76B}', tr!("Organizar por"), true, Act::Back), Row::Line, i(' ', tr!("Nome"), true, Act::Sort(0)), i(' ', tr!("Tipo"), true, Act::Sort(1)), i(' ', tr!("Tamanho"), true, Act::Sort(2)), i(' ', tr!("Data"), true, Act::Sort(3))];
                 d.menu(self.origin, &v)?;
             }
             Act::Back => self.menu(d, self.origin)?,
@@ -984,7 +985,7 @@ impl Program for Ground {
                 self.born(d, r)?;
             }
             Act::Text => {
-                let p = ops::free(&home, "Novo documento de texto", ".txt");
+                let p = ops::free(&home, tr!("Novo documento de texto"), ".txt");
                 let r = std::fs::File::create_new(&p).map(|_| p);
                 self.born(d, r)?;
             }
@@ -1002,11 +1003,11 @@ impl Program for Ground {
             Act::Boot => {
                 let on = !boot::on(Self::ABOUT.folder);
                 d.say(if !boot::set(Self::ABOUT.folder, on) {
-                    "O Windows não deixou mudar"
+                    tr!("O Windows não deixou mudar")
                 } else if on {
-                    "Vai abrir junto com o Windows"
+                    tr!("Vai abrir junto com o Windows")
                 } else {
-                    "Não abre mais junto com o Windows"
+                    tr!("Não abre mais junto com o Windows")
                 });
             }
             Act::Sort(n) => self.sort(d, n)?,
@@ -1015,12 +1016,12 @@ impl Program for Ground {
                 self.things.iter_mut().for_each(|t| t.dirty = true);
                 self.load(d, false)?;
             }
-            Act::Terminal => match ops::sibling("Terminal").or_else(|| ops::sibling("Term")) {
+            Act::Terminal => match ops::sibling(tr!("Terminal")).or_else(|| ops::sibling("Term")) {
                 Some(x) => drop(std::process::Command::new(x).arg(home).spawn()),
                 None => drop(std::process::Command::new("wt.exe").arg("-d").arg(home).spawn()),
             },
-            Act::Screen => self.settings("Tela", "ms-settings:display"),
-            Act::Personal => self.settings("Aparência", "ms-settings:personalization"),
+            Act::Screen => self.settings(tr!("Tela"), "ms-settings:display"),
+            Act::Personal => self.settings(tr!("Aparência"), "ms-settings:personalization"),
             Act::Leave => {
                 self.leave = true;
                 d.quit();

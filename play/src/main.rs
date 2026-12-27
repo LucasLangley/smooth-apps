@@ -2,6 +2,8 @@
 //! Smooth Play: música e vídeo.
 mod list;
 
+use smooth_base::lang::t;
+use smooth_base::tr;
 use list::{Found, Line, Track};
 use smooth_base::menu::{Item, Row};
 use smooth_base::pic::Image;
@@ -187,7 +189,7 @@ impl Play {
         let (v, at) = list::gather(all);
         if v.is_empty() {
             if !all.is_empty() {
-                d.say("Não achei música nem vídeo aí");
+                d.say(tr!("Não achei música nem vídeo aí"));
             }
             return Ok(());
         }
@@ -276,7 +278,7 @@ impl Play {
     }
     fn failed(&mut self, d: &mut Desk<Self>) -> Result<()> {
         let name = self.now().map(|t| t.title.clone()).unwrap_or_default();
-        d.say(format!("O Windows não sabe tocar \"{name}\""));
+        d.say(tr!("O Windows não sabe tocar \"{}\"", name));
         self.fails += 1;
         // Numa lista, segue para o próximo; se nenhum toca, para.
         if self.fails < self.tracks.len().min(5) && self.at + 1 < self.order.len() {
@@ -593,16 +595,16 @@ impl Program for Play {
         let full = self.full();
         if !full {
             let x = ui.bar.right() - 34.0;
-            ui.icon(p, rect(x, 11.0, 34.0, 34.0), '\u{E8B7}', false, "Abrir uma pasta (Ctrl+Shift+O)", Act::Folder);
-            ui.icon(p, rect(x - 36.0, 11.0, 34.0, 34.0), '\u{E8E5}', false, "Abrir arquivos (Ctrl+O)", Act::Open);
+            ui.icon(p, rect(x, 11.0, 34.0, 34.0), '\u{E8B7}', false, tr!("Abrir uma pasta (Ctrl+Shift+O)"), Act::Folder);
+            ui.icon(p, rect(x - 36.0, 11.0, 34.0, 34.0), '\u{E8E5}', false, tr!("Abrir arquivos (Ctrl+O)"), Act::Open);
         }
         if self.tracks.is_empty() {
             let y = ui.size.1 / 2.0 - 100.0;
             p.icon('\u{E8D6}', rect(0.0, y, w, 60.0), 42.0, pal.faint);
-            p.text("Nada tocando", rect(0.0, y + 70.0, w, 28.0), style(17.0, 600, pal.text, Align::Center));
-            p.text("Abra ou solte aqui músicas, vídeos ou uma pasta", rect(PAD, y + 98.0, w - PAD * 2.0, 22.0), style(13.0, 450, pal.dim, Align::Center));
-            ui.button(p, rect(w / 2.0 - 165.0, y + 140.0, 160.0, 40.0), "Abrir arquivos", Tone::Accent, Act::Open);
-            ui.button(p, rect(w / 2.0 + 5.0, y + 140.0, 160.0, 40.0), "Abrir pasta", Tone::Plain, Act::Folder);
+            p.text(tr!("Nada tocando"), rect(0.0, y + 70.0, w, 28.0), style(17.0, 600, pal.text, Align::Center));
+            p.text(tr!("Abra ou solte aqui músicas, vídeos ou uma pasta"), rect(PAD, y + 98.0, w - PAD * 2.0, 22.0), style(13.0, 450, pal.dim, Align::Center));
+            ui.button(p, rect(w / 2.0 - 165.0, y + 140.0, 160.0, 40.0), tr!("Abrir arquivos"), Tone::Accent, Act::Open);
+            ui.button(p, rect(w / 2.0 + 5.0, y + 140.0, 160.0, 40.0), tr!("Abrir pasta"), Tone::Plain, Act::Folder);
             return;
         }
         if self.has && !self.video {
@@ -620,8 +622,8 @@ impl Program for Play {
         if !self.has {
             let a = self.area(ui.size);
             p.icon('\u{E7BA}', rect(a.x, a.cy() - 50.0, a.w, 44.0), 32.0, pal.faint);
-            p.text("Não deu para tocar", rect(a.x, a.cy(), a.w, 26.0), style(16.0, 600, pal.text, Align::Center));
-            p.text("Falta o decodificador no Windows, ou o arquivo está estragado", rect(a.x, a.cy() + 26.0, a.w, 22.0), style(12.5, 450, pal.dim, Align::Center));
+            p.text(tr!("Não deu para tocar"), rect(a.x, a.cy(), a.w, 26.0), style(16.0, 600, pal.text, Align::Center));
+            p.text(tr!("Falta o decodificador no Windows, ou o arquivo está estragado"), rect(a.x, a.cy() + 26.0, a.w, 22.0), style(12.5, 450, pal.dim, Align::Center));
         }
         if self.listed(ui.size) {
             let r = rect(w - PAD - SIDE, BAR, SIDE, ui.size.1 - BAR - FOOT);
@@ -651,32 +653,32 @@ impl Program for Play {
         p.icon(if on { '\u{E769}' } else { '\u{E768}' }, rect(c - 22.0 + if on { 0.0 } else { 1.5 }, y, 44.0, 44.0), 17.0, pal.on_accent);
         ui.round(rect(c - 22.0, y, 44.0, 44.0), 22.0, Act::Play);
         let mut b = |p: &Painter, x: f32, g: char, on: bool, tip, a| ui.icon(p, rect(x, y + 5.0, 34.0, 34.0), g, on, tip, a);
-        b(p, c - 70.0, '\u{E892}', false, "Anterior (Ctrl+←)", Act::Back);
-        b(p, c + 36.0, '\u{E893}', false, "Próxima (Ctrl+→)", Act::Next);
+        b(p, c - 70.0, '\u{E892}', false, tr!("Anterior (Ctrl+←)"), Act::Back);
+        b(p, c + 36.0, '\u{E893}', false, tr!("Próxima (Ctrl+→)"), Act::Next);
         let wide = f.w > 600.0;
         if wide {
-            b(p, c - 110.0, '\u{E8B1}', self.shuffle, "Ordem aleatória", Act::Shuffle);
-            b(p, c + 76.0, if self.repeat == Repeat::One { '\u{E8ED}' } else { '\u{E8EE}' }, self.repeat != Repeat::No, "Repetir: não, tudo, só esta", Act::Repeat);
+            b(p, c - 110.0, '\u{E8B1}', self.shuffle, tr!("Ordem aleatória"), Act::Shuffle);
+            b(p, c + 76.0, if self.repeat == Repeat::One { '\u{E8ED}' } else { '\u{E8EE}' }, self.repeat != Repeat::No, tr!("Repetir: não, tudo, só esta"), Act::Repeat);
         }
-        b(p, f.x + 4.0, if self.mute || self.volume == 0.0 { '\u{E74F}' } else if self.volume < 0.34 { '\u{E993}' } else if self.volume < 0.67 { '\u{E994}' } else { '\u{E995}' }, false, "Sem som (M)", Act::Mute);
+        b(p, f.x + 4.0, if self.mute || self.volume == 0.0 { '\u{E74F}' } else if self.volume < 0.34 { '\u{E993}' } else if self.volume < 0.67 { '\u{E994}' } else { '\u{E995}' }, false, tr!("Sem som (M)"), Act::Mute);
         let mut x = f.right() - 38.0;
-        b(p, x, if full { '\u{E73F}' } else { '\u{E740}' }, false, "Tela cheia (F)", Act::Full);
+        b(p, x, if full { '\u{E73F}' } else { '\u{E740}' }, false, tr!("Tela cheia (F)"), Act::Full);
         x -= 36.0;
         if !full && w > 560.0 {
-            b(p, x, '\u{EA37}', self.list, "Lista (L)", Act::List);
+            b(p, x, '\u{EA37}', self.list, tr!("Lista (L)"), Act::List);
             x -= 36.0;
         }
         if !self.lines.is_empty() {
-            b(p, x, '\u{E7F0}', self.words, "Legendas (C)", Act::Words);
+            b(p, x, '\u{E7F0}', self.words, tr!("Legendas (C)"), Act::Words);
             x -= 36.0;
         }
         if wide && !full {
-            b(p, x, if self.pin { '\u{E77A}' } else { '\u{E718}' }, self.pin, "Deixar por cima das outras janelas", Act::Pin);
+            b(p, x, if self.pin { '\u{E77A}' } else { '\u{E718}' }, self.pin, tr!("Deixar por cima das outras janelas"), Act::Pin);
             x -= 36.0;
         }
         if wide {
             let r = rect(x - 14.0, y + 5.0, 48.0, 34.0);
-            p.text(SPEEDS[self.speed].1, r, style(12.5, 600, if self.speed == 2 { pal.text } else { pal.accent }, Align::Center));
+            p.text(t(SPEEDS[self.speed].1), r, style(12.5, 600, if self.speed == 2 { pal.text } else { pal.accent }, Align::Center));
             ui.hit(r, Act::Speed);
         }
         let vw = (c - 122.0 - f.x - 50.0).min(110.0);
@@ -712,7 +714,7 @@ impl Program for Play {
         match a {
             Act::Open => {
                 let all = list::MUSIC.iter().chain(&list::VIDEO).map(|e| format!("*.{e}")).collect::<Vec<_>>().join(";");
-                d.modal(move |h| pick::open(h, &[("Música e vídeo", &all)]), |app, d, v| app.enter(d, &v));
+                d.modal(move |h| pick::open(h, &[(tr!("Música e vídeo"), &all)]), |app, d, v| app.enter(d, &v));
             }
             Act::Folder => d.modal(pick::dir, |app, d, v| app.enter(d, &v.into_iter().collect::<Vec<_>>())),
             Act::Play => return self.toggle(d),
@@ -729,7 +731,7 @@ impl Program for Play {
             }
             Act::Repeat => self.repeat = match self.repeat { Repeat::No => Repeat::All, Repeat::All => Repeat::One, Repeat::One => Repeat::No },
             Act::Speed => {
-                let v: Vec<_> = SPEEDS.iter().enumerate().map(|(i, s)| Row::Item(Item { icon: if i == self.speed { '\u{E73E}' } else { ' ' }, text: s.1, keys: "", on: true, red: false, act: Act::SetSpeed(i) })).collect();
+                let v: Vec<_> = SPEEDS.iter().enumerate().map(|(i, s)| Row::Item(Item { icon: if i == self.speed { '\u{E73E}' } else { ' ' }, text: t(s.1), keys: "", on: true, red: false, act: Act::SetSpeed(i) })).collect();
                 let at = d.mouse.unwrap_or((d.size.0 - 220.0, d.size.1 - 60.0));
                 return d.menu((at.0 - 60.0, at.1 - 250.0), &v);
             }
@@ -775,7 +777,7 @@ impl Program for Play {
                 if self.tracks.is_empty() {
                     let _ = self.player.SetSource(None);
                     (self.has, self.video) = (false, false);
-                    (d.title, d.sub) = (Self::ABOUT.name.into(), String::new());
+                    (d.title, d.sub) = (t(Self::ABOUT.name).into(), String::new());
                     return self.show(d, true);
                 }
                 if now {
@@ -844,7 +846,7 @@ impl Program for Play {
                             self.session.SetPlaybackRate(SPEEDS[self.speed].0)?;
                             if self.resume > 0.0 {
                                 self.session.SetPosition(ticks(self.resume))?;
-                                d.say(format!("Continuando de {}", time(self.resume)));
+                                d.say(tr!("Continuando de {}", time(self.resume)));
                                 self.resume = 0.0;
                             }
                             self.show(d, false)?;
@@ -893,7 +895,7 @@ impl Program for Play {
                 let r = rect(d.size.0 - PAD - SIDE, BAR, SIDE, d.size.1 - BAR - FOOT);
                 let i = ((at.1 - r.y - 6.0 + d.unrolled()) / ROW) as usize;
                 if self.listed(d.size) && r.contains(at.0, at.1) && i < self.tracks.len() {
-                    return d.menu(at, &[Row::Item(Item { icon: '\u{E768}', text: "Tocar", keys: "", on: true, red: false, act: Act::Track(i) }), Row::Item(Item { icon: '\u{E711}', text: "Tirar da lista", keys: "", on: true, red: false, act: Act::Remove(i) })]);
+                    return d.menu(at, &[Row::Item(Item { icon: '\u{E768}', text: tr!("Tocar"), keys: "", on: true, red: false, act: Act::Track(i) }), Row::Item(Item { icon: '\u{E711}', text: tr!("Tirar da lista"), keys: "", on: true, red: false, act: Act::Remove(i) })]);
                 }
                 Ok(())
             }

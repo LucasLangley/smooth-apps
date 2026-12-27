@@ -1,4 +1,5 @@
 //! Trazer o pacote, conferir, fechar os programas abertos e chamar o instalador.
+use smooth_base::tr;
 use smooth_base::news::{Release, LARGEST, PACK};
 use smooth_base::{net, shell, win};
 use std::os::windows::process::CommandExt;
@@ -13,7 +14,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 type Said<T> = std::result::Result<T, String>;
 
 fn place() -> Said<PathBuf> {
-    shell::folder("Smooth Update").map(|f| f.join("novo")).ok_or_else(|| "O Windows não disse onde guardar arquivos".into())
+    shell::folder("Smooth Update").map(|f| f.join("novo")).ok_or_else(|| tr!("O Windows não disse onde guardar arquivos").into())
 }
 /// O que sobrou de uma instalação que terminou.
 pub fn clean() {
@@ -23,14 +24,14 @@ pub fn clean() {
 }
 /// Baixa, confere e abre o pacote. `part` ouve quanto já veio e diz se continua.
 pub fn bring(r: &Release, mut part: impl FnMut(f32) -> bool) -> Said<PathBuf> {
-    let b = net::fetch(&r.url, LARGEST, |n| part((n as f32 / r.size as f32).min(1.0))).map_err(|e| if e.code() == ERROR_CANCELLED.into() { "Parou".into() } else { format!("Não consegui baixar: {}", e.message()) })?;
+    let b = net::fetch(&r.url, LARGEST, |n| part((n as f32 / r.size as f32).min(1.0))).map_err(|e| if e.code() == ERROR_CANCELLED.into() { tr!("Parou").into() } else { tr!("Não consegui baixar: {}", e.message()) })?;
     if b.len() as u64 != r.size || net::sha256(&b).as_deref() != Some(&r.sum) {
-        return Err("O que chegou não é igual ao que foi publicado. Nada foi trocado.".into());
+        return Err(tr!("O que chegou não é igual ao que foi publicado. Nada foi trocado.").into());
     }
     unpack(&b, &place()?)
 }
 fn unpack(b: &[u8], to: &Path) -> Said<PathBuf> {
-    let oops = |e: std::io::Error| format!("Não consegui abrir o pacote: {e}");
+    let oops = |e: std::io::Error| tr!("Não consegui abrir o pacote: {}", e);
     match std::fs::remove_dir_all(to) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(oops(e)),
         _ => {}
@@ -44,7 +45,7 @@ fn unpack(b: &[u8], to: &Path) -> Said<PathBuf> {
     a.extract(a.items.iter(), "", &dir, &mut |_| true).map_err(oops)?;
     drop(a);
     let _ = std::fs::remove_file(zip);
-    if ["instalar.ps1", "Smooth Files.exe", "Smooth Update.exe"].iter().all(|f| dir.join(f).is_file()) { Ok(dir) } else { Err("O pacote veio incompleto. Nada foi trocado.".into()) }
+    if ["instalar.ps1", "Smooth Files.exe", "Smooth Update.exe"].iter().all(|f| dir.join(f).is_file()) { Ok(dir) } else { Err(tr!("O pacote veio incompleto. Nada foi trocado.").into()) }
 }
 
 fn home() -> Option<PathBuf> {
@@ -108,10 +109,10 @@ pub fn close(open: &[(String, u32)]) {
 /// O instalador do pacote novo espera este programa fechar, troca tudo e o abre de novo.
 pub fn install(dir: &Path, again: &[String]) -> Said<()> {
     if cfg!(debug_assertions) {
-        return Err("Nos testes nada é instalado".into());
+        return Err(tr!("Nos testes nada é instalado").into());
     }
-    let home = home().ok_or("Não sei onde os programas estão")?;
-    let root = std::env::var_os("SystemRoot").map(PathBuf::from).ok_or("O Windows não disse onde está")?;
+    let home = home().ok_or(tr!("Não sei onde os programas estão"))?;
+    let root = std::env::var_os("SystemRoot").map(PathBuf::from).ok_or(tr!("O Windows não disse onde está"))?;
     Command::new(root.join("System32\\WindowsPowerShell\\v1.0\\powershell.exe"))
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
         .arg(dir.join("instalar.ps1"))
@@ -125,7 +126,7 @@ pub fn install(dir: &Path, again: &[String]) -> Said<()> {
         .creation_flags(CREATE_NO_WINDOW.0)
         .spawn()
         .map(drop)
-        .map_err(|e| format!("Não consegui abrir o instalador: {e}"))
+        .map_err(|e| tr!("Não consegui abrir o instalador: {}", e))
 }
 
 #[cfg(test)]

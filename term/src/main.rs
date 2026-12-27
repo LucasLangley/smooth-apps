@@ -4,6 +4,7 @@ mod grid;
 mod pty;
 mod vt;
 
+use smooth_base::tr;
 use grid::{Grid, Marks, Spot};
 use pty::{Pty, Shell};
 use smooth_base::field::{Did, Field};
@@ -207,7 +208,7 @@ impl Term {
             Ok(p) => t.pty = Some(p),
             Err(e) => {
                 t.over = true;
-                t.scr.feed(format!("\x1b[31mNão foi possível abrir: {}\x1b[m\r\nEnter tenta de novo.\r\n", e.message()).as_bytes());
+                t.scr.feed(tr!("\x1b[31mNão foi possível abrir: {}\x1b[m\r\nEnter tenta de novo.\r\n", e.message()).as_bytes());
             }
         }
     }
@@ -287,7 +288,7 @@ impl Term {
                     done.push(i);
                 } else {
                     t.over = true;
-                    t.scr.feed(format!("\x1b[m\x1b[?1049l\x1b[?25h\r\n\x1b[2mO programa terminou com o código {}. Enter abre de novo.\x1b[m\r\n", c as i32).as_bytes());
+                    t.scr.feed(tr!("\x1b[m\x1b[?1049l\x1b[?25h\r\n\x1b[2mO programa terminou com o código {}. Enter abre de novo.\x1b[m\r\n", c as i32).as_bytes());
                     self.grid.stale();
                 }
             }
@@ -389,12 +390,12 @@ impl Term {
         let i = |icon, text, keys, on, act| Row::Item(Item { icon, text, keys, on, red: false, act });
         let marked = self.tab().span().is_some();
         d.menu(at, &[
-            i('\u{E8C8}', "Copiar", "Ctrl+Shift+C", marked, Act::Copy),
-            i('\u{E77F}', "Colar", "Ctrl+V", self.tab().pty.is_some(), Act::Paste),
+            i('\u{E8C8}', tr!("Copiar"), "Ctrl+Shift+C", marked, Act::Copy),
+            i('\u{E77F}', tr!("Colar"), "Ctrl+V", self.tab().pty.is_some(), Act::Paste),
             Row::Line,
-            i('\u{E8B3}', "Marcar tudo", "Ctrl+Shift+A", true, Act::All),
-            i('\u{E721}', "Procurar", "Ctrl+Shift+F", true, Act::Find),
-            i('\u{E894}', "Limpar", "Ctrl+Shift+K", true, Act::Clear),
+            i('\u{E8B3}', tr!("Marcar tudo"), "Ctrl+Shift+A", true, Act::All),
+            i('\u{E721}', tr!("Procurar"), "Ctrl+Shift+F", true, Act::Find),
+            i('\u{E894}', tr!("Limpar"), "Ctrl+Shift+K", true, Act::Clear),
         ])
     }
     fn key(&mut self, d: &mut Desk<Self>, k: VIRTUAL_KEY) -> Result<()> {
@@ -506,7 +507,7 @@ impl Program for Term {
     fn new(d: &mut Desk<Self>) -> Result<Self> {
         let shells = pty::shells();
         if shells.is_empty() {
-            return Err(Error::new(windows::Win32::Foundation::E_FAIL, "nenhum shell"));
+            return Err(Error::new(windows::Win32::Foundation::E_FAIL, tr!("nenhum shell")));
         }
         let size = d.saved("letra").and_then(|v| v.parse().ok()).unwrap_or(14.0f32).clamp(8.0, 40.0);
         let usual = d.saved("shell").and_then(|v| shells.iter().position(|s| s.name == v)).unwrap_or(0);
@@ -551,8 +552,8 @@ impl Program for Term {
         if n == 0 {
             return true;
         }
-        let body = if n == 1 { "Um programa ainda está rodando e vai ser encerrado.".to_string() } else { format!("Em {n} abas ainda há programas rodando, que vão ser encerrados.") };
-        let _ = d.ask("Fechar o terminal?", body, vec![Reply { text: "Fechar", tone: Tone::Red, act: Some(Act::Leave) }, Reply { text: "Cancelar", tone: Tone::Plain, act: None }]);
+        let body = if n == 1 { tr!("Um programa ainda está rodando e vai ser encerrado.").to_string() } else { tr!("Em {} abas ainda há programas rodando, que vão ser encerrados.", n) };
+        let _ = d.ask(tr!("Fechar o terminal?"), body, vec![Reply { text: tr!("Fechar"), tone: Tone::Red, act: Some(Act::Leave) }, Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None }]);
         false
     }
 
@@ -564,10 +565,10 @@ impl Program for Term {
         if !full {
             let mut x = ui.bar.right() - 34.0;
             for (g, tip, a, on) in [
-                ('\u{E712}', "Mais", Act::More, false),
-                ('\u{E721}', "Procurar (Ctrl+Shift+F)", Act::Find, self.finding),
-                ('\u{E70D}', "Abrir outro shell", Act::Pick, false),
-                ('\u{E710}', "Nova aba (Ctrl+Shift+T)", Act::New, false),
+                ('\u{E712}', tr!("Mais"), Act::More, false),
+                ('\u{E721}', tr!("Procurar (Ctrl+Shift+F)"), Act::Find, self.finding),
+                ('\u{E70D}', tr!("Abrir outro shell"), Act::Pick, false),
+                ('\u{E710}', tr!("Nova aba (Ctrl+Shift+T)"), Act::New, false),
             ] {
                 if x >= ui.bar.x - 2.0 {
                     ui.icon(p, rect(x, 11.0, 34.0, 34.0), g, on, tip, a);
@@ -600,7 +601,7 @@ impl Program for Term {
         }
         if self.finding {
             let r = rect(PAD, y, (w - PAD * 2.0 - 190.0).clamp(120.0, 380.0), 36.0);
-            self.from = ui.field(p, r, '\u{E721}', "Procurar", &self.first, self.typing, Act::First);
+            self.from = ui.field(p, r, '\u{E721}', tr!("Procurar"), &self.first, self.typing, Act::First);
             let x = r.right() + 8.0;
             let n = self.marks.len();
             let s = match self.now {
@@ -610,9 +611,9 @@ impl Program for Term {
                 None => n.to_string(),
             };
             p.text(&s, rect(x, y, 72.0, 36.0), style(12.0, 500, if n == 0 { pal.bad } else { pal.dim }, Align::Left));
-            ui.icon(p, rect(x + 72.0, y + 1.0, 34.0, 34.0), '\u{E70E}', false, "Anterior (Enter)", Act::Prev);
-            ui.icon(p, rect(x + 106.0, y + 1.0, 34.0, 34.0), '\u{E70D}', false, "Próximo (Shift+Enter)", Act::Next);
-            ui.icon(p, rect(w - PAD - 34.0, y + 1.0, 34.0, 34.0), '\u{E8BB}', false, "Fechar (Esc)", Act::Hide);
+            ui.icon(p, rect(x + 72.0, y + 1.0, 34.0, 34.0), '\u{E70E}', false, tr!("Anterior (Enter)"), Act::Prev);
+            ui.icon(p, rect(x + 106.0, y + 1.0, 34.0, 34.0), '\u{E70D}', false, tr!("Próximo (Shift+Enter)"), Act::Next);
+            ui.icon(p, rect(w - PAD - 34.0, y + 1.0, 34.0, 34.0), '\u{E8BB}', false, tr!("Fechar (Esc)"), Act::Hide);
         }
         let r = self.sheet(ui.size);
         p.fill(r, 14.0, pal.card.alpha(pal.card.a * 0.62));
@@ -631,25 +632,25 @@ impl Program for Term {
             Act::Usual => {
                 self.usual = self.tab().shell;
                 d.store();
-                d.say(format!("As novas abas abrem com {}", self.shells[self.usual].name));
+                d.say(tr!("As novas abas abrem com {}", self.shells[self.usual].name));
                 Ok(())
             }
             Act::More => {
                 let i = |icon, text, keys, on, act| Row::Item(Item { icon, text, keys, on, red: false, act });
                 let usual = self.tab().shell == self.usual;
                 d.menu((d.size.0 - 400.0, BAR - 6.0), &[
-                    i('\u{E8A3}', "Aumentar a letra", "Ctrl +", true, Act::Zoom(1)),
-                    i('\u{E71F}', "Diminuir a letra", "Ctrl −", true, Act::Zoom(-1)),
-                    i('\u{E740}', "Tela cheia", "F11", true, Act::Full),
+                    i('\u{E8A3}', tr!("Aumentar a letra"), "Ctrl +", true, Act::Zoom(1)),
+                    i('\u{E71F}', tr!("Diminuir a letra"), "Ctrl −", true, Act::Zoom(-1)),
+                    i('\u{E740}', tr!("Tela cheia"), "F11", true, Act::Full),
                     Row::Line,
-                    i('\u{E894}', "Limpar", "Ctrl+Shift+K", true, Act::Clear),
-                    i(if usual { '\u{E73E}' } else { ' ' }, "Abrir sempre com este", "", !usual, Act::Usual),
+                    i('\u{E894}', tr!("Limpar"), "Ctrl+Shift+K", true, Act::Clear),
+                    i(if usual { '\u{E73E}' } else { ' ' }, tr!("Abrir sempre com este"), "", !usual, Act::Usual),
                 ])
             }
             Act::Tab(i) => self.go(d, i),
             Act::Shut(i) => {
                 if self.tabs[i].pty.as_ref().is_some_and(|p| p.busy()) {
-                    return d.ask("Fechar a aba?", "O programa que está rodando nela vai ser encerrado.", vec![Reply { text: "Fechar", tone: Tone::Red, act: Some(Act::ShutNow(i)) }, Reply { text: "Cancelar", tone: Tone::Plain, act: None }]);
+                    return d.ask(tr!("Fechar a aba?"), tr!("O programa que está rodando nela vai ser encerrado."), vec![Reply { text: tr!("Fechar"), tone: Tone::Red, act: Some(Act::ShutNow(i)) }, Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None }]);
                 }
                 self.shut(d, i)
             }
@@ -669,12 +670,12 @@ impl Program for Term {
             Act::Copy => {
                 let Some((a, b)) = self.tab().span() else { return Ok(()) };
                 if ops::put_text(d.hwnd, &grid::copy(&self.tab().scr, a, b)).is_err() {
-                    d.say("Outro programa está usando a área de transferência");
+                    d.say(tr!("Outro programa está usando a área de transferência"));
                     return Ok(());
                 }
                 self.tabs[self.at].sel = None;
                 self.grid.stale();
-                d.say("Copiado");
+                d.say(tr!("Copiado"));
                 self.print(d)
             }
             Act::Paste => {
@@ -683,7 +684,7 @@ impl Program for Term {
                 let n = s.lines().count();
                 if n > 1 && !self.tab().scr.brackets {
                     self.paste = s;
-                    return d.ask("Colar várias linhas?", format!("São {n} linhas, e cada uma pode rodar assim que chegar ao terminal."), vec![Reply { text: "Colar", tone: Tone::Accent, act: Some(Act::PasteNow) }, Reply { text: "Cancelar", tone: Tone::Plain, act: None }]);
+                    return d.ask(tr!("Colar várias linhas?"), tr!("São {} linhas, e cada uma pode rodar assim que chegar ao terminal.", n), vec![Reply { text: tr!("Colar"), tone: Tone::Accent, act: Some(Act::PasteNow) }, Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None }]);
                 }
                 self.pour(d, &s)
             }
@@ -714,7 +715,7 @@ impl Program for Term {
                 let s = if by == 0 { 14.0 } else { (self.grid.size + by as f32).clamp(8.0, 40.0) };
                 self.grid.set_size(s)?;
                 self.show(d)?;
-                d.say(format!("Letra {s}"));
+                d.say(tr!("Letra {}", s));
                 Ok(())
             }
             Act::Full => {
@@ -763,7 +764,7 @@ impl Program for Term {
                     if !cfg!(debug_assertions) {
                         smooth_base::files::open(Path::new(s));
                     }
-                    d.say("Abrindo no navegador");
+                    d.say(tr!("Abrindo no navegador"));
                 }
                 return Ok(());
             } else if self.double.take().is_some_and(|(t, p)| t.elapsed() < Duration::from_millis(450) && (p.0 - at.0).abs() + (p.1 - at.1).abs() < 8.0) {

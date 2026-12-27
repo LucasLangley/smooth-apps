@@ -5,6 +5,8 @@ mod clean;
 mod map;
 mod scan;
 
+use smooth_base::lang;
+use smooth_base::tr;
 use clean::{Guard, Tip};
 use scan::{At, Kind, Scan, Tree, KINDS};
 use smooth_base::files::{self, Drive, Place};
@@ -149,8 +151,8 @@ fn name_of(t: &Tree, a: At) -> String {
         }
         At::File(d, f) => t.dirs[d as usize].files[f as usize].name.to_string(),
         At::Small(d) => match t.dirs[d as usize].small.0 {
-            1 => "1 arquivo pequeno".into(),
-            n => format!("{} arquivos pequenos", count(n as u64)),
+            1 => tr!("1 arquivo pequeno").into(),
+            n => tr!("{} arquivos pequenos", count(n as u64)),
         },
     }
 }
@@ -167,7 +169,7 @@ fn count(n: u64) -> String {
     out
 }
 fn things(n: u64) -> String {
-    if n == 1 { "1 arquivo".into() } else { format!("{} arquivos", count(n)) }
+    if n == 1 { tr!("1 arquivo").into() } else { tr!("{} arquivos", count(n)) }
 }
 
 struct Draw<'a, 'b> {
@@ -250,7 +252,7 @@ impl Disk {
         if let Some(s) = self.scan.take() {
             s.stop();
         }
-        d.sub = "Lendo…".into();
+        d.sub = tr!("Lendo…").into();
         self.scan = Some(Scan::start(p, d.bell()));
         (self.here, self.over, self.rows, self.hover) = (0, false, Rows::Folder, None);
         self.cart.clear();
@@ -413,10 +415,10 @@ impl Disk {
             self.cart.retain(|c| !v.iter().any(|x| x.0 == c.path));
         } else {
             for (path, size) in v {
-                if let Some(why) = self.guard.why(&path) {
+                if let Some(why) = self.guard.why(&path).map(lang::t) {
                     d.say(why);
                 } else if self.in_cart(&path) {
-                    d.say("Já vai junto com a pasta em que está");
+                    d.say(tr!("Já vai junto com a pasta em que está"));
                 } else {
                     self.cart.retain(|c| !c.path.starts_with(&path));
                     self.cart.push(Cut { path, size });
@@ -432,7 +434,7 @@ impl Disk {
     fn toss_at(&mut self, d: &mut Desk<Self>, a: At) {
         let Some(s) = self.scan.clone() else { return };
         if matches!(a, At::Small(_)) {
-            return d.say("Entre na pasta para escolher arquivos pequenos");
+            return d.say(tr!("Entre na pasta para escolher arquivos pequenos"));
         }
         let x = {
             let t = s.tree();
@@ -452,12 +454,12 @@ impl Disk {
         d.sub = if s.done() {
             let shut = match t.denied {
                 0 => String::new(),
-                1 => " · 1 pasta que o Windows não deixa ler".into(),
-                n => format!(" · {} pastas que o Windows não deixa ler", count(n as u64)),
+                1 => tr!(" · 1 pasta que o Windows não deixa ler").into(),
+                n => tr!(" · {} pastas que o Windows não deixa ler", count(n as u64)),
             };
-            format!("{} em {}{shut}", files::size(r.size), things(r.count))
+            tr!("{} em {}{}", files::size(r.size), things(r.count), shut)
         } else {
-            format!("Lendo… {} em {}", files::size(r.size), things(r.count))
+            tr!("Lendo… {} em {}", files::size(r.size), things(r.count))
         };
     }
     fn open_menu(&mut self, d: &mut Desk<Self>, a: At, at: (f32, f32)) -> Result<()> {
@@ -468,19 +470,19 @@ impl Disk {
         let mut v = vec![];
         match a {
             At::Dir(i) => {
-                v.push(item('\u{E838}', "Entrar", i != self.here, false, Act::Enter));
-                v.push(item('\u{E8B7}', "Abrir a pasta", true, false, Act::Open));
+                v.push(item('\u{E838}', tr!("Entrar"), i != self.here, false, Act::Enter));
+                v.push(item('\u{E8B7}', tr!("Abrir a pasta"), true, false, Act::Open));
             }
             At::File(..) => {
-                v.push(item('\u{E8E5}', "Abrir", true, false, Act::Open));
-                v.push(item('\u{E8B7}', "Mostrar na pasta", true, false, Act::Reveal));
+                v.push(item('\u{E8E5}', tr!("Abrir"), true, false, Act::Open));
+                v.push(item('\u{E8B7}', tr!("Mostrar na pasta"), true, false, Act::Reveal));
             }
-            At::Small(_) => v.push(item('\u{E8B7}', "Abrir a pasta", true, false, Act::Open)),
+            At::Small(_) => v.push(item('\u{E8B7}', tr!("Abrir a pasta"), true, false, Act::Open)),
         }
         if !matches!(a, At::Small(_)) {
             v.push(Row::Line);
             let has = self.cart.iter().any(|c| c.path == p);
-            v.push(item(if has { '\u{E711}' } else { '\u{E74D}' }, if has { "Soltar" } else { "Separar para apagar" }, true, false, Act::PutThis));
+            v.push(item(if has { '\u{E711}' } else { '\u{E74D}' }, if has { tr!("Soltar") } else { tr!("Separar para apagar") }, true, false, Act::PutThis));
         }
         d.menu(at, &v)
     }
@@ -514,10 +516,10 @@ impl Disk {
                     });
                 }
                 match r {
-                    Err(e) => d.say(format!("Não deu para apagar: {}", e.message())),
-                    Ok(_) if gone == 0 => d.say("Nada saiu do lugar"),
-                    Ok(_) if s.cart.is_empty() => d.say(format!("{} na Lixeira; o espaço volta quando ela for esvaziada", files::size(size))),
-                    Ok(_) => d.say(format!("{} na Lixeira; o que ficou está em uso", files::size(size))),
+                    Err(e) => d.say(tr!("Não deu para apagar: {}", e.message())),
+                    Ok(_) if gone == 0 => d.say(tr!("Nada saiu do lugar")),
+                    Ok(_) if s.cart.is_empty() => d.say(tr!("{} na Lixeira; o espaço volta quando ela for esvaziada", files::size(size))),
+                    Ok(_) => d.say(tr!("{} na Lixeira; o que ficou está em uso", files::size(size))),
                 }
                 if s.cart.is_empty() && s.rows == Rows::Cart {
                     s.rows = Rows::Folder;
@@ -544,7 +546,7 @@ impl Disk {
         let wide = (w - PAD * 2.0).min(900.0);
         let x = (w - wide) / 2.0;
         let mut y = BAR + 10.0;
-        p.text("Discos", rect(x + 4.0, y, wide, 24.0), style(16.0, 650, pal.text, Align::Left));
+        p.text(tr!("Discos"), rect(x + 4.0, y, wide, 24.0), style(16.0, 650, pal.text, Align::Left));
         y += 32.0;
         let n = ((wide / 300.0) as usize).max(1);
         for (i, v) in self.drives.iter().enumerate() {
@@ -555,18 +557,18 @@ impl Disk {
             p.ring(c.x + 50.0, c.cy(), 29.0, 7.0, used, tone, pal.track);
             p.text(&format!("{:.0}%", used * 100.0), rect(c.x + 20.0, c.y, 60.0, c.h), style(13.0, 650, pal.text, Align::Center));
             p.text(&v.name, rect(c.x + 98.0, c.y + 26.0, c.w - 110.0, 22.0), style(14.5, 600, pal.text, Align::Left));
-            let s = v.room.map_or("Sem resposta".into(), |(f, t)| format!("{} livres de {}", files::size(f), files::size(t)));
+            let s = v.room.map_or(tr!("Sem resposta").into(), |(f, t)| tr!("{} livres de {}", files::size(f), files::size(t)));
             p.text(&s, rect(c.x + 98.0, c.y + 48.0, c.w - 110.0, 18.0), style(12.0, 450, pal.dim, Align::Left));
             ui.round(c, 16.0, Act::Drive(i));
         }
         y += self.drives.len().div_ceil(n).max(1) as f32 * 108.0 + 14.0;
-        p.text("Pastas", rect(x + 4.0, y, wide, 24.0), style(16.0, 650, pal.text, Align::Left));
+        p.text(tr!("Pastas"), rect(x + 4.0, y, wide, 24.0), style(16.0, 650, pal.text, Align::Left));
         y += 32.0;
         let n = ((wide / 200.0) as usize).max(1);
         for i in 0..=self.places.len() {
             let c = rect(x, y, wide, 54.0).columns(n, 12.0)[i % n].offset(0.0, (i / n) as f32 * 66.0);
             ui.card(p, c);
-            let (icon, name, act) = self.places.get(i).map_or(('\u{E712}', "Escolher outra…", Act::Choose), |v| (v.icon, &*v.name, Act::Place(i)));
+            let (icon, name, act) = self.places.get(i).map_or(('\u{E712}', tr!("Escolher outra…"), Act::Choose), |v| (v.icon, &*v.name, Act::Place(i)));
             p.icon(icon, rect(c.x + 12.0, c.y, 30.0, c.h), 16.0, pal.accent);
             p.text(name, rect(c.x + 50.0, c.y, c.w - 60.0, c.h), style(13.5, 550, pal.text, Align::Left));
             ui.round(c, 16.0, act);
@@ -575,7 +577,7 @@ impl Disk {
     fn draw_crumbs(&self, p: &Painter, ui: &mut Ui<Act>, t: &Tree) {
         let pal = ui.pal;
         let a = area(ui.size);
-        ui.icon(p, rect(a.x, BAR, 32.0, 32.0), '\u{E72B}', false, "Voltar", Act::Up);
+        ui.icon(p, rect(a.x, BAR, 32.0, 32.0), '\u{E72B}', false, tr!("Voltar"), Act::Up);
         let mut v = vec![self.here];
         while *v.last().unwrap() != 0 {
             v.push(t.dirs[*v.last().unwrap() as usize].up);
@@ -615,14 +617,14 @@ impl Disk {
             p.fill(f, 13.0, pal.accent.alpha(0.16));
             let n = self.cart.len();
             let what = match (n == 1, f.w < 560.0) {
-                (true, false) => "item separado",
-                (false, false) => "itens separados",
-                (true, true) => "item",
-                (false, true) => "itens",
+                (true, false) => tr!("item separado"),
+                (false, false) => tr!("itens separados"),
+                (true, true) => tr!("item"),
+                (false, true) => tr!("itens"),
             };
             p.text(&format!("{n} {what}  ·  {}", files::size(sum)), rect(f.x + 16.0, f.y, f.w - 306.0, f.h), style(13.5, 600, pal.text, Align::Left));
-            ui.button(p, rect(f.right() - 196.0, f.y + 5.0, 190.0, f.h - 10.0), "Mandar para a Lixeira", Tone::Accent, Act::Throw);
-            ui.button(p, rect(f.right() - 284.0, f.y + 5.0, 80.0, f.h - 10.0), "Soltar", Tone::Plain, Act::Loose);
+            ui.button(p, rect(f.right() - 196.0, f.y + 5.0, 190.0, f.h - 10.0), tr!("Mandar para a Lixeira"), Tone::Accent, Act::Throw);
+            ui.button(p, rect(f.right() - 284.0, f.y + 5.0, 80.0, f.h - 10.0), tr!("Soltar"), Tone::Plain, Act::Loose);
             return;
         }
         if let Some(a) = self.hover {
@@ -647,7 +649,7 @@ impl Disk {
         }
         let mut x = f.x + 4.0;
         for i in v {
-            let s = format!("{} {}", KINDS[i].1, files::size(k[i]));
+            let s = format!("{} {}", lang::t(KINDS[i].1), files::size(k[i]));
             let w = p.measure(&s, 11.5, 500) + 34.0;
             if x + w > f.right() + 14.0 {
                 break;
@@ -739,27 +741,27 @@ impl Program for Disk {
     fn draw(&mut self, p: &mut Painter, ui: &mut Ui<Act>) {
         let Some(s) = self.scan.clone() else { return self.draw_start(p, ui) };
         let pal = ui.pal;
-        ui.icon(p, rect(ui.bar.right() - 34.0, 11.0, 34.0, 34.0), '\u{E72C}', false, "Ler de novo (F5)", Act::Again);
-        ui.icon(p, rect(ui.bar.right() - 72.0, 11.0, 34.0, 34.0), '\u{E80F}', false, "Discos e pastas", Act::Home);
+        ui.icon(p, rect(ui.bar.right() - 34.0, 11.0, 34.0, 34.0), '\u{E72C}', false, tr!("Ler de novo (F5)"), Act::Again);
+        ui.icon(p, rect(ui.bar.right() - 72.0, 11.0, 34.0, 34.0), '\u{E80F}', false, tr!("Discos e pastas"), Act::Home);
         let t = s.tree();
         self.draw_crumbs(p, ui, &t);
         self.draw_foot(p, ui, &t);
         let a = area(ui.size);
         p.stroke(a, 12.0, 1.0, pal.line);
         if self.blocks.is_empty() {
-            let s = if s.done() { "Nada ocupa espaço aqui" } else { "Lendo…" };
+            let s = if s.done() { tr!("Nada ocupa espaço aqui") } else { tr!("Lendo…") };
             p.text(s, a, style(15.0, 550, pal.dim, Align::Center));
         }
         let c = rect(a.right() + PAD, BAR, SIDE, 34.0);
-        let mut v = vec![("Aqui", Act::Show(Rows::Folder)), ("Maiores", Act::Show(Rows::Biggest)), ("Limpeza", Act::Show(Rows::Clean))];
-        let n = format!("Separados ({})", self.cart.len());
+        let mut v = vec![(tr!("Aqui"), Act::Show(Rows::Folder)), (tr!("Maiores"), Act::Show(Rows::Biggest)), (tr!("Limpeza"), Act::Show(Rows::Clean))];
+        let n = tr!("Separados ({})", self.cart.len());
         if !self.cart.is_empty() {
             v.push((&n, Act::Show(Rows::Cart)));
         }
         ui.choice(p, c, &v, v.iter().position(|x| x.1 == Act::Show(self.rows)).unwrap_or(0));
         let b = rect(c.x, c.bottom() + 6.0, SIDE, ui.size.1 - c.bottom() - 6.0 - PAD);
         if self.rows == Rows::Clean && self.tips.is_empty() && self.bin.0 == 0 {
-            p.text(if s.done() { "Nada sobrando por aqui" } else { "Quando a leitura terminar, as sugestões aparecem aqui" }, rect(b.x, b.y + 30.0, b.w, 20.0), style(12.5, 500, pal.dim, Align::Center));
+            p.text(if s.done() { tr!("Nada sobrando por aqui") } else { tr!("Quando a leitura terminar, as sugestões aparecem aqui") }, rect(b.x, b.y + 30.0, b.w, 20.0), style(12.5, 500, pal.dim, Align::Center));
         }
     }
     fn body(&mut self, size: (f32, f32)) -> Option<(Rect, f32)> {
@@ -787,7 +789,7 @@ impl Program for Disk {
             } else {
                 p.oval(rect(q.cx() - 9.5, q.cy() - 9.5, 19.0, 19.0), 1.3, pal.faint);
             }
-            ui.push_tip(q, a, if on { "Soltar" } else { "Separar para apagar" });
+            ui.push_tip(q, a, if on { tr!("Soltar") } else { tr!("Separar para apagar") });
         };
         let t = s.tree();
         match self.rows {
@@ -823,7 +825,7 @@ impl Program for Disk {
                 if first == 1 {
                     let r = at(0);
                     ui.round(r, 11.0, Act::Empty);
-                    line(p, ui, r, ('\u{E74D}', pal.accent), "Esvaziar a Lixeira", &format!("{} · o Windows pergunta antes", if self.bin.0 == 1 { "1 item".into() } else { format!("{} itens", count(self.bin.0)) }), self.bin.1, None);
+                    line(p, ui, r, ('\u{E74D}', pal.accent), tr!("Esvaziar a Lixeira"), &tr!("{} · o Windows pergunta antes", if self.bin.0 == 1 { tr!("1 item").into() } else { tr!("{} itens", count(self.bin.0)) }), self.bin.1, None);
                     p.icon('\u{E76C}', side(r), 11.0, pal.dim);
                 }
                 for (i, x) in self.tips.iter().enumerate() {
@@ -946,14 +948,14 @@ impl Program for Disk {
                 let n = self.cart.len();
                 let mut s: Vec<String> = self.cart.iter().take(5).map(|c| c.path.to_string_lossy().into_owned()).collect();
                 if n > 5 {
-                    s.push(format!("e mais {}", n - 5));
+                    s.push(tr!("e mais {}", n - 5));
                 }
                 let mine = std::env::temp_dir();
                 if self.cart.iter().any(|c| !c.path.starts_with(&mine) && c.path.iter().any(|x| x.eq_ignore_ascii_case("AppData"))) {
-                    s.push("\nAlgum destes é de um programa: feche-o antes, e ele pode perder ajustes.".into());
+                    s.push(tr!("\nAlgum destes é de um programa: feche-o antes, e ele pode perder ajustes.").into());
                 }
-                let title = format!("Mandar {} para a Lixeira? ({})", if n == 1 { "1 item".into() } else { format!("{n} itens") }, files::size(sum));
-                d.ask(title, s.join("\n"), vec![Reply { text: "Mandar para a Lixeira", tone: Tone::Accent, act: Some(Act::ThrowYes) }, Reply { text: "Cancelar", tone: Tone::Plain, act: None }])
+                let title = tr!("Mandar {} para a Lixeira? ({})", if n == 1 { tr!("1 item").into() } else { tr!("{} itens", n) }, files::size(sum));
+                d.ask(title, s.join("\n"), vec![Reply { text: tr!("Mandar para a Lixeira"), tone: Tone::Accent, act: Some(Act::ThrowYes) }, Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None }])
             }
             Act::ThrowYes => self.throw(d),
             Act::Enter => match self.target {
@@ -970,7 +972,7 @@ impl Program for Disk {
                     return Ok(());
                 }
                 if !cfg!(debug_assertions) && !files::open(&p) {
-                    d.say("O Windows não abriu isto");
+                    d.say(tr!("O Windows não abriu isto"));
                 }
                 Ok(())
             }

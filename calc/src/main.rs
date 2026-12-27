@@ -3,6 +3,8 @@
 mod sum;
 mod units;
 
+use smooth_base::lang;
+use smooth_base::tr;
 use smooth_base::field::{Did, Field};
 use smooth_base::menu::{Item, Row};
 use smooth_base::shell::{self, About, Desk, Program, Ui, BAR, PAD};
@@ -53,6 +55,8 @@ struct Calc {
     degrees: bool,
     base: u32,
     past: Vec<(String, String)>,
+    /// Uma letra já escreve "sen(": o resto da palavra digitada não entra de novo.
+    eat: &'static str,
     history: bool,
     kind: usize,
     from: usize,
@@ -69,9 +73,18 @@ const UNITS: [[&str; 3]; 4] = [["7", "8", "9"], ["4", "5", "6"], ["1", "2", "3"]
 fn name(k: &str) -> &str {
     match k {
         "E⃗" => "E",
-        "~" => "NÃO",
-        k => k.trim(),
+        "~" => tr!("NÃO"),
+        "," => lang::comma(),
+        k => lang::find(k.trim()),
     }
+}
+
+/// A conta por dentro é sempre a mesma, com vírgula e "sen"; em inglês ela só aparece diferente.
+fn swap(s: &str) -> String {
+    s.chars().map(|c| if c == ',' { '.' } else if c == '.' { ',' } else { c }).collect()
+}
+fn shown(s: &str) -> String {
+    if lang::english() { swap(s).replace("sen", "sin").replace(" XOU ", " XOR ").replace(" OU ", " OR ") } else { s.into() }
 }
 
 impl Calc {
@@ -286,6 +299,7 @@ impl Calc {
     }
     fn pasted(&mut self, s: &str) {
         let s: String = s.trim().chars().filter(|c| !c.is_control()).take(200).collect();
+        let s = if lang::english() { swap(&s) } else { s };
         // 1234.56 e 1,234.56 vêm de programas em inglês; aqui a vírgula é que separa os centavos.
         let dot = s.rfind('.').is_some_and(|i| s.rfind(',').is_none_or(|j| j < i) && s.matches('.').count() == 1 && s.len() - i - 1 != 3);
         let s = if dot && self.mode != Mode::Bits { s.replace(',', "").replace('.', ",") } else { s };
@@ -311,6 +325,7 @@ impl Program for Calc {
             degrees: d.saved("angulo") != Some("radianos"),
             base: n("base").filter(|b| [2, 8, 10, 16].contains(b)).unwrap_or(10) as u32,
             past: vec![],
+            eat: "",
             history: false,
             kind,
             from: ALL[kind].start.0,
@@ -338,17 +353,17 @@ impl Program for Calc {
         let mode = MODES.iter().find(|m| m.0 == self.mode).unwrap();
         let b = rect(ui.bar.right() - 34.0, 11.0, 34.0, 34.0);
         if self.mode != Mode::Units && !self.beside(ui.size.0) {
-            ui.icon(p, b, '\u{E81C}', self.history, "Histórico", Act::History);
+            ui.icon(p, b, '\u{E81C}', self.history, tr!("Histórico"), Act::History);
         }
         // O nome do modo abre a escolha.
-        let r = rect(PAD, BAR, p.measure(mode.1, 13.0, 600) + 54.0, 32.0);
+        let r = rect(PAD, BAR, p.measure(lang::t(mode.1), 13.0, 600) + 54.0, 32.0);
         p.icon(mode.3, rect(r.x + 8.0, r.y, 18.0, r.h), 13.0, pal.accent);
-        p.text(mode.1, rect(r.x + 32.0, r.y, r.w, r.h), style(13.0, 600, pal.text, Align::Left));
+        p.text(lang::t(mode.1), rect(r.x + 32.0, r.y, r.w, r.h), style(13.0, 600, pal.text, Align::Left));
         p.icon('\u{E70D}', rect(r.right() - 20.0, r.y, 14.0, r.h), 8.0, pal.dim);
         ui.hit(r, Act::Pick);
         if self.mode == Mode::Science {
             let a = rect(w - PAD - 116.0, BAR, 76.0, 32.0);
-            p.text(if self.degrees { "Graus" } else { "Radianos" }, a, style(12.0, 600, pal.accent, Align::Center));
+            p.text(if self.degrees { tr!("Graus") } else { tr!("Radianos") }, a, style(12.0, 600, pal.accent, Align::Center));
             ui.hit(a, Act::Angle);
         }
 
@@ -356,14 +371,14 @@ impl Program for Calc {
             return self.draw_units(p, ui);
         }
         if self.mode != Mode::Bits {
-            ui.icon(p, rect(w - PAD - 36.0, BAR - 1.0, 34.0, 34.0), '\u{E750}', false, "Apagar o último", Act::Key("⌫"));
+            ui.icon(p, rect(w - PAD - 36.0, BAR - 1.0, 34.0, 34.0), '\u{E750}', false, tr!("Apagar o último"), Act::Key("⌫"));
         }
         // A conta em cima, pequena, e o resultado grande, que muda enquanto se escreve.
         let e = self.expr.string();
         let answer = self.answer();
         let big = match (&answer, self.oops) {
             (_, Some(o)) => o.text().to_string(),
-            (Ok(v), _) => v.clone(),
+            (Ok(v), _) => shown(v),
             (Err(Oops::Unfinished), _) if e.is_empty() => "0".into(),
             (Err(Oops::Unfinished), _) => String::new(),
             (Err(o), _) => o.text().into(),
@@ -371,21 +386,21 @@ impl Program for Calc {
         let room = w - PAD * 2.0 - 16.0;
         let line = rect(PAD + 8.0, BAR + 40.0, room, 30.0);
         let fit = |p: &Painter, s: &str, size: f32, weight: u16| (size * (room - 4.0) / p.measure(s, size, weight).max(1.0)).clamp(12.0, size);
-        let up = if self.done { self.past.first().map(|q| format!("{} =", q.0)).unwrap_or_default() } else { e.clone() };
+        let up = if self.done { self.past.first().map(|q| format!("{} =", shown(&q.0))).unwrap_or_default() } else { shown(&e) };
         let size = fit(p, &up, 19.0, 450);
         let long = p.measure(&up, size, 450);
         let x = line.right() - long.min(room);
         p.clip(line.inset(-3.0, 0.0));
         let (s, t) = self.expr.span();
         if s != t && !self.done {
-            let (s, t) = (p.measure(&self.expr.part(0, s), size, 450), p.measure(&self.expr.part(0, t), size, 450));
+            let (s, t) = (p.measure(&shown(&self.expr.part(0, s)), size, 450), p.measure(&shown(&self.expr.part(0, t)), size, 450));
             p.fill(rect(x + s, line.y + 3.0, t - s, 24.0), 4.0, pal.accent.alpha(0.35));
         }
         p.text(&up, rect(x, line.y, long + 8.0, line.h), style(size, 450, pal.dim, Align::Left));
         p.unclip();
         self.text = (x, size);
         if !self.done {
-            let at = p.measure(&self.expr.part(0, self.expr.caret), size, 450);
+            let at = p.measure(&shown(&self.expr.part(0, self.expr.caret)), size, 450);
             ui.caret = Some(rect((x + at).min(line.right()), line.y + 5.0, 1.5, 20.0));
         }
         ui.text(line, Act::Expr);
@@ -406,23 +421,23 @@ impl Program for Calc {
                 p.text(s, rect(q.x + 10.0, q.y, 40.0, q.h), style(11.0, 650, if on { pal.accent } else { pal.dim }, Align::Left));
                 let t = in_base(v, b);
                 let size = (12.5 * (q.w - 66.0) / p.measure(&t, 12.5, 500).max(1.0)).clamp(6.5, 12.5);
-                p.text(&t, rect(q.x + 54.0, q.y, q.w - 60.0, q.h), style(size, 500, pal.text, Align::Left));
+                p.text(&shown(&t), rect(q.x + 54.0, q.y, q.w - 60.0, q.h), style(size, 500, pal.text, Align::Left));
                 ui.hit(q, Act::Base(b));
             }
         }
         if self.beside(ui.size.0) {
             let h = rect(w, BAR, ui.size.0 - w - PAD, ui.size.1 - BAR - PAD);
             ui.card(p, h);
-            p.text("Histórico", rect(h.x + 16.0, h.y + 8.0, 120.0, 30.0), style(13.0, 650, pal.text, Align::Left));
+            p.text(tr!("Histórico"), rect(h.x + 16.0, h.y + 8.0, 120.0, 30.0), style(13.0, 650, pal.text, Align::Left));
             if !self.past.is_empty() {
-                ui.icon(p, rect(h.right() - 42.0, h.y + 6.0, 34.0, 34.0), '\u{E74D}', false, "Limpar o histórico", Act::Forget);
+                ui.icon(p, rect(h.right() - 42.0, h.y + 6.0, 34.0, 34.0), '\u{E74D}', false, tr!("Limpar o histórico"), Act::Forget);
             }
         } else if self.history {
             ui.card(p, r);
             if !self.past.is_empty() {
-                ui.icon(p, rect(r.right() - 42.0, r.y + 6.0, 34.0, 34.0), '\u{E74D}', false, "Limpar o histórico", Act::Forget);
+                ui.icon(p, rect(r.right() - 42.0, r.y + 6.0, 34.0, 34.0), '\u{E74D}', false, tr!("Limpar o histórico"), Act::Forget);
             }
-            p.text("Histórico", rect(r.x + 16.0, r.y + 8.0, 120.0, 30.0), style(13.0, 650, pal.text, Align::Left));
+            p.text(tr!("Histórico"), rect(r.x + 16.0, r.y + 8.0, 120.0, 30.0), style(13.0, 650, pal.text, Align::Left));
         }
         if self.history && !self.beside(ui.size.0) {
             return;
@@ -467,12 +482,12 @@ impl Program for Calc {
     fn draw_body(&mut self, p: &mut Painter, ui: &mut Ui<Act>) {
         let pal = ui.pal;
         if self.past.is_empty() {
-            p.text("As contas que você fizer aparecem aqui", rect(4.0, 4.0, ui.size.0 - 8.0, 50.0), style(12.5, 400, pal.dim, Align::Center));
+            p.text(tr!("As contas que você fizer aparecem aqui"), rect(4.0, 4.0, ui.size.0 - 8.0, 50.0), style(12.5, 400, pal.dim, Align::Center));
         }
         for (i, (e, v)) in self.past.iter().enumerate() {
             let r = rect(2.0, i as f32 * 58.0, ui.size.0 - 12.0, 54.0);
-            p.text(e, rect(r.x + 10.0, r.y + 5.0, r.w - 20.0, 18.0), style(12.0, 400, pal.dim, Align::Right));
-            p.text(v, rect(r.x + 10.0, r.y + 23.0, r.w - 20.0, 26.0), style(18.0, 600, pal.text, Align::Right));
+            p.text(&shown(e), rect(r.x + 10.0, r.y + 5.0, r.w - 20.0, 18.0), style(12.0, 400, pal.dim, Align::Right));
+            p.text(&shown(v), rect(r.x + 10.0, r.y + 23.0, r.w - 20.0, 26.0), style(18.0, 600, pal.text, Align::Right));
             ui.hit(r, Act::Again(i));
         }
     }
@@ -481,7 +496,7 @@ impl Program for Calc {
         match a {
             Act::Key(k) => return self.press(d, k),
             Act::Pick => {
-                let rows: Vec<Row<Act>> = MODES.iter().map(|m| Row::Item(Item { icon: m.3, text: m.1, keys: m.2, on: true, red: false, act: Act::Mode(m.0) })).collect();
+                let rows: Vec<Row<Act>> = MODES.iter().map(|m| Row::Item(Item { icon: m.3, text: lang::t(m.1), keys: m.2, on: true, red: false, act: Act::Mode(m.0) })).collect();
                 return d.menu((PAD, BAR + 34.0), &rows);
             }
             Act::Mode(m) => {
@@ -525,8 +540,8 @@ impl Program for Calc {
                     _ => self.answer(),
                 };
                 if let Ok(s) = s {
-                    if ops::put_text(d.hwnd, &s).is_ok() {
-                        d.say("Resultado copiado");
+                    if ops::put_text(d.hwnd, &shown(&s)).is_ok() {
+                        d.say(tr!("Resultado copiado"));
                     }
                 }
             }
@@ -536,13 +551,13 @@ impl Program for Calc {
                 }
             }
             Act::PickKind => {
-                let rows: Vec<Row<Act>> = ALL.iter().enumerate().map(|(i, k)| Row::Item(Item { icon: k.icon, text: k.name, keys: "", on: true, red: false, act: Act::Kind(i) })).collect();
+                let rows: Vec<Row<Act>> = ALL.iter().enumerate().map(|(i, k)| Row::Item(Item { icon: k.icon, text: lang::t(k.name), keys: "", on: true, red: false, act: Act::Kind(i) })).collect();
                 return d.menu((PAD, BAR + 72.0), &rows);
             }
             Act::Kind(i) => (self.kind, self.from, self.to) = (i, ALL[i].start.0, ALL[i].start.1),
             Act::PickUnit(top) => {
                 let on = if top { self.from } else { self.to };
-                let rows: Vec<Row<Act>> = ALL[self.kind].units.iter().enumerate().map(|(i, u)| Row::Item(Item { icon: if i == on { '\u{E73E}' } else { ' ' }, text: u.name, keys: u.sign, on: true, red: false, act: Act::Unit(top, i) })).collect();
+                let rows: Vec<Row<Act>> = ALL[self.kind].units.iter().enumerate().map(|(i, u)| Row::Item(Item { icon: if i == on { '\u{E73E}' } else { ' ' }, text: lang::t(u.name), keys: lang::t(u.sign), on: true, red: false, act: Act::Unit(top, i) })).collect();
                 return d.menu((PAD + 12.0, BAR + if top { 114.0 } else { 200.0 }), &rows);
             }
             Act::Unit(top, i) => {
@@ -569,7 +584,7 @@ impl Program for Calc {
         if self.done {
             return Ok(());
         }
-        let i = d.gfx.shared.char_at(&self.expr.string(), self.text.1, 450, at.0 - self.text.0);
+        let i = d.gfx.shared.char_at(&shown(&self.expr.string()), self.text.1, 450, at.0 - self.text.0);
         if _end || self.expr.span().0 != self.expr.span().1 { self.expr.caret = i } else { self.expr.mark(i, i) }
         Ok(())
     }
@@ -579,10 +594,15 @@ impl Program for Calc {
             Ev::Menu(x, y) => {
                 let at = (x as f32 / d.k, y as f32 / d.k);
                 let item = |icon, text, keys, act| Row::Item(Item { icon, text, keys, on: true, red: false, act });
-                return d.menu(at, &[item('\u{E8C8}', "Copiar o resultado", "Ctrl+C", Act::Copy), item('\u{E77F}', "Colar", "Ctrl+V", Act::Paste)]);
+                return d.menu(at, &[item('\u{E8C8}', tr!("Copiar o resultado"), "Ctrl+C", Act::Copy), item('\u{E77F}', tr!("Colar"), "Ctrl+V", Act::Paste)]);
             }
             Ev::Char(c) => {
                 if c.is_control() || win::held(VK_CONTROL) && !win::held(VK_MENU) {
+                    return Ok(());
+                }
+                let eat = std::mem::take(&mut self.eat);
+                if let Some(i) = eat.find(c) {
+                    self.eat = &eat[i + c.len_utf8()..];
                     return Ok(());
                 }
                 let all: Vec<&'static str> = match self.mode {
@@ -595,7 +615,7 @@ impl Program for Calc {
                     '*' | 'x' => "×",
                     '/' => "÷",
                     '-' => "−",
-                    '.' => ",",
+                    '.' | ',' => ",",
                     '=' => "=",
                     '(' | ')' => {
                         if self.mode != Mode::Units {
@@ -612,7 +632,7 @@ impl Program for Calc {
                     'r' if self.mode != Mode::Bits => "√",
                     'p' if self.mode != Mode::Bits => "π",
                     's' if self.mode == Mode::Science => "sen",
-                    'o' if self.mode == Mode::Science => "cos",
+                    'c' | 'o' if self.mode == Mode::Science => "cos",
                     't' if self.mode == Mode::Science => "tan",
                     'l' if self.mode == Mode::Science => "ln",
                     '&' => "E⃗",
@@ -625,6 +645,16 @@ impl Program for Calc {
                 };
                 let allowed = k.trim().chars().next().is_some_and(|c| self.mode != Mode::Bits || !c.is_ascii_hexdigit() || c.is_digit(self.base) || k == "E⃗");
                 if !k.is_empty() && allowed && (all.contains(&k) || self.mode == Mode::Plain) {
+                    if self.mode == Mode::Science {
+                        self.eat = match c {
+                            's' => "ein(",
+                            'c' => "os(",
+                            'o' => "s(",
+                            't' => "an(",
+                            'l' => "n(",
+                            _ => "",
+                        };
+                    }
                     d.flash(Act::Key(k))?;
                     return self.press(d, k);
                 }
@@ -675,10 +705,10 @@ impl Calc {
         let pal = ui.pal;
         let w = ui.size.0;
         let k = &ALL[self.kind];
-        let r = rect(PAD, BAR + 38.0, p.measure(k.name, 13.0, 550) + 58.0, 32.0);
+        let r = rect(PAD, BAR + 38.0, p.measure(lang::t(k.name), 13.0, 550) + 58.0, 32.0);
         p.fill(r, 10.0, pal.track);
         p.icon(k.icon, rect(r.x + 9.0, r.y, 18.0, r.h), 13.0, pal.dim);
-        p.text(k.name, rect(r.x + 34.0, r.y, r.w, r.h), style(13.0, 550, pal.text, Align::Left));
+        p.text(lang::t(k.name), rect(r.x + 34.0, r.y, r.w, r.h), style(13.0, 550, pal.text, Align::Left));
         p.icon('\u{E70D}', rect(r.right() - 20.0, r.y, 14.0, r.h), 8.0, pal.dim);
         ui.hit(r, Act::PickKind);
         let v = self.number();
@@ -691,20 +721,21 @@ impl Calc {
                 p.stroke(c, 16.0, 1.4, pal.accent.alpha(0.6));
             }
             let u = &k.units[u];
-            let b = rect(c.x + 8.0, c.y + 6.0, p.measure(u.name, 12.0, 550) + 34.0, 26.0);
-            p.text(u.name, rect(b.x + 8.0, b.y, b.w, b.h), style(12.0, 550, pal.dim, Align::Left));
+            let b = rect(c.x + 8.0, c.y + 6.0, p.measure(lang::t(u.name), 12.0, 550) + 34.0, 26.0);
+            p.text(lang::t(u.name), rect(b.x + 8.0, b.y, b.w, b.h), style(12.0, 550, pal.dim, Align::Left));
             p.icon('\u{E70D}', rect(b.right() - 20.0, b.y, 14.0, b.h), 7.0, pal.dim);
             ui.hit(b, Act::PickUnit(on));
-            let room = c.w - 32.0 - p.measure(u.sign, 14.0, 500) - 10.0;
+            let s = shown(&s);
+            let room = c.w - 32.0 - p.measure(lang::t(u.sign), 14.0, 500) - 10.0;
             let size = (26.0 * room / p.measure(&s, 26.0, 600).max(1.0)).clamp(11.0, 26.0);
             let long = p.measure(&s, size, 600).min(room);
             p.text(&s, rect(c.x + 16.0, c.y + 30.0, long + 4.0, 36.0), style(size, 600, if on { pal.text } else { pal.accent }, Align::Left));
-            p.text(u.sign, rect(c.x + 16.0 + long + 9.0, c.y + 34.0, 60.0, 32.0), style(14.0, 500, pal.dim, Align::Left));
+            p.text(lang::t(u.sign), rect(c.x + 16.0 + long + 9.0, c.y + 34.0, 60.0, 32.0), style(14.0, 500, pal.dim, Align::Left));
         }
         let s = rect(w - PAD - 50.0, BAR + 136.0, 34.0, 34.0);
         p.fill(s, 10.0, pal.solid.mix(pal.text, 0.12).alpha(1.0));
         p.stroke(s, 10.0, 1.0, pal.line);
-        ui.icon(p, s, '\u{E8CB}', false, "Trocar os lados", Act::Swap);
+        ui.icon(p, s, '\u{E8CB}', false, tr!("Trocar os lados"), Act::Swap);
         let r = self.keys(ui.size);
         let rows: Vec<&[&'static str]> = UNITS.iter().map(|r| &r[..]).collect();
         let a = (r.w - 6.0) * 0.75 - 1.5;

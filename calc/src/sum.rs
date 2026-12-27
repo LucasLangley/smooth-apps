@@ -1,4 +1,5 @@
 //! As contas. Lê a expressão como ela aparece na tela: `12,5 × (3 + 4)`.
+use smooth_base::tr;
 use std::iter::Peekable;
 use std::vec::IntoIter;
 
@@ -20,10 +21,10 @@ pub enum Oops {
 impl Oops {
     pub fn text(self) -> &'static str {
         match self {
-            Oops::Unfinished => "Expressão incompleta",
-            Oops::ByZero => "Não dá para dividir por zero",
-            Oops::Undefined => "Não existe resultado",
-            Oops::TooBig => "Grande demais",
+            Oops::Unfinished => tr!("Expressão incompleta"),
+            Oops::ByZero => tr!("Não dá para dividir por zero"),
+            Oops::Undefined => tr!("Não existe resultado"),
+            Oops::TooBig => tr!("Grande demais"),
         }
     }
 }

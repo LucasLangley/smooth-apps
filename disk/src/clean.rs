@@ -1,4 +1,5 @@
 //! O que não se pode tirar, e o que costuma sobrar. Aqui só se olha: quem apaga é a pessoa.
+use smooth_base::tr;
 use crate::scan::{At, Tree};
 use smooth_base::files::{places, plain};
 use std::path::{Path, PathBuf};
@@ -47,14 +48,14 @@ impl Guard {
     }
     /// Por que não pode, ou nada se pode.
     pub fn why(&self, p: &Path) -> Option<&'static str> {
-        let Some(name) = p.file_name() else { return Some("Um disco inteiro não vai para a Lixeira") };
+        let Some(name) = p.file_name() else { return Some(tr!("Um disco inteiro não vai para a Lixeira")) };
         let name = name.to_string_lossy().to_lowercase();
         // Na raiz de um disco moram as peças do Windows.
         if p.parent().is_some_and(|p| p.parent().is_none()) && ["windows", "users", "program files", "program files (x86)", "programdata", "recovery", "boot", "efi", "bootmgr", "pagefile.sys", "hiberfil.sys", "swapfile.sys", "dumpstack.log.tmp"].contains(&&*name) {
             return Some(WINDOWS);
         }
         if p.iter().any(|x| x.eq_ignore_ascii_case("$recycle.bin")) {
-            return Some("Isso já está na Lixeira; ela se esvazia em Limpeza");
+            return Some(tr!("Isso já está na Lixeira; ela se esvazia em Limpeza"));
         }
         if p.iter().any(|x| x.eq_ignore_ascii_case("system volume information")) {
             return Some(WINDOWS);
@@ -90,11 +91,11 @@ pub fn bin() -> (u64, u64) {
 
 fn ago(t: u64, now: u64) -> String {
     match now.saturating_sub(t) / DAY {
-        0 => "mexida hoje".into(),
-        1 => "mexida ontem".into(),
-        n @ 2..=59 => format!("parada há {n} dias"),
-        n @ 60..=729 => format!("parada há {} meses", n / 30),
-        n => format!("parada há {} anos", n / 365),
+        0 => tr!("mexida hoje").into(),
+        1 => tr!("mexida ontem").into(),
+        n @ 2..=59 => tr!("parada há {} dias", n),
+        n @ 60..=729 => tr!("parada há {} meses", n / 30),
+        n => tr!("parada há {} anos", n / 365),
     }
 }
 /// Pastas que os programas refazem sozinhos quando precisam.
@@ -103,13 +104,13 @@ fn again(t: &Tree, d: u32) -> Option<&'static str> {
     let up = &t.dirs[x.up as usize];
     let beside = |n: &str| up.files.iter().any(|f| f.name.eq_ignore_ascii_case(n));
     Some(match &*x.name.to_lowercase() {
-        "node_modules" if beside("package.json") => "npm install refaz",
-        "target" if beside("Cargo.toml") => "cargo build refaz",
-        ".next" | ".nuxt" | ".turbo" | ".parcel-cache" | ".svelte-kit" => "o próximo build refaz",
-        "__pycache__" | ".pytest_cache" | ".mypy_cache" => "o Python refaz",
-        "npm-cache" | "_cacache" => "o npm baixa de novo o que precisar",
-        "caches" if up.name.eq_ignore_ascii_case(".gradle") => "o Gradle baixa de novo o que precisar",
-        "cache" if up.name.eq_ignore_ascii_case("pip") => "o pip baixa de novo o que precisar",
+        "node_modules" if beside("package.json") => tr!("npm install refaz"),
+        "target" if beside("Cargo.toml") => tr!("cargo build refaz"),
+        ".next" | ".nuxt" | ".turbo" | ".parcel-cache" | ".svelte-kit" => tr!("o próximo build refaz"),
+        "__pycache__" | ".pytest_cache" | ".mypy_cache" => tr!("o Python refaz"),
+        "npm-cache" | "_cacache" => tr!("o npm baixa de novo o que precisar"),
+        "caches" if up.name.eq_ignore_ascii_case(".gradle") => tr!("o Gradle baixa de novo o que precisar"),
+        "cache" if up.name.eq_ignore_ascii_case("pip") => tr!("o pip baixa de novo o que precisar"),
         _ => return None,
     })
 }
@@ -135,7 +136,7 @@ pub fn tips(t: &Tree, g: &Guard, least: u64) -> Vec<Tip> {
             let p = t.path(At::Dir(*k));
             if g.why(&p).is_none() {
                 let of = p.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                out.push(Tip { icon: '\u{E943}', name: format!("{} de {of}", x.name), about: format!("{how} · {}", ago(x.newest, now)), size: x.size, paths: vec![p] });
+                out.push(Tip { icon: '\u{E943}', name: tr!("{} de {}", x.name, of), about: format!("{how} · {}", ago(x.newest, now)), size: x.size, paths: vec![p] });
             }
         }
     }
@@ -144,7 +145,7 @@ pub fn tips(t: &Tree, g: &Guard, least: u64) -> Vec<Tip> {
         let v: Vec<At> = t.inside(d).into_iter().filter(|a| !matches!(a, At::Small(_)) && now.saturating_sub(t.time(*a)) > DAY * 2).collect();
         let size = v.iter().map(|a| t.size(*a)).sum();
         if size >= least {
-            out.push(Tip { icon: '\u{E823}', name: "Arquivos temporários".into(), about: format!("{} itens parados há mais de 2 dias", v.len()), size, paths: v.iter().map(|a| t.path(*a)).collect() });
+            out.push(Tip { icon: '\u{E823}', name: tr!("Arquivos temporários").into(), about: tr!("{} itens parados há mais de 2 dias", v.len()), size, paths: v.iter().map(|a| t.path(*a)).collect() });
         }
     }
     // Instaladores e pacotes esquecidos em Downloads.
@@ -152,7 +153,7 @@ pub fn tips(t: &Tree, g: &Guard, least: u64) -> Vec<Tip> {
         for (i, f) in t.dirs[d as usize].files.iter().enumerate() {
             let ext = plain(f.name.rsplit_once('.').map_or("", |e| e.1));
             if f.size >= least && now.saturating_sub(f.time) > DAY * 30 && ["exe", "msi", "msix", "iso", "zip", "rar", "7z"].contains(&&*ext) {
-                out.push(Tip { icon: '\u{E896}', name: f.name.to_string(), about: format!("baixado, {}", ago(f.time, now).replace("parada", "parado").replace("mexida", "mexido")), size: f.size, paths: vec![t.path(At::File(d, i as u32))] });
+                out.push(Tip { icon: '\u{E896}', name: f.name.to_string(), about: tr!("baixado, {}", ago(f.time, now).replace("parada há", "parado há").replace("mexida ", "mexido ")), size: f.size, paths: vec![t.path(At::File(d, i as u32))] });
             }
         }
     }

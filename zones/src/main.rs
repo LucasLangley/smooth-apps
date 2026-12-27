@@ -5,6 +5,7 @@ mod plan;
 mod veil;
 mod wins;
 
+use smooth_base::tr;
 use plan::{beside, closest, under, Plan, MOST};
 use smooth_base::menu::{Item, Row};
 use smooth_base::shell::{self, About, Desk, Program, Reply, Tone, Ui, BAR, MINE, PAD};
@@ -82,12 +83,12 @@ fn models() -> Vec<(String, Plan)> {
     let c = Plan::cut;
     let third = 1.0 / 3.0;
     vec![
-        ("Metades".into(), c(true, 0.5, W, W)),
-        ("Três colunas".into(), c(true, third, W, c(true, 0.5, W, W))),
-        ("Principal e duas".into(), c(true, 0.6, W, c(false, 0.5, W, W))),
-        ("Quatro".into(), c(true, 0.5, c(false, 0.5, W, W), c(false, 0.5, W, W))),
-        ("Centro largo".into(), c(true, 0.22, W, c(true, 0.7179, W, W))),
-        ("Em cima e embaixo".into(), c(false, 0.5, W, W)),
+        (tr!("Metades").into(), c(true, 0.5, W, W)),
+        (tr!("Três colunas").into(), c(true, third, W, c(true, 0.5, W, W))),
+        (tr!("Principal e duas").into(), c(true, 0.6, W, c(false, 0.5, W, W))),
+        (tr!("Quatro").into(), c(true, 0.5, c(false, 0.5, W, W), c(false, 0.5, W, W))),
+        (tr!("Centro largo").into(), c(true, 0.22, W, c(true, 0.7179, W, W))),
+        (tr!("Em cima e embaixo").into(), c(false, 0.5, W, W)),
     ]
 }
 /// O desenho pequeno de um modelo.
@@ -158,7 +159,7 @@ impl Zones {
     fn bring(&mut self, d: &mut Desk<Self>, i: usize) {
         let Some(r) = self.rooms.get(i) else { return };
         let (n, of) = (if cfg!(debug_assertions) { r.all.len() } else { wins::restore(d.hwnd, r) }, r.all.len());
-        d.say(if n == of { format!("{}: tudo no lugar", r.name) } else { format!("{}: {n} de {of} janelas estavam abertas", r.name) });
+        d.say(if n == of { tr!("{}: tudo no lugar", r.name) } else { tr!("{}: {} de {} janelas estavam abertas", r.name, n, of) });
     }
     fn follow(&mut self, d: &mut Desk<Self>) -> Result<()> {
         let Some(mut g) = self.drag.take() else {
@@ -284,7 +285,7 @@ impl Program for Zones {
         }
         z.wire(d);
         if quiet {
-            win::tray(d.hwnd, Some("Zonas: segure Shift ao arrastar uma janela"));
+            win::tray(d.hwnd, Some(tr!("Zonas: segure Shift ao arrastar uma janela")));
         }
         Ok(z)
     }
@@ -295,7 +296,7 @@ impl Program for Zones {
         }
         win::hide(d.hwnd);
         self.tray = true;
-        win::tray(d.hwnd, Some("Zonas: segure Shift ao arrastar uma janela"));
+        win::tray(d.hwnd, Some(tr!("Zonas: segure Shift ao arrastar uma janela")));
         false
     }
     fn keep(&self) -> Vec<(&'static str, String)> {
@@ -315,7 +316,7 @@ impl Program for Zones {
                 let r = rect(PAD + i as f32 * 98.0, BAR + 4.0, 92.0, 30.0);
                 let on = i == self.screen;
                 p.fill(r, 15.0, if on { pal.accent } else { pal.track });
-                p.text(&format!("Tela {}", i + 1), r, style(12.5, 550, if on { pal.on_accent } else { pal.dim }, Align::Center));
+                p.text(&tr!("Tela {}", i + 1), r, style(12.5, 550, if on { pal.on_accent } else { pal.dim }, Align::Center));
                 ui.round(r, 15.0, Act::Screen(i));
             }
         }
@@ -333,7 +334,7 @@ impl Program for Zones {
             p.text(&(i + 1).to_string(), c, style(24.0, 650, pal.text, Align::Center));
             if tools {
                 let (x, y) = (z.cx() - 48.0, z.cy() + 8.0);
-                let icons = [('\u{E89F}', "Dividir em colunas", Act::Split(i, true)), ('\u{E90E}', "Dividir em linhas", Act::Split(i, false)), ('\u{E711}', "Juntar com a vizinha", Act::Join(i))];
+                let icons = [('\u{E89F}', tr!("Dividir em colunas"), Act::Split(i, true)), ('\u{E90E}', tr!("Dividir em linhas"), Act::Split(i, false)), ('\u{E711}', tr!("Juntar com a vizinha"), Act::Join(i))];
                 for (n, (icon, tip, a)) in icons.into_iter().enumerate() {
                     let r = rect(x + n as f32 * 33.0, y, 30.0, 28.0);
                     match a {
@@ -369,15 +370,15 @@ impl Program for Zones {
             if r.bottom() < h - 6.0 {
                 p.stroke(r, 12.0, 1.0, pal.line);
                 p.icon('\u{E710}', rect(r.x, r.y + 14.0, r.w, 30.0), 15.0, pal.dim);
-                p.text("Novo modelo", rect(r.x, r.y + 52.0, r.w, 18.0), style(11.0, 550, pal.dim, Align::Center));
+                p.text(tr!("Novo modelo"), rect(r.x, r.y + 52.0, r.w, 18.0), style(11.0, 550, pal.dim, Align::Center));
                 ui.round(r, 12.0, Act::New);
             }
         }
         // Os atalhos, onde sobra lugar.
         let y = h - 116.0;
         if y > BAR + 6.0 + (n.min(11) / 2 + 1) as f32 * (ch + 8.0) {
-            p.text("Win + Ctrl + Alt com", rect(x + 4.0, y, SIDE, 20.0), style(12.0, 600, pal.dim, Align::Left));
-            for (i, (k, what)) in [("1 a 9", "leva a janela para a zona"), ("setas", "leva para a zona ao lado"), ("F1 a F9", "traz uma arrumação")].into_iter().enumerate() {
+            p.text(tr!("Win + Ctrl + Alt com"), rect(x + 4.0, y, SIDE, 20.0), style(12.0, 600, pal.dim, Align::Left));
+            for (i, (k, what)) in [(tr!("1 a 9"), tr!("leva a janela para a zona")), (tr!("setas"), tr!("leva para a zona ao lado")), (tr!("F1 a F9"), tr!("traz uma arrumação"))].into_iter().enumerate() {
                 let y = y + 24.0 + i as f32 * 21.0;
                 p.text(k, rect(x + 4.0, y, 54.0, 18.0), style(12.0, 600, pal.text, Align::Left));
                 p.text(what, rect(x + 60.0, y, SIDE - 70.0, 18.0), style(12.0, 400, pal.dim, Align::Left));
@@ -387,22 +388,22 @@ impl Program for Zones {
         let lw = w - SIDE - PAD * 2.0;
         let y = h - 232.0;
         let t = |s: &str, x: f32, y: f32| p.text(s, rect(x, y, lw, 24.0), style(13.0, 500, pal.text, Align::Left));
-        t("Segurar Shift ao arrastar uma janela mostra as zonas", PAD + 4.0, y);
+        t(tr!("Segurar Shift ao arrastar uma janela mostra as zonas"), PAD + 4.0, y);
         ui.switch(p, PAD + lw - 44.0, y, self.shift, Act::Shift);
-        t("Abrir junto com o Windows, escondido", PAD + 4.0, y + 32.0);
+        t(tr!("Abrir junto com o Windows, escondido"), PAD + 4.0, y + 32.0);
         ui.switch(p, PAD + lw - 44.0, y + 32.0, self.boot, Act::Boot);
-        t("Espaço entre as janelas", PAD + 4.0, y + 64.0);
+        t(tr!("Espaço entre as janelas"), PAD + 4.0, y + 64.0);
         ui.slider(p, rect(PAD + lw - 196.0, y + 64.0, 150.0, 24.0), self.gap / 32.0, Act::Gap);
         p.text(&format!("{:.0}", self.gap), rect(PAD + lw - 40.0, y + 64.0, 36.0, 24.0), style(12.5, 550, pal.dim, Align::Right));
         // As arrumações.
         let y = h - ROOM - 50.0;
-        p.text("Arrumações guardadas", rect(PAD + 4.0, y, 300.0, 30.0), style(13.0, 650, pal.text, Align::Left));
-        ui.button(p, rect(PAD + lw - 176.0, y, 176.0, 30.0), "Guardar a de agora", Tone::Plain, Act::Keep);
+        p.text(tr!("Arrumações guardadas"), rect(PAD + 4.0, y, 300.0, 30.0), style(13.0, 650, pal.text, Align::Left));
+        ui.button(p, rect(PAD + lw - 176.0, y, 176.0, 30.0), tr!("Guardar a de agora"), Tone::Plain, Act::Keep);
         let y = h - ROOM - 12.0;
         if self.rooms.is_empty() {
             let r = rect(PAD, y, lw, ROOM);
             p.stroke(r, 12.0, 1.0, pal.line);
-            p.text("Guarde onde estão as janelas agora e traga tudo de volta com um clique", r, style(12.5, 400, pal.dim, Align::Center));
+            p.text(tr!("Guarde onde estão as janelas agora e traga tudo de volta com um clique"), r, style(12.5, 400, pal.dim, Align::Center));
         }
         let each = 184.0;
         for (i, r) in self.rooms.iter().enumerate() {
@@ -446,7 +447,7 @@ impl Program for Zones {
         match a {
             Act::Split(i, side) => {
                 if !self.models[m].1.split(i, side) {
-                    d.say(format!("Até {MOST} zonas por tela"));
+                    d.say(tr!("Até {} zonas por tela", MOST));
                 }
             }
             Act::Join(i) => self.models[m].1.join(i),
@@ -456,8 +457,8 @@ impl Program for Zones {
                 }
             }
             Act::New => {
-                let n = (1..).find(|n| !self.models.iter().any(|m| m.0 == format!("Meu {n}"))).unwrap_or(1);
-                self.models.push((format!("Meu {n}"), self.models[m].1.clone()));
+                let n = (1..).find(|n| !self.models.iter().any(|m| m.0 == tr!("Meu {}", n))).unwrap_or(1);
+                self.models.push((tr!("Meu {}", n), self.models[m].1.clone()));
                 return self.act(d, Act::Model(self.models.len() - 1));
             }
             Act::Drop(i) => {
@@ -474,32 +475,32 @@ impl Program for Zones {
                 if boot::set(Self::ABOUT.folder, !self.boot) {
                     self.boot = !self.boot;
                 } else {
-                    d.say("O Windows não deixou mudar isto");
+                    d.say(tr!("O Windows não deixou mudar isto"));
                 }
             }
             Act::Keep => {
-                let n = (1..).find(|n| !self.rooms.iter().any(|r| r.name == format!("Arrumação {n}"))).unwrap_or(1);
+                let n = (1..).find(|n| !self.rooms.iter().any(|r| r.name == tr!("Arrumação {}", n))).unwrap_or(1);
                 if self.rooms.len() >= 9 {
-                    d.say("Cabem 9 arrumações; apague uma antes");
+                    d.say(tr!("Cabem 9 arrumações; apague uma antes"));
                     return Ok(());
                 }
-                self.rooms.push(now(d, format!("Arrumação {n}")));
-                d.say("Guardada");
+                self.rooms.push(now(d, tr!("Arrumação {}", n)));
+                d.say(tr!("Guardada"));
             }
             Act::Update(i) => {
                 let name = self.rooms[i].name.clone();
                 self.rooms[i] = now(d, name);
-                d.say("Guardada de novo");
+                d.say(tr!("Guardada de novo"));
             }
             Act::Restore(i) => self.bring(d, i),
             Act::More(i) => {
                 let item = |icon, text, red, act| Row::Item(Item { icon, text, keys: "", on: true, red, act });
                 let at = d.mouse.unwrap_or_default();
-                return d.menu(at, &[item('\u{E7C4}', "Trazer de volta", false, Act::Restore(i)), item('\u{E74E}', "Trocar pela de agora", false, Act::Update(i)), Row::Line, item('\u{E74D}', "Apagar", true, Act::Forget(i))]);
+                return d.menu(at, &[item('\u{E7C4}', tr!("Trazer de volta"), false, Act::Restore(i)), item('\u{E74E}', tr!("Trocar pela de agora"), false, Act::Update(i)), Row::Line, item('\u{E74D}', tr!("Apagar"), true, Act::Forget(i))]);
             }
             Act::Forget(i) => {
-                let r = vec![Reply { text: "Apagar", tone: Tone::Red, act: Some(Act::ForgetYes(i)) }, Reply { text: "Cancelar", tone: Tone::Plain, act: None }];
-                return d.ask(format!("Apagar “{}”?", self.rooms[i].name), "As janelas não mudam de lugar.", r);
+                let r = vec![Reply { text: tr!("Apagar"), tone: Tone::Red, act: Some(Act::ForgetYes(i)) }, Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None }];
+                return d.ask(tr!("Apagar “{}”?", self.rooms[i].name), tr!("As janelas não mudam de lugar."), r);
             }
             Act::ForgetYes(i) => {
                 self.rooms.remove(i);
@@ -523,7 +524,7 @@ impl Program for Zones {
                 win::dropped();
                 self.show(d);
             }
-            Ev::Tray(true) => d.modal(|h| win::tray_menu(h, &["Abrir as zonas", "Sair"]), |app, d, i| {
+            Ev::Tray(true) => d.modal(|h| win::tray_menu(h, &[tr!("Abrir as zonas"), tr!("Sair")]), |app, d, i| {
                 match i {
                     Some(0) => app.show(d),
                     Some(_) => {
@@ -541,12 +542,12 @@ impl Program for Zones {
                 if c >= 0.0 && l >= 0.0 && c < 2.0 {
                     let i = l as usize * 2 + c as usize;
                     if i < self.models.len() && self.models.len() > 1 {
-                        return d.menu(at, &[Row::Item(Item { icon: '\u{E74D}', text: "Apagar o modelo", keys: "", on: true, red: true, act: Act::Drop(i) })]);
+                        return d.menu(at, &[Row::Item(Item { icon: '\u{E74D}', text: tr!("Apagar o modelo"), keys: "", on: true, red: true, act: Act::Drop(i) })]);
                     }
                 }
             }
             Ev::Active(true) if self.taken > 0 => {
-                d.say(format!("{} atalhos já são de outro programa", self.taken));
+                d.say(tr!("{} atalhos já são de outro programa", self.taken));
                 self.taken = 0;
             }
             _ => {}

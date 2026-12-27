@@ -1,4 +1,6 @@
 //! O texto: linhas, edição com desfazer, busca e como ele vai para o arquivo.
+use smooth_base::tr;
+
 /// Linha, e byte dentro dela.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub struct Pos {
@@ -61,7 +63,7 @@ impl Enc {
     pub fn name(self) -> &'static str {
         match self {
             Enc::Utf8 => "UTF-8",
-            Enc::Utf8Bom => "UTF-8 com BOM",
+            Enc::Utf8Bom => tr!("UTF-8 com BOM"),
             Enc::Utf16Le => "UTF-16 LE",
             Enc::Utf16Be => "UTF-16 BE",
             Enc::Ansi => "Windows-1252",
@@ -79,7 +81,7 @@ impl Eol {
         match self {
             Eol::CrLf => "Windows (CRLF)",
             Eol::Lf => "Unix (LF)",
-            Eol::Cr => "Mac antigo (CR)",
+            Eol::Cr => tr!("Mac antigo (CR)"),
         }
     }
     pub fn sign(self) -> &'static str {

@@ -3,6 +3,7 @@
 #![windows_subsystem = "windows"]
 mod names;
 
+use smooth_base::tr;
 use names::{plan, split, Case, How};
 use smooth_base::field::{Did, Field};
 use smooth_base::ops;
@@ -111,42 +112,42 @@ impl Program for Rename {
     }
     fn draw(&mut self, p: &mut Painter, ui: &mut Ui<Act>) {
         let (pal, (w, h)) = (ui.pal, ui.size);
-        ui.choice(p, rect(PAD, BAR + 4.0, w - PAD * 2.0, 36.0), &[("Trocar texto", Act::Way(0)), ("Nome novo", Act::Way(1)), ("Maiúsculas", Act::Way(2))], self.way);
+        ui.choice(p, rect(PAD, BAR + 4.0, w - PAD * 2.0, 36.0), &[(tr!("Trocar texto"), Act::Way(0)), (tr!("Nome novo"), Act::Way(1)), (tr!("Maiúsculas"), Act::Way(2))], self.way);
         let half = (w - PAD * 3.0) / 2.0;
         let (a, b) = (rect(PAD, TOP + 22.0, half, 38.0), rect(PAD * 2.0 + half, TOP + 22.0, half, 38.0));
         let label = |p: &Painter, r: Rect, s: &str| p.text(s, rect(r.x + 4.0, r.y - 20.0, r.w - 8.0, 16.0), style(12.0, 500, pal.dim, Align::Left));
         match self.way {
             0 => {
-                label(p, a, "Trocar");
-                label(p, b, "Por");
-                self.left[FIND] = ui.field(p, a, '\u{E721}', "Este texto", &self.fields[FIND], self.at == FIND, Act::Field(FIND));
-                self.left[BY] = ui.field(p, b, '\u{E8AC}', "Nada: só tira", &self.fields[BY], self.at == BY, Act::Field(BY));
-                p.text("Maiúsculas e minúsculas contam", rect(PAD + 4.0, TOP + 72.0, w - 100.0, 24.0), style(13.0, 450, pal.dim, Align::Left));
+                label(p, a, tr!("Trocar"));
+                label(p, b, tr!("Por"));
+                self.left[FIND] = ui.field(p, a, '\u{E721}', tr!("Este texto"), &self.fields[FIND], self.at == FIND, Act::Field(FIND));
+                self.left[BY] = ui.field(p, b, '\u{E8AC}', tr!("Nada: só tira"), &self.fields[BY], self.at == BY, Act::Field(BY));
+                p.text(tr!("Maiúsculas e minúsculas contam"), rect(PAD + 4.0, TOP + 72.0, w - 100.0, 24.0), style(13.0, 450, pal.dim, Align::Left));
                 ui.switch(p, w - PAD - 46.0, TOP + 72.0, self.exact, Act::Exact);
             }
             1 => {
                 let n = 116.0;
                 let (a, b) = (rect(PAD, a.y, w - PAD * 3.0 - n, 38.0), rect(w - PAD - n, a.y, n, 38.0));
-                label(p, a, "Nome. Onde houver ### entra o número");
-                label(p, b, "Começar em");
-                self.left[NAME] = ui.field(p, a, '\u{E8AC}', "Praia ###", &self.fields[NAME], self.at == NAME, Act::Field(NAME));
+                label(p, a, tr!("Nome. Onde houver ### entra o número"));
+                label(p, b, tr!("Começar em"));
+                self.left[NAME] = ui.field(p, a, '\u{E8AC}', tr!("Praia ###"), &self.fields[NAME], self.at == NAME, Act::Field(NAME));
                 self.left[FROM] = ui.field(p, b, '\0', "1", &self.fields[FROM], self.at == FROM, Act::Field(FROM));
             }
-            _ => ui.choice(p, rect(PAD, TOP + 22.0, w - PAD * 2.0, 38.0), &[("tudo minúsculo", Act::Case(0)), ("TUDO MAIÚSCULO", Act::Case(1)), ("Cada Palavra", Act::Case(2))], self.case),
+            _ => ui.choice(p, rect(PAD, TOP + 22.0, w - PAD * 2.0, 38.0), &[(tr!("tudo minúsculo"), Act::Case(0)), (tr!("TUDO MAIÚSCULO"), Act::Case(1)), (tr!("Cada Palavra"), Act::Case(2))], self.case),
         }
         let l = self.list(ui.size);
         ui.card(p, l);
         let (n, bad) = self.sums();
         let foot = h - PAD - 40.0;
         let (s, col) = match (n, bad) {
-            (_, 1..) => (if bad == 1 { "1 nome não serve".into() } else { format!("{bad} nomes não servem") }, pal.warn),
-            (0, _) => (format!("{} itens, nenhum muda", self.files.len()), pal.dim),
-            (1, _) => ("1 nome muda".into(), pal.dim),
-            _ => (format!("{n} nomes mudam"), pal.dim),
+            (_, 1..) => (if bad == 1 { tr!("1 nome não serve").into() } else { tr!("{} nomes não servem", bad) }, pal.warn),
+            (0, _) => (tr!("{} itens, nenhum muda", self.files.len()), pal.dim),
+            (1, _) => (tr!("1 nome muda").into(), pal.dim),
+            _ => (tr!("{} nomes mudam", n), pal.dim),
         };
         p.text(&s, rect(PAD + 4.0, foot, w - 260.0, 40.0), style(13.0, 500, col, Align::Left));
-        ui.button(p, rect(w - PAD - 230.0, foot, 106.0, 40.0), "Cancelar", Tone::Plain, Act::Quit);
-        ui.button(p, rect(w - PAD - 116.0, foot, 116.0, 40.0), "Renomear", if n > 0 && bad == 0 { Tone::Accent } else { Tone::Plain }, Act::Go);
+        ui.button(p, rect(w - PAD - 230.0, foot, 106.0, 40.0), tr!("Cancelar"), Tone::Plain, Act::Quit);
+        ui.button(p, rect(w - PAD - 116.0, foot, 116.0, 40.0), tr!("Renomear"), if n > 0 && bad == 0 { Tone::Accent } else { Tone::Plain }, Act::Go);
     }
     fn body(&mut self, size: (f32, f32)) -> Option<(Rect, f32)> {
         Some((self.list(size).inset(1.0, 1.0), self.files.len() as f32 * ROW + 12.0))

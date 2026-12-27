@@ -1,4 +1,5 @@
 //! Junta os processos de um mesmo programa, põe em ordem e filtra.
+use smooth_base::tr;
 use crate::read::Proc;
 use smooth_base::files::plain;
 use std::cmp::Ordering;
@@ -85,7 +86,7 @@ pub fn matches(g: &Group, q: &str) -> Option<Vec<usize>> {
 pub fn percent(v: f32) -> String {
     match v {
         v if v < 0.05 => "0%".into(),
-        v if v < 9.95 => format!("{v:.1}%").replace('.', ","),
+        v if v < 9.95 => format!("{v:.1}%").replace('.', smooth_base::lang::comma()),
         v => format!("{v:.0}%"),
     }
 }
@@ -97,8 +98,8 @@ pub fn since(s: u64) -> String {
     match (d, h) {
         (0, 0) => format!("{m} min"),
         (0, _) => format!("{h} h {m} min"),
-        (1, _) => format!("1 dia e {h} h"),
-        _ => format!("{d} dias e {h} h"),
+        (1, _) => tr!("1 dia e {} h", h),
+        _ => tr!("{} dias e {} h", d, h),
     }
 }
 

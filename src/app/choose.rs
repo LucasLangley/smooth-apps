@@ -1,4 +1,5 @@
 //! O Smooth Files como a janela de abrir e salvar de outro programa.
+use smooth_base::tr;
 use super::*;
 use smooth_ask::{fits, names, Answer, Kind, Request};
 use std::io::Write;
@@ -71,9 +72,9 @@ impl Pick {
         });
         (req.title, req.ok) = (clean(&req.title), clean(&req.ok));
         let (title, ok) = match req.kind {
-            Kind::Save => ("Salvar como", "Salvar"),
-            Kind::Folder => ("Selecionar pasta", "Selecionar pasta"),
-            _ => ("Abrir", "Abrir"),
+            Kind::Save => (tr!("Salvar como"), tr!("Salvar")),
+            Kind::Folder => (tr!("Selecionar pasta"), tr!("Selecionar pasta")),
+            _ => (tr!("Abrir"), tr!("Abrir")),
         };
         for (s, d) in [(&mut req.title, title), (&mut req.ok, ok)] {
             if s.is_empty() {
@@ -205,19 +206,19 @@ impl App {
                 r
             };
             if let Some(s) = &k.swap {
-                let r = button(p, x, "Substituir", true);
+                let r = button(p, x, tr!("Substituir"), true);
                 hit(r, Act::Swap(true));
-                let r = button(p, r.x - 8.0, "Voltar", false);
+                let r = button(p, r.x - 8.0, tr!("Voltar"), false);
                 hit(r, Act::Swap(false));
                 x = r.x - 12.0;
                 p.icon('\u{E7BA}', rect(16.0, y, 22.0, h), 15.0, pal.warn);
                 let n = s.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                p.text(&format!("“{n}” já existe aqui. Quer trocar pelo novo?"), rect(46.0, y, x - 46.0, h), style(13.0, 500, pal.text, Align::Left));
+                p.text(&tr!("“{}” já existe aqui. Quer trocar pelo novo?", n), rect(46.0, y, x - 46.0, h), style(13.0, 500, pal.text, Align::Left));
                 return;
             }
             let r = button(p, x, &k.req.ok, true);
             hit(r, Act::Accept);
-            let r = button(p, r.x - 8.0, "Cancelar", false);
+            let r = button(p, r.x - 8.0, tr!("Cancelar"), false);
             hit(r, Act::Cancel);
             x = r.x - 8.0;
             if let Some(t) = k.req.types.get(k.at).map(|t| short(&t.0)) {
@@ -242,7 +243,7 @@ impl App {
             k.x = c.x + t.x;
             let mut at = t.x;
             if k.name.is_empty() {
-                let hint = if k.req.kind == Kind::Folder { here.as_str() } else { "Nome do arquivo" };
+                let hint = if k.req.kind == Kind::Folder { here.as_str() } else { tr!("Nome do arquivo") };
                 p.text(hint, t, style(13.0, 400, pal.faint, Align::Left));
             } else {
                 let (c1, x1) = text_field(p, &k.name, t, 450, &pal, false);
@@ -311,11 +312,11 @@ impl App {
                 (Kind::Folder, _) if self.failed.is_none() => self.send(vec![self.path.clone()]),
                 (_, Some((i, true))) => self.open(i),
                 (Kind::Save, _) => {
-                    self.say("Dê um nome ao arquivo");
+                    self.say(tr!("Dê um nome ao arquivo"));
                     Ok(())
                 }
                 _ => {
-                    self.say("Escolha um arquivo");
+                    self.say(tr!("Escolha um arquivo"));
                     Ok(())
                 }
             };
@@ -336,19 +337,19 @@ impl App {
         let Some(k) = &self.pick else { return Ok(()) };
         match kind {
             Kind::Folder => {
-                self.say("Essa pasta não existe");
+                self.say(tr!("Essa pasta não existe"));
                 Ok(())
             }
             Kind::Save => {
                 let Some(p) = v.pop() else { return Ok(()) };
                 let n = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 if n.is_empty() || !n.chars().all(ops::allowed) {
-                    self.say("Esse nome tem letras que o Windows não aceita");
+                    self.say(tr!("Esse nome tem letras que o Windows não aceita"));
                     return Ok(());
                 }
                 let p = p.with_file_name(k.req.full(&n, k.at));
                 if !p.parent().is_some_and(|d| d.is_dir()) {
-                    self.say("Essa pasta não existe");
+                    self.say(tr!("Essa pasta não existe"));
                     return Ok(());
                 }
                 if p.exists() && k.req.overwrite {
@@ -369,7 +370,7 @@ impl App {
                     if let Some(q) = exts.iter().map(|e| PathBuf::from(format!("{}.{e}", p.display()))).find(|q| q.is_file()) {
                         *p = q;
                     } else if k.req.exists {
-                        let t = format!("Não encontrei “{n}” aqui");
+                        let t = tr!("Não encontrei “{}” aqui", n);
                         self.say(&t);
                         return Ok(());
                     }

@@ -1,4 +1,5 @@
 //! Uma imagem na memória: abrir, salvar, recortar e passar pela área de transferência.
+use crate::tr;
 use crate::ops;
 use smooth_compose::Bitmap;
 use std::path::Path;
@@ -56,7 +57,7 @@ impl Image {
             let (mut w, mut h) = (0, 0);
             frame.GetSize(&mut w, &mut h)?;
             if w == 0 || h == 0 || w > MOST || h > MOST {
-                return Err(Error::new(E_FAIL, "A imagem é grande demais"));
+                return Err(Error::new(E_FAIL, tr!("A imagem é grande demais")));
             }
             c.Initialize(&frame, &GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
             let mut px = vec![0; (w * h * 4) as usize];
@@ -72,7 +73,7 @@ impl Image {
     }
     pub fn load(p: &Path) -> std::result::Result<Image, String> {
         let b = std::fs::read(p).map_err(|e| e.to_string())?;
-        Self::read(&b).map_err(|e| if e.code() == E_FAIL { e.message() } else { "Este arquivo não é uma imagem que o Windows saiba abrir".into() })
+        Self::read(&b).map_err(|e| if e.code() == E_FAIL { e.message() } else { tr!("Este arquivo não é uma imagem que o Windows saiba abrir").into() })
     }
     pub fn encode(&self, to: Format) -> Result<Vec<u8>> {
         unsafe {
@@ -123,7 +124,7 @@ impl Image {
     }
     pub fn save(&self, p: &Path) -> std::result::Result<(), String> {
         let b = self.encode(Format::of(p)).map_err(|e| e.message())?;
-        std::fs::write(p, b).map_err(|e| if e.kind() == std::io::ErrorKind::PermissionDenied { "O Windows não deixou salvar aí".into() } else { e.to_string() })
+        std::fs::write(p, b).map_err(|e| if e.kind() == std::io::ErrorKind::PermissionDenied { tr!("O Windows não deixou salvar aí").into() } else { e.to_string() })
     }
     /// O pedaço que cai dentro da imagem.
     pub fn crop(&self, x: i32, y: i32, w: i32, h: i32) -> Option<Image> {

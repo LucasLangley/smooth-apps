@@ -1,4 +1,5 @@
 //! O som: listar de onde gravar, gravar num WAV, transformar em M4A e ler a forma da onda.
+use smooth_base::tr;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -136,7 +137,7 @@ impl Recorder {
     }
     pub fn stop(mut self) -> std::result::Result<(), String> {
         self.shared.stop.store(true, Ordering::Relaxed);
-        self.thread.take().map_or(Ok(()), |t| t.join().unwrap_or_else(|_| Err("A gravação parou de repente".into())))
+        self.thread.take().map_or(Ok(()), |t| t.join().unwrap_or_else(|_| Err(tr!("A gravação parou de repente").into())))
     }
     pub fn secs(&self) -> f64 {
         self.shared.frames.load(Ordering::Relaxed) as f64 / RATE as f64
@@ -173,11 +174,11 @@ unsafe fn open(from: &Source) -> Result<(IAudioClient, IAudioCaptureClient, u16)
 }
 fn why(e: Error) -> String {
     match e.code().0 as u32 {
-        0x80070005 => "O Windows está bloqueando o microfone. Libere em Configurações, Privacidade, Microfone".into(),
-        0x80070490 => "Não achei nenhum microfone ligado".into(),
-        0x88890004 => "O microfone foi desligado".into(),
-        0x8889000A => "Outro programa está usando o microfone sozinho".into(),
-        _ => format!("Não foi possível gravar: {}", e.message()),
+        0x80070005 => tr!("O Windows está bloqueando o microfone. Libere em Configurações, Privacidade, Microfone").into(),
+        0x80070490 => tr!("Não achei nenhum microfone ligado").into(),
+        0x88890004 => tr!("O microfone foi desligado").into(),
+        0x8889000A => tr!("Outro programa está usando o microfone sozinho").into(),
+        _ => tr!("Não foi possível gravar: {}", e.message()),
     }
 }
 /// Junta o que chegou até agora, já com as amostras.
@@ -199,7 +200,7 @@ unsafe fn drain(r: &IAudioCaptureClient, ch: u16) -> Result<Vec<i16>> {
 fn listen(from: &Source, to: &Path, s: &Shared) -> std::result::Result<(), String> {
     unsafe {
         let (c, r, ch) = open(from).map_err(why)?;
-        let mut w = Wav::new(to, ch).map_err(|e| format!("Não consegui criar o arquivo: {e}"))?;
+        let mut w = Wav::new(to, ch).map_err(|e| tr!("Não consegui criar o arquivo: {}", e))?;
         c.Start().map_err(why)?;
         let mut m = Meter { top: 0.0, n: 0 };
         // Com tudo em silêncio o computador não manda nada; o tempo que falta entra como silêncio.
@@ -230,7 +231,7 @@ fn listen(from: &Source, to: &Path, s: &Shared) -> std::result::Result<(), Strin
                 }
             }
             if let Err(e) = w.put(&v) {
-                out = Err(format!("O disco não deixou gravar: {e}"));
+                out = Err(tr!("O disco não deixou gravar: {}", e));
                 break;
             }
             m.feed(&v, ch as usize, &mut s.peaks.lock().unwrap());
@@ -244,7 +245,7 @@ fn listen(from: &Source, to: &Path, s: &Shared) -> std::result::Result<(), Strin
             }
         }
         let _ = c.Stop();
-        w.seal().map_err(|e| format!("O disco não deixou gravar: {e}"))?;
+        w.seal().map_err(|e| tr!("O disco não deixou gravar: {}", e))?;
         out
     }
 }

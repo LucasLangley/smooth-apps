@@ -7,6 +7,7 @@ pub mod files;
 pub mod ground;
 pub mod ink;
 pub mod item;
+pub mod lang;
 pub mod halo;
 pub mod menu;
 pub mod native;

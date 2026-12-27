@@ -1,5 +1,6 @@
 //! A pílula que fica na tela durante a gravação: o tempo, a pausa e o fim. Ela e o contorno da
 //! área não aparecem no vídeo.
+use smooth_base::tr;
 use crate::over::Look;
 use crate::rec::{Film, Recorder, Want};
 use smooth_base::style;
@@ -161,8 +162,8 @@ impl Bar {
                     button(a, Do::Now, Some(rgb(0xd93d42)));
                     button(b, Do::Cancel, Some(pal.track));
                     p.text(&left.to_string(), rect(0.0, 0.0, w - 192.0, h), style(24.0, 650, pal.text, Align::Center));
-                    p.text("Gravar já", a, style(13.0, 600, Color::WHITE, Align::Center));
-                    p.text("Cancelar", b, style(13.0, 600, pal.text, Align::Center));
+                    p.text(tr!("Gravar já"), a, style(13.0, 600, Color::WHITE, Align::Center));
+                    p.text(tr!("Cancelar"), b, style(13.0, 600, pal.text, Align::Center));
                 }
                 State::Rec(r, paused) => {
                     let t = r.time();
@@ -175,9 +176,9 @@ impl Bar {
                     button(b, Do::Stop, Some(rgb(0xd93d42)));
                     p.icon(if *paused { '\u{E768}' } else { '\u{E769}' }, a, 14.0, pal.text);
                     p.fill(rect(b.x + 16.0, b.cy() - 5.0, 10.0, 10.0), 2.5, Color::WHITE);
-                    p.text("Parar", rect(b.x + 33.0, b.y, 50.0, b.h), style(13.0, 600, Color::WHITE, Align::Left));
+                    p.text(tr!("Parar"), rect(b.x + 33.0, b.y, 50.0, b.h), style(13.0, 600, Color::WHITE, Align::Left));
                 }
-                State::Saving(..) => p.text("Guardando o vídeo…", p.area(), style(13.0, 550, pal.text, Align::Center)),
+                State::Saving(..) => p.text(tr!("Guardando o vídeo…"), p.area(), style(13.0, 550, pal.text, Align::Center)),
             }
         })?;
         self.hits = hits;
@@ -188,7 +189,7 @@ impl Bar {
 /// `area` é a parte da tela que está sendo gravada, para o contorno e para pôr a pílula na mesma
 /// tela. `Ok(None)`: a pessoa desistiu antes de começar.
 pub fn run(gfx: &Rc<Gfx>, look: Look, want: Want, area: RECT, outline: bool) -> std::result::Result<Option<Film>, String> {
-    unsafe { go(gfx, look, want, area, outline) }.unwrap_or_else(|e| Err(format!("Não foi possível gravar: {}", e.message())))
+    unsafe { go(gfx, look, want, area, outline) }.unwrap_or_else(|e| Err(tr!("Não foi possível gravar: {}", e.message())))
 }
 unsafe fn go(gfx: &Rc<Gfx>, look: Look, want: Want, area: RECT, outline: bool) -> Result<std::result::Result<Option<Film>, String>> {
     QUEUE.take();

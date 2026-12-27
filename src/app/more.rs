@@ -1,4 +1,5 @@
 //! Os menus de tamanho qualquer: o completo do Windows e o dos tipos de arquivo.
+use smooth_base::tr;
 use super::*;
 use smooth_base::native::{self, Shell};
 use smooth_base::sheet::{Row as Line, Sheet};
@@ -40,7 +41,7 @@ impl App {
     /// O conteúdo de um item foi lido.
     pub(super) fn deeper(&mut self, name: String, v: Vec<native::Entry>) -> Result<()> {
         if v.is_empty() {
-            self.say("Não há nada aí dentro");
+            self.say(tr!("Não há nada aí dentro"));
             return Ok(());
         }
         let Some((_, Deck::Shell(shell, stack))) = &mut self.sheet else { return Ok(()) };
@@ -64,7 +65,7 @@ impl App {
         self.lay(&rows, (r.x, r.y), Deck::Kinds)
     }
     pub(super) fn lay_sorts(&mut self, r: Rect) -> Result<()> {
-        let rows: Vec<Line> = SORTS.iter().map(|(t, s)| Line { text: t.to_string(), on: true, check: self.sort.0 == *s, bold: self.sort.0 == *s, ..Default::default() }).collect();
+        let rows: Vec<Line> = SORTS.iter().map(|(t, s)| Line { text: smooth_base::lang::t(t).to_string(), on: true, check: self.sort.0 == *s, bold: self.sort.0 == *s, ..Default::default() }).collect();
         self.lay(&rows, (r.x, r.bottom() + 4.0), Deck::Sorts)
     }
     pub(super) fn choose_sheet(&mut self, i: usize) -> Result<()> {

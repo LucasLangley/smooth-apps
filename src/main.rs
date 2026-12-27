@@ -5,6 +5,7 @@ mod app;
 mod page;
 mod target;
 
+use smooth_base::tr;
 use smooth_base::{art, field, files, halo, ops, theme, win};
 use std::cell::RefCell;
 use windows::core::*;
@@ -88,9 +89,9 @@ fn run() -> Result<()> {
 
 fn main() {
     if let Err(e) = run() {
-        let t = HSTRING::from(format!("Não foi possível abrir a janela.\n\n{e}"));
+        let t = HSTRING::from(tr!("Não foi possível abrir a janela.\n\n{}", e));
         unsafe {
-            MessageBoxW(None, &t, w!("Arquivos"), MB_ICONERROR);
+            MessageBoxW(None, &t, &HSTRING::from(tr!("Arquivos")), MB_ICONERROR);
         }
     }
 }

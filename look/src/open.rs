@@ -1,4 +1,5 @@
 //! Lê, fora da thread da janela, o que dá para mostrar de um arquivo.
+use smooth_base::tr;
 use crate::list;
 use crate::sheet::{Bad, Sheets};
 use crate::{doc, read};
@@ -75,11 +76,11 @@ fn look(e: &Entry, room: (u32, u32), pdf: &mut Option<Sheets>) -> Thing {
     if e.dir {
         let v = files::list(&e.path).unwrap_or_default();
         let n = v.len();
-        return if n == 0 { plain("Pasta vazia") } else { Thing::List(v.into_iter().take(MOST_ITEMS).map(|e| (e.shown().to_string(), e.dir, e.size)).collect(), n) };
+        return if n == 0 { plain(tr!("Pasta vazia")) } else { Thing::List(v.into_iter().take(MOST_ITEMS).map(|e| (e.shown().to_string(), e.dir, e.size)).collect(), n) };
     }
     // Abrir faria o Windows baixar o arquivo inteiro.
     if e.cloud {
-        return plain("Está só na nuvem. Abra para baixar.");
+        return plain(tr!("Está só na nuvem. Abra para baixar."));
     }
     let x = e.ext();
     if e.photo() {
@@ -97,8 +98,8 @@ fn look(e: &Entry, room: (u32, u32), pdf: &mut Option<Sheets>) -> Thing {
                 *pdf = Some(s);
                 Thing::Pages(v)
             }
-            Some(Err(Bad::Locked)) => plain("Este PDF pede senha"),
-            _ => plain("Não consegui ler este PDF"),
+            Some(Err(Bad::Locked)) => plain(tr!("Este PDF pede senha")),
+            _ => plain(tr!("Não consegui ler este PDF")),
         };
     }
     if smooth_zip::known(&e.path) {
@@ -115,7 +116,7 @@ fn look(e: &Entry, room: (u32, u32), pdf: &mut Option<Sheets>) -> Thing {
             return Thing::Text(v, cut);
         }
     }
-    plain(if e.size == 0 { "Arquivo vazio" } else { "" })
+    plain(if e.size == 0 { tr!("Arquivo vazio") } else { "" })
 }
 
 /// Trabalha até o canal fechar. `now` diz qual pedido ainda interessa.

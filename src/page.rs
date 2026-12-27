@@ -1,5 +1,6 @@
 //! O conteúdo de uma pasta: uma grade ou uma lista que rola. Só é pintado o que está perto da
 //! vista, em faixas; rolar é só o compositor mudando a posição delas.
+use smooth_base::tr;
 use crate::art::{self, Key};
 use crate::field::{text_field, Field};
 use smooth_base::item::{folder, middle, split};
@@ -495,7 +496,7 @@ fn draw(p: &mut Painter, e: &Entry, r: Rect, list: bool, l: &Look, naming: bool)
         if let Some(root) = l.root {
             // Na busca importa mais onde o arquivo está.
             let dir = e.path.parent().and_then(|d| d.strip_prefix(root).ok()).map(|d| d.to_string_lossy().replace('\\', " › ")).unwrap_or_default();
-            column((r.w * 0.28).min(260.0), if dir.is_empty() { "Nesta pasta" } else { &dir }, Align::Left);
+            column((r.w * 0.28).min(260.0), if dir.is_empty() { tr!("Nesta pasta") } else { &dir }, Align::Left);
         } else if r.w > 640.0 {
             column(76.0, &e.kind(), Align::Left);
         }

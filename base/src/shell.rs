@@ -1,5 +1,7 @@
 //! O esqueleto de um programa: janela, barra, botões que brilham, conteúdo que rola, menus,
 //! perguntas, dicas e o que fica guardado. Cada programa diz só o que desenha e o que faz.
+use crate::lang::t;
+use crate::tr;
 use crate::field::Field;
 use crate::ground::ground;
 use crate::halo::Halo;
@@ -424,7 +426,7 @@ pub fn folder(name: &str) -> Option<PathBuf> {
 fn px(r: Rect, k: f32) -> RECT {
     RECT { left: (r.x * k) as i32, top: (r.y * k) as i32, right: (r.right() * k) as i32, bottom: (r.bottom() * k) as i32 }
 }
-fn wide(s: &str) -> PCWSTR {
+pub fn wide(s: &str) -> PCWSTR {
     // Vive até o programa fechar.
     PCWSTR(Box::leak(s.encode_utf16().chain([0]).collect::<Vec<u16>>().into_boxed_slice()).as_ptr())
 }
@@ -440,10 +442,10 @@ impl<P: Program> Desk<P> {
             .collect();
         let num = |k: &str, d: f32, min: f32| saved.get(k).and_then(|v| v.parse().ok()).unwrap_or(d).clamp(min, 6000.0);
         let size = (num("largura", a.size.0, a.min.0), num("altura", a.size.1, a.min.1));
-        let hwnd = win::create(win::Kind { class: wide(a.class), title: wide(a.name), size, min: a.min, pump })?;
+        let hwnd = win::create(win::Kind { class: wide(a.class), title: wide(t(a.name)), size, min: a.min, pump })?;
         let gfx = Gfx::new()?;
         let theme = theme::read();
-        gfx.shared.set_locale("pt-BR");
+        gfx.shared.set_locale(crate::lang::locale());
         gfx.shared.set_family(&theme.font);
         let target = unsafe { gfx.compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(hwnd, false)? };
         let root = gfx.compositor.CreateContainerVisual()?;
@@ -461,7 +463,7 @@ impl<P: Program> Desk<P> {
             max: false,
             back: q.back,
             front: q.front,
-            title: a.name.into(),
+            title: t(a.name).into(),
             sub: String::new(),
             free: 0.0,
             mouse: None,
@@ -1245,9 +1247,9 @@ fn start<P: Program>() -> Result<()> {
 /// O `main` de cada programa.
 pub fn run<P: Program>() {
     if let Err(e) = start::<P>() {
-        let t = HSTRING::from(format!("Não foi possível abrir a janela.\n\n{e}"));
+        let t = HSTRING::from(tr!("Não foi possível abrir a janela.\n\n{}", e));
         unsafe {
-            MessageBoxW(None, &t, &HSTRING::from(P::ABOUT.name), MB_ICONERROR);
+            MessageBoxW(None, &t, &HSTRING::from(crate::lang::t(P::ABOUT.name)), MB_ICONERROR);
         }
     }
 }

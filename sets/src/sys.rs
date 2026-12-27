@@ -1,4 +1,5 @@
 //! O que o Windows tem ajustado, e como mudar. As versões de teste leem de verdade, mas só fingem mudar.
+use smooth_base::tr;
 use std::path::{Path, PathBuf};
 use windows::core::*;
 use windows::Devices::Bluetooth::{BluetoothConnectionStatus, BluetoothDevice, BluetoothLEDevice};
@@ -408,7 +409,7 @@ pub fn monitors() -> Vec<Monitor> {
         unsafe {
             let _ = GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &mut dpi, &mut same);
         }
-        let name = names.iter().find(|n| n.0 == dev).map(|n| n.1.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| format!("Tela {}", v.len() + 1));
+        let name = names.iter().find(|n| n.0 == dev).map(|n| n.1.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| tr!("Tela {}", v.len() + 1));
         v.push(Monitor { dev, name, r: (at.x, at.y, now.dmPelsWidth as i32, now.dmPelsHeight as i32), hz: now.dmDisplayFrequency, main: d.StateFlags.contains(DISPLAY_DEVICE_PRIMARY_DEVICE), scale: dpi * 100 / 96, modes, handle: handle.0 as isize });
     }
     v
@@ -742,7 +743,7 @@ pub fn startups() -> Vec<Startup> {
 /// Para as versões de teste.
 pub fn sample() -> Vec<Startup> {
     let a = |name: &str, line: &str, on, admin| Startup { name: name.into(), line: line.into(), on, admin, key: "Run", value: String::new() };
-    vec![a("Bloco de notas", r"C:\Windows\notepad.exe", true, false), a("Nuvem", r"C:\Programas\Nuvem\nuvem.exe /fundo", false, false), a("Painel de som", r"C:\Programas\Som\som.exe", true, true)]
+    vec![a(tr!("Bloco de notas"), r"C:\Windows\notepad.exe", true, false), a(tr!("Nuvem"), r"C:\Programas\Nuvem\nuvem.exe /fundo", false, false), a(tr!("Painel de som"), r"C:\Programas\Som\som.exe", true, true)]
 }
 pub fn set_startup(s: &Startup, on: bool) -> Result<()> {
     let mut b = [0u8; 12];

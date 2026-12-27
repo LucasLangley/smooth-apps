@@ -4,6 +4,8 @@
 mod sheet;
 mod write;
 
+use smooth_base::lang;
+use smooth_base::tr;
 use smooth_base::field::{Did, Field};
 use smooth_base::files::plain;
 use smooth_base::menu::{Item, Row};
@@ -41,10 +43,30 @@ fn load() -> Vec<Part> {
         if let Some(n) = l.strip_prefix('#').filter(|_| !l.contains(',')) {
             out.push(Part { plain: n == "Texto", name: n, icon: icons[out.len()], all: vec![] });
         } else if let Some(p) = out.last_mut() {
-            p.all = l.split(", ").filter_map(|x| x.split_once(' ')).map(|(face, name)| One { face, name, key: plain(name) }).collect();
+            let name = |face, name| if lang::english() { &*english(face).leak() } else { name };
+            p.all = l.split(", ").filter_map(|x| x.split_once(' ')).map(|(face, n)| (face, name(face, n))).map(|(face, name)| One { face, name, key: plain(name) }).collect();
         }
     }
     out
+}
+/// O nome em inglês vem do próprio Windows: o de cada sinal do emoji, ou o do país da bandeira.
+fn english(face: &str) -> String {
+    use windows::Win32::Globalization::{u_charName, uloc_getDisplayCountry, UErrorCode, U_UNICODE_CHAR_NAME};
+    let flag: String = face.chars().filter_map(|c| char::from_u32((c as u32).checked_sub(0x1f1e6)? + 65).filter(char::is_ascii_uppercase)).collect();
+    if flag.len() == 2 {
+        let place = format!("_{flag}\0");
+        let (mut b, mut e) = ([0u16; 80], UErrorCode(0));
+        let n = unsafe { uloc_getDisplayCountry(windows::core::PCSTR(place.as_ptr()), windows::core::s!("en"), &mut b[0], 80, &mut e) };
+        return format!("flag {}", String::from_utf16_lossy(&b[..n.clamp(0, 80) as usize])).to_lowercase();
+    }
+    let one = |c: char| {
+        let (mut b, mut e) = ([0u8; 120], UErrorCode(0));
+        let n = unsafe { u_charName(c as i32, U_UNICODE_CHAR_NAME, windows::core::PSTR(b.as_mut_ptr()), 120, &mut e) };
+        String::from_utf8_lossy(&b[..n.clamp(0, 120) as usize]).to_lowercase()
+    };
+    // Os sinais que só colam ou enfeitam não entram no nome.
+    let v: Vec<String> = face.chars().filter(|c| !matches!(c, '\u{200d}' | '\u{fe0e}' | '\u{fe0f}' | '\u{20e3}')).map(one).filter(|s| !s.is_empty()).collect();
+    v.join(" ").replace("heavy black heart", "red heart")
 }
 /// Os que têm a mão ou o corpo que muda de cor.
 fn toned(s: &str) -> bool {
@@ -207,7 +229,7 @@ impl Emoji {
         if !write::into(self.to, &face) {
             // Sem um lugar para escrever, fica copiado.
             let _ = ops::put_text(d.hwnd, &face);
-            d.say(format!("{face} copiado"));
+            d.say(tr!("{} copiado", face));
             return Ok(());
         }
         if stay {
@@ -258,13 +280,13 @@ impl Program for Emoji {
     fn draw(&mut self, p: &mut Painter, ui: &mut Ui<Act>) {
         let (pal, (w, h)) = (ui.pal, ui.size);
         let f = rect(12.0, 12.0, w - 24.0 - 46.0, 36.0);
-        self.query_x = ui.field(p, f, '\u{E721}', "Procurar: coração, festa, seta…", &self.query, true, Act::Search);
+        self.query_x = ui.field(p, f, '\u{E721}', tr!("Procurar: coração, festa, seta…"), &self.query, true, Act::Search);
         if !self.query.is_empty() {
             ui.icon(p, rect(f.right() - 32.0, f.y + 5.0, 26.0, 26.0), '\u{E711}', false, "", Act::Clear);
         }
         let t = rect(w - 12.0 - 38.0, 12.0, 38.0, 36.0);
         one(p, &self.sheet, &paint_skin("✋", self.tone), false, t, 18.0, pal.text);
-        ui.push_tip(t, Act::Tone, "Tom de pele");
+        ui.push_tip(t, Act::Tone, tr!("Tom de pele"));
         // As partes.
         let each = (w - 24.0) / (self.parts.len() + 1) as f32;
         for i in 0..=self.parts.len() {
@@ -278,10 +300,10 @@ impl Program for Emoji {
             } else {
                 one(p, &self.sheet, self.parts[i - 1].icon, self.parts[i - 1].plain, r, 16.0, pal.text);
             }
-            ui.push_tip(r, Act::Part(i), if i == 0 { "Usados há pouco" } else { self.parts[i - 1].name });
+            ui.push_tip(r, Act::Part(i), if i == 0 { tr!("Usados há pouco") } else { lang::t(self.parts[i - 1].name) });
         }
         if self.shown.is_empty() {
-            let t = if self.query.is_empty() { "O que você usar aparece aqui".to_string() } else { format!("Nada com “{}”", self.query.string()) };
+            let t = if self.query.is_empty() { tr!("O que você usar aparece aqui").to_string() } else { tr!("Nada com “{}”", self.query.string()) };
             p.text(&t, self.view(), style(13.0, 400, pal.dim, Align::Center));
         }
         // O escolhido.
@@ -292,7 +314,7 @@ impl Program for Emoji {
             let mut c = name.chars();
             let name: String = c.next().into_iter().flat_map(char::to_uppercase).chain(c).collect();
             p.text(&name, rect(48.0, y + 6.0, w - 210.0, 28.0), style(12.5, 500, pal.text, Align::Left));
-            p.text("Shift: escrever vários", rect(w - 160.0, y + 6.0, 146.0, 28.0), style(11.5, 400, pal.faint, Align::Right));
+            p.text(tr!("Shift: escrever vários"), rect(w - 160.0, y + 6.0, 146.0, 28.0), style(11.5, 400, pal.faint, Align::Right));
         }
     }
     fn body(&mut self, _: (f32, f32)) -> Option<(Rect, f32)> {
@@ -320,7 +342,7 @@ impl Program for Emoji {
                 self.search(d)?;
             }
             Act::Tone => {
-                let rows: Vec<Row<Act>> = ["Amarelo", "Claro", "Meio claro", "Médio", "Meio escuro", "Escuro"]
+                let rows: Vec<Row<Act>> = [tr!("Amarelo"), tr!("Claro"), tr!("Meio claro"), tr!("Médio"), tr!("Meio escuro"), tr!("Escuro")]
                     .into_iter()
                     .enumerate()
                     .map(|(i, text)| Row::Item(Item { icon: if i == self.tone { '\u{E73E}' } else { ' ' }, text, keys: "", on: true, red: false, act: Act::SetTone(i) }))
@@ -374,10 +396,10 @@ impl Program for Emoji {
                     let mut rows = vec![];
                     if i < self.shown.len() {
                         self.at = i;
-                        rows.push(Row::Item(Item { icon: '\u{E8C8}', text: "Copiar", keys: "Ctrl+C", on: true, red: false, act: Act::Copy(i) }));
+                        rows.push(Row::Item(Item { icon: '\u{E8C8}', text: tr!("Copiar"), keys: "Ctrl+C", on: true, red: false, act: Act::Copy(i) }));
                     }
                     if self.part == 0 && self.query.is_empty() && !self.recent.is_empty() {
-                        rows.push(Row::Item(Item { icon: '\u{E74D}', text: "Esquecer os usados", keys: "", on: true, red: true, act: Act::Forget }));
+                        rows.push(Row::Item(Item { icon: '\u{E74D}', text: tr!("Esquecer os usados"), keys: "", on: true, red: true, act: Act::Forget }));
                     }
                     if !rows.is_empty() {
                         d.paint();
@@ -449,6 +471,13 @@ mod tests {
         m.query = Field::new("xyzw");
         m.fill();
         assert!(m.shown.is_empty());
+    }
+    #[test]
+    fn nomes_em_ingles() {
+        assert_eq!(english("😂"), "face with tears of joy");
+        assert_eq!(english("❤️"), "red heart");
+        assert_eq!(english("🇧🇷"), "flag brazil");
+        assert_eq!(english("🧑‍🚀"), "adult rocket");
     }
     #[test]
     fn tom_de_pele() {

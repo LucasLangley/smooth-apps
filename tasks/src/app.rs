@@ -1,4 +1,5 @@
 //! O programa: os gráficos de cima, a lista que se rearruma sozinha, e o que se pode fazer com ela.
+use smooth_base::tr;
 use crate::end::{self, Done};
 use crate::group::{compare, group, matches, percent, rate, since, vital, By, Group};
 use crate::read::{Proc, Reader, Sample, Total};
@@ -211,7 +212,7 @@ fn code(b: By) -> &'static str {
 }
 /// "1 processo", "38 processos".
 fn many(n: usize) -> String {
-    format!("{n} {}", if n == 1 { "processo" } else { "processos" })
+    format!("{n} {}", if n == 1 { tr!("processo") } else { tr!("processos") })
 }
 
 /// Lê tudo a cada segundo, numa thread só para isso; com a janela minimizada, descansa.
@@ -308,10 +309,10 @@ impl App {
         let word = |k: &str| saved.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).unwrap_or("");
         let num = |k: &str, d: f32| word(k).parse().unwrap_or(d);
         let size = (num("largura", 1100.0).clamp(760.0, 4000.0), num("altura", 780.0).clamp(480.0, 3000.0));
-        let hwnd = win::create(win::Kind { class: w!("SmoothTasks"), title: w!("Tarefas"), size, min: (760.0, 480.0), pump: crate::pump })?;
+        let hwnd = win::create(win::Kind { class: w!("SmoothTasks"), title: smooth_base::shell::wide(tr!("Tarefas")), size, min: (760.0, 480.0), pump: crate::pump })?;
         let gfx = Gfx::new()?;
         let theme = theme::read();
-        gfx.shared.set_locale("pt-BR");
+        gfx.shared.set_locale(smooth_base::lang::locale());
         gfx.shared.set_family(&theme.font);
         let target = unsafe { gfx.compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(hwnd, false)? };
         let root = gfx.compositor.CreateContainerVisual()?;
@@ -497,14 +498,14 @@ impl App {
     fn cards(&mut self, slide: bool) -> Result<()> {
         let (k, pal, t) = (self.k, self.theme.pal, self.total.clone());
         let part = |a: u64, b: u64| if b == 0 { 0.0 } else { (a as f32 / b as f32).min(1.0) };
-        let gb = |v: u64| format!("{:.1}", v as f64 / (1u64 << 30) as f64).replace('.', ",");
+        let gb = |v: u64| format!("{:.1}", v as f64 / (1u64 << 30) as f64).replace('.', smooth_base::lang::comma());
         let net = t.net.0 + t.net.1;
         let texts = [
-            ('\u{E950}', "Processador", percent(t.cpu), many(self.count)),
-            ('\u{E964}', "Memória", format!("{} GB", gb(t.mem.0)), format!("de {} GB", gb(t.mem.1))),
-            ('\u{E7F4}', "Placa de vídeo", percent(t.gpu), if t.video.1 > 0 { format!("{} de {} GB", gb(t.video.0), gb(t.video.1)) } else { String::new() }),
-            ('\u{EDA2}', "Disco", percent(t.disk.0), format!("{} por segundo", files::size((t.disk.1 + t.disk.2) as u64))),
-            ('\u{E968}', "Rede", rate(net), format!("↓ {}   ↑ {}", rate(t.net.0), rate(t.net.1))),
+            ('\u{E950}', tr!("Processador"), percent(t.cpu), many(self.count)),
+            ('\u{E964}', tr!("Memória"), format!("{} GB", gb(t.mem.0)), tr!("de {} GB", gb(t.mem.1))),
+            ('\u{E7F4}', tr!("Placa de vídeo"), percent(t.gpu), if t.video.1 > 0 { tr!("{} de {} GB", gb(t.video.0), gb(t.video.1)) } else { String::new() }),
+            ('\u{EDA2}', tr!("Disco"), percent(t.disk.0), tr!("{} por segundo", files::size((t.disk.1 + t.disk.2) as u64))),
+            ('\u{E968}', tr!("Rede"), rate(net), format!("↓ {}   ↑ {}", rate(t.net.0), rate(t.net.1))),
         ];
         if slide {
             let now = [t.cpu / 100.0, part(t.mem.0, t.mem.1), t.gpu / 100.0, t.disk.0 / 100.0, net];
@@ -554,7 +555,7 @@ impl App {
     fn bar(&mut self) -> Result<()> {
         let (k, pal, w) = (self.k, self.theme.pal, self.size.0);
         let mut hits: Vec<(Rect, Act)> = vec![];
-        let about = self.note.clone().unwrap_or_else(|| if self.count == 0 { "Lendo…".into() } else { format!("{}  ·  ligado há {}", many(self.count), since(self.total.up)) });
+        let about = self.note.clone().unwrap_or_else(|| if self.count == 0 { tr!("Lendo…").into() } else { tr!("{}  ·  ligado há {}", many(self.count), since(self.total.up)) });
         let find = (w * 0.26).clamp(190.0, 300.0);
         let (max, admin, focus, query) = (self.max, self.admin, self.focus, self.query.clone());
         let (mut caret, mut from) = (0.0, 0.0);
@@ -580,7 +581,7 @@ impl App {
             let t = rect(s.x + 34.0, s.y, s.w - 66.0, s.h);
             (caret, from) = (t.x, t.x);
             if query.is_empty() {
-                p.text(if find < 260.0 { "Procurar" } else { "Programa, serviço ou número" }, rect(t.x, t.y, t.w + 26.0, t.h), style(13.0, 400, pal.faint, Align::Left));
+                p.text(if find < 260.0 { tr!("Procurar") } else { tr!("Programa, serviço ou número") }, rect(t.x, t.y, t.w + 26.0, t.h), style(13.0, 400, pal.faint, Align::Left));
             } else {
                 (caret, from) = text_field(p, &query, t, 400, &pal, false);
                 let c = rect(s.right() - 29.0, s.y + 5.0, 24.0, 24.0);
@@ -590,7 +591,7 @@ impl App {
             hits.push((s, Act::Search));
             p.icon('\u{E9D9}', rect(18.0, 16.0, 24.0, 24.0), 16.0, pal.accent);
             let room = s.x - 48.0 - 12.0;
-            p.text("Tarefas", rect(48.0, 9.0, room, 22.0), style(14.0, 650, pal.text, Align::Left));
+            p.text(tr!("Tarefas"), rect(48.0, 9.0, room, 22.0), style(14.0, 650, pal.text, Align::Left));
             p.text(&about, rect(48.0, 30.0, room, 17.0), style(11.5, 400, pal.dim, Align::Left));
         })?;
         self.query_x = from;
@@ -608,8 +609,8 @@ impl App {
         let (a, b) = (rect(10.0, 9.0, 74.0, 28.0), rect(84.0, 9.0, 118.0, 28.0));
         self.ch.head.paint(l.w, HEAD, k, |p| {
             p.stroke(well, 10.0, 1.0, pal.line);
-            p.text("Todos", a, style(12.5, 550, if only { pal.dim } else { pal.text }, Align::Center));
-            p.text("Com janela", b, style(12.5, 550, if only { pal.text } else { pal.dim }, Align::Center));
+            p.text(tr!("Todos"), a, style(12.5, 550, if only { pal.dim } else { pal.text }, Align::Center));
+            p.text(tr!("Com janela"), b, style(12.5, 550, if only { pal.text } else { pal.dim }, Align::Center));
             hits.push((a.offset(l.x, l.y), Act::Only(false)));
             hits.push((b.offset(l.x, l.y), Act::Only(true)));
             let mut title = |p: &mut Painter, r: Rect, s: &str, c: By| {
@@ -621,14 +622,14 @@ impl App {
                 }
                 hits.push((r.offset(l.x, l.y), Act::Sort(c)));
             };
-            title(p, rect(212.0, 0.0, 64.0, HEAD), "Nome", By::Name);
+            title(p, rect(212.0, 0.0, 64.0, HEAD), tr!("Nome"), By::Name);
             let mut x = l.w - 8.0 - cols.len() as f32 * COL;
             for c in cols {
                 let s = match c {
-                    By::Cpu => "Processador",
-                    By::Mem => "Memória",
-                    By::Gpu => "Placa de vídeo",
-                    _ => "Lê e grava",
+                    By::Cpu => tr!("Processador"),
+                    By::Mem => tr!("Memória"),
+                    By::Gpu => tr!("Placa de vídeo"),
+                    _ => tr!("Lê e grava"),
                 };
                 title(p, rect(x, 0.0, COL, HEAD), s, *c);
                 x += COL;
@@ -798,7 +799,7 @@ impl App {
                             p.icon('\u{E9F5}', r, 12.0, pal.dim);
                         }
                     }
-                    let tag = if hung { p.measure("Não responde", 11.0, 600) + 16.0 } else { 0.0 };
+                    let tag = if hung { p.measure(tr!("Não responde"), 11.0, 600) + 16.0 } else { 0.0 };
                     let c = if count.is_empty() { 0.0 } else { p.measure(&count, 11.0, 550) + 14.0 };
                     let n = p.measure(&name, 13.5, 500).min(end - 68.0 - tag - c - 16.0);
                     p.text(&name, rect(68.0, 0.0, n + 1.0, ROW), style(13.5, 500, pal.text, Align::Left));
@@ -812,7 +813,7 @@ impl App {
                     if hung {
                         let r = rect(x, ROW / 2.0 - 9.0, tag, 18.0);
                         p.fill(r, 9.0, pal.bad.alpha(0.18));
-                        p.text("Não responde", r, style(11.0, 600, pal.bad, Align::Center));
+                        p.text(tr!("Não responde"), r, style(11.0, 600, pal.bad, Align::Center));
                     }
                 })?;
                 l.was.0 = base;
@@ -877,7 +878,7 @@ impl App {
         let r = self.view().center(420.0, 90.0);
         self.ch.empty.paint(r.w, r.h, self.k, |p| {
             p.icon('\u{E721}', rect(0.0, 0.0, r.w, 40.0), 26.0, pal.faint);
-            p.text(&format!("Nada rodando com “{q}”"), rect(0.0, 50.0, r.w, 26.0), style(14.0, 550, pal.dim, Align::Center));
+            p.text(&tr!("Nada rodando com “{}”", q), rect(0.0, 50.0, r.w, 26.0), style(14.0, 550, pal.dim, Align::Center));
         })?;
         at(&self.ch.empty.visual, r.x * self.k, r.y * self.k)
     }
@@ -959,21 +960,21 @@ impl App {
         };
         let window = v.iter().any(|p| !p.windows.is_empty());
         let about = if v.iter().any(vital) {
-            "O Windows precisa dele para funcionar".to_string()
+            tr!("O Windows precisa dele para funcionar").to_string()
         } else if !Self::may_end(&v) {
-            "Dá para encerrar um serviço por vez".into()
+            tr!("Dá para encerrar um serviço por vez").into()
         } else if v.len() > 1 {
             many(v.len())
         } else {
-            format!("processo {}", v[0].pid)
+            tr!("processo {}", v[0].pid)
         };
         let mut buttons: Vec<(&str, Act, bool)> = vec![];
         if window {
-            buttons.push(("Mostrar", Act::Do(Do::Front), false));
-            buttons.push(("Fechar", Act::Do(Do::Close), false));
+            buttons.push((tr!("Mostrar"), Act::Do(Do::Front), false));
+            buttons.push((tr!("Fechar"), Act::Do(Do::Close), false));
         }
         if Self::may_end(&v) {
-            buttons.push(("Encerrar", Act::Do(Do::End), true));
+            buttons.push((tr!("Encerrar"), Act::Do(Do::End), true));
         }
         let fonts = &self.gfx.shared;
         let widths: Vec<f32> = buttons.iter().map(|b| fonts.measure(b.0, 12.5, 600, None).0 + 28.0).collect();
@@ -1018,12 +1019,12 @@ impl App {
         }
         let (k, pal) = (self.k, self.theme.pal);
         let short = if name.chars().count() > 34 { name.chars().take(33).collect::<String>() + "…" } else { name.clone() };
-        let title = format!("Encerrar {short}?");
+        let title = tr!("Encerrar {}?", short);
         let body = match v.len() {
-            1 => "Ele fecha na hora, e o que não foi salvo se perde.".to_string(),
-            n => format!("Os {n} processos fecham na hora, e o que não foi salvo se perde."),
+            1 => tr!("Ele fecha na hora, e o que não foi salvo se perde.").to_string(),
+            n => tr!("Os {} processos fecham na hora, e o que não foi salvo se perde.", n),
         };
-        let hint = if v.iter().any(|p| p.exe.eq_ignore_ascii_case("explorer.exe")) { "A área de trabalho some até o Windows abrir de novo." } else { "" };
+        let hint = if v.iter().any(|p| p.exe.eq_ignore_ascii_case("explorer.exe")) { tr!("A área de trabalho some até o Windows abrir de novo.") } else { "" };
         let h = if hint.is_empty() { 158.0 } else { 178.0 };
         let r = rect(0.0, 0.0, self.size.0, self.size.1).center(420.0, h);
         let r = rect(r.x.round(), r.y.round(), r.w, r.h);
@@ -1039,9 +1040,9 @@ impl App {
             q.text(hint, rect(24.0, 88.0, r.w - 48.0, 18.0), style(12.0, 500, pal.warn, Align::Left));
             let (a, b) = (rect(r.w - 24.0 - 116.0, h - 56.0, 116.0, 36.0), rect(r.w - 24.0 - 116.0 - 8.0 - 104.0, h - 56.0, 104.0, 36.0));
             q.fill(b, 11.0, pal.track);
-            q.text("Cancelar", b, style(13.0, 600, pal.text, Align::Center));
+            q.text(tr!("Cancelar"), b, style(13.0, 600, pal.text, Align::Center));
             q.fill(a, 11.0, rgb(0xd93d42));
-            q.text("Encerrar", a, style(13.0, 650, Color::WHITE, Align::Center));
+            q.text(tr!("Encerrar"), a, style(13.0, 650, Color::WHITE, Align::Center));
             hits.push((a.offset(r.x, r.y), Act::Sure));
             hits.push((b.offset(r.x, r.y), Act::Cancel));
         })?;
@@ -1123,11 +1124,11 @@ impl App {
     fn tip(&mut self) -> Result<()> {
         let Some((r, a)) = self.mouse.and_then(|(x, y)| self.find(x, y)).filter(|h| Some(h.1) == self.over) else { return Ok(()) };
         let text = match a {
-            Act::Shield => "Abrir como administrador, para encerrar programas do sistema",
-            Act::Sort(By::Io) | Act::Card(3) if a != Act::Card(3) => "Tudo o que o programa lê e grava, contando o que vem da memória",
-            Act::Card(3) => "Quanto do tempo o disco está ocupado",
-            Act::Card(4) => "Só o total: por programa, o Windows exige administrador",
-            Act::Sort(By::Gpu) => "O motor mais usado da placa",
+            Act::Shield => tr!("Abrir como administrador, para encerrar programas do sistema"),
+            Act::Sort(By::Io) | Act::Card(3) if a != Act::Card(3) => tr!("Tudo o que o programa lê e grava, contando o que vem da memória"),
+            Act::Card(3) => tr!("Quanto do tempo o disco está ocupado"),
+            Act::Card(4) => tr!("Só o total: por programa, o Windows exige administrador"),
+            Act::Sort(By::Gpu) => tr!("O motor mais usado da placa"),
             _ => return Ok(()),
         };
         let (k, pal) = (self.k, self.theme.pal);
@@ -1221,13 +1222,13 @@ impl App {
         let file = v[0].path.is_some();
         let item = |icon: char, text: &'static str, keys: &'static str, on: bool, act: Do| Row::Item(Item { icon, text, keys, on, red: act == Do::End, act });
         let rows = [
-            item('\u{E8A7}', "Mostrar a janela", "Enter", window, Do::Front),
-            item('\u{E711}', "Fechar", "", window, Do::Close),
-            item('\u{E74D}', "Encerrar", "Del", Self::may_end(&v), Do::End),
+            item('\u{E8A7}', tr!("Mostrar a janela"), "Enter", window, Do::Front),
+            item('\u{E711}', tr!("Fechar"), "", window, Do::Close),
+            item('\u{E74D}', tr!("Encerrar"), "Del", Self::may_end(&v), Do::End),
             Row::Line,
-            item('\u{E838}', "Abrir a pasta dele", "", file, Do::Reveal),
-            item('\u{E8C8}', "Copiar caminho", "Ctrl+C", file, Do::CopyPath),
-            item('\u{E946}', "Propriedades", "Alt+Enter", file, Do::About),
+            item('\u{E838}', tr!("Abrir a pasta dele"), "", file, Do::Reveal),
+            item('\u{E8C8}', tr!("Copiar caminho"), "Ctrl+C", file, Do::CopyPath),
+            item('\u{E946}', tr!("Propriedades"), "Alt+Enter", file, Do::About),
         ];
         let t = &self.theme;
         let menu = Menu::new(&self.gfx, &t.pal, &t.motion, t.glass, self.k, self.size, (x, y), &rows)?;
@@ -1307,7 +1308,7 @@ impl App {
                     }
                     (Do::Close, _) => {
                         v.iter().for_each(end::close);
-                        self.say(&format!("Pedi para {name} fechar"))
+                        self.say(&tr!("Pedi para {} fechar", name))
                     }
                     (Do::End, _) if Self::may_end(&v) => self.question(name, v, true),
                     (Do::Reveal, Some(p)) => {
@@ -1315,7 +1316,7 @@ impl App {
                         Ok(())
                     }
                     (Do::CopyPath, Some(p)) => {
-                        if ops::put_text(self.hwnd, &p.to_string_lossy()).is_ok() { self.say("Caminho copiado") } else { Ok(()) }
+                        if ops::put_text(self.hwnd, &p.to_string_lossy()).is_ok() { self.say(tr!("Caminho copiado")) } else { Ok(()) }
                     }
                     (Do::About, p) => {
                         self.about = p;
@@ -1329,10 +1330,10 @@ impl App {
     fn ended(&mut self, name: String, r: Vec<Done>) -> Result<()> {
         let n = |d: Done| r.iter().filter(|x| **x == d).count();
         let s = match (n(Done::Ended), n(Done::Denied), n(Done::Vital)) {
-            (_, 0, 0) => format!("{name} foi encerrado"),
-            (0, _, 0) => "O Windows não deixou: abra como administrador no escudo".into(),
-            (0, _, _) => format!("O Windows precisa de {name}; nada foi encerrado"),
-            (a, ..) => format!("Encerrei {a} de {}; o resto pede administrador", r.len()),
+            (_, 0, 0) => tr!("{} foi encerrado", name),
+            (0, _, 0) => tr!("O Windows não deixou: abra como administrador no escudo").into(),
+            (0, _, _) => tr!("O Windows precisa de {}; nada foi encerrado", name),
+            (a, ..) => tr!("Encerrei {} de {}; o resto pede administrador", a, r.len()),
         };
         self.say(&s)
     }

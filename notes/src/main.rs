@@ -3,6 +3,7 @@
 mod doc;
 mod page;
 
+use smooth_base::tr;
 use doc::{decode, encode, ending, pos, Doc, Enc, Eol, Pos, Why};
 use page::{Look, Page};
 use smooth_base::field::{Did, Field};
@@ -102,8 +103,8 @@ impl Tab {
     fn name(&self) -> String {
         match self.path.as_ref().and_then(|p| p.file_name()) {
             Some(n) => n.to_string_lossy().into(),
-            None if self.n == 1 => "Sem título".into(),
-            None => format!("Sem título {}", self.n),
+            None if self.n == 1 => tr!("Sem título").into(),
+            None => tr!("Sem título {}", self.n),
         }
     }
     fn span(&self) -> (Pos, Pos) {
@@ -299,7 +300,7 @@ impl Notes {
             }
             let mut t = self.blank();
             if p.is_dir() {
-                d.say("Isso é uma pasta, não um arquivo");
+                d.say(tr!("Isso é uma pasta, não um arquivo"));
                 continue;
             }
             if p.exists() {
@@ -308,12 +309,12 @@ impl Notes {
                         let (s, enc) = decode(&b);
                         let (eol, mixed) = ending(&s);
                         if mixed {
-                            d.say(format!("Mistura fins de linha; ao salvar, todos viram {}", eol.name()));
+                            d.say(tr!("Mistura fins de linha; ao salvar, todos viram {}", eol.name()));
                         }
                         (t.doc, t.enc, t.eol, t.stamp) = (Doc::new(&s), enc, eol, stamp(&p));
                     }
                     Err(e) => {
-                        d.say(why(&e, "abrir"));
+                        d.say(why(&e, tr!("abrir")));
                         continue;
                     }
                 }
@@ -369,20 +370,20 @@ impl Notes {
     fn write(&mut self, d: &mut Desk<Self>, p: PathBuf, over: bool) -> Result<()> {
         let t = &mut self.tabs[self.at];
         if !over && t.stamp.is_some() && p.exists() && stamp(&p) != t.stamp {
-            return d.ask("O arquivo mudou fora daqui", "Outro programa salvou este arquivo depois que você o abriu. Salvar por cima apaga o que ele escreveu.", vec![
-                Reply { text: "Salvar por cima", tone: Tone::Red, act: Some(Act::Over) },
-                Reply { text: "Abrir o outro", tone: Tone::Plain, act: Some(Act::Reload) },
-                Reply { text: "Cancelar", tone: Tone::Plain, act: None },
+            return d.ask(tr!("O arquivo mudou fora daqui"), tr!("Outro programa salvou este arquivo depois que você o abriu. Salvar por cima apaga o que ele escreveu."), vec![
+                Reply { text: tr!("Salvar por cima"), tone: Tone::Red, act: Some(Act::Over) },
+                Reply { text: tr!("Abrir o outro"), tone: Tone::Plain, act: Some(Act::Reload) },
+                Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None },
             ]);
         }
         let Some(b) = encode(&t.doc.text(t.eol), t.enc) else {
-            return d.ask("Há sinais que não cabem", format!("Este texto tem sinais que {} não guarda. Em UTF-8 cabem todos.", t.enc.name()), vec![
-                Reply { text: "Salvar em UTF-8", tone: Tone::Accent, act: Some(Act::InUtf8) },
-                Reply { text: "Cancelar", tone: Tone::Plain, act: None },
+            return d.ask(tr!("Há sinais que não cabem"), tr!("Este texto tem sinais que {} não guarda. Em UTF-8 cabem todos.", t.enc.name()), vec![
+                Reply { text: tr!("Salvar em UTF-8"), tone: Tone::Accent, act: Some(Act::InUtf8) },
+                Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None },
             ]);
         };
         if let Err(e) = std::fs::write(&p, b) {
-            d.say(why(&e, "salvar"));
+            d.say(why(&e, tr!("salvar")));
             return self.show(d);
         }
         t.stamp = stamp(&p);
@@ -390,7 +391,7 @@ impl Notes {
         t.doc.mark_saved();
         match std::mem::replace(&mut self.then, Then::Stay) {
             Then::Stay => {
-                d.say("Salvo");
+                d.say(tr!("Salvo"));
                 self.show(d)
             }
             Then::Close => self.shut(d, self.at),
@@ -405,10 +406,10 @@ impl Notes {
             self.go(d, i)?;
         }
         self.then = then;
-        d.ask(format!("Salvar {}?", self.tabs[i].name()), "O que você mudou ainda não está no arquivo.", vec![
-            Reply { text: "Salvar", tone: Tone::Accent, act: Some(Act::SaveClose) },
-            Reply { text: "Não salvar", tone: Tone::Plain, act: Some(Act::DropClose) },
-            Reply { text: "Cancelar", tone: Tone::Plain, act: None },
+        d.ask(tr!("Salvar {}?", self.tabs[i].name()), tr!("O que você mudou ainda não está no arquivo."), vec![
+            Reply { text: tr!("Salvar"), tone: Tone::Accent, act: Some(Act::SaveClose) },
+            Reply { text: tr!("Não salvar"), tone: Tone::Plain, act: Some(Act::DropClose) },
+            Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None },
         ])
     }
     fn shut(&mut self, d: &mut Desk<Self>, i: usize) -> Result<()> {
@@ -434,15 +435,15 @@ impl Notes {
         if now.is_none() {
             t.stamp = None;
             t.doc.mark_changed();
-            d.say("O arquivo foi apagado ou mudou de lugar; o texto continua aqui");
+            d.say(tr!("O arquivo foi apagado ou mudou de lugar; o texto continua aqui"));
             return self.show(d);
         }
         if t.doc.dirty() {
-            d.say("Outro programa mudou este arquivo");
+            d.say(tr!("Outro programa mudou este arquivo"));
             return Ok(());
         }
         self.reload(d)?;
-        d.say("O arquivo mudou por fora; mostrando o novo");
+        d.say(tr!("O arquivo mudou por fora; mostrando o novo"));
         Ok(())
     }
     fn reload(&mut self, d: &mut Desk<Self>) -> Result<()> {
@@ -459,7 +460,7 @@ impl Notes {
                 self.fresh(d)
             }
             Err(e) => {
-                d.say(why(&e, "abrir"));
+                d.say(why(&e, tr!("abrir")));
                 Ok(())
             }
         }
@@ -661,21 +662,21 @@ impl Notes {
         let t = &self.tabs[self.at];
         let mut v = vec![];
         if t.caret != t.anchor {
-            v.extend([item('\u{E8C6}', "Recortar", "Ctrl+X", Act::Cut), item('\u{E8C8}', "Copiar", "Ctrl+C", Act::Copy)]);
+            v.extend([item('\u{E8C6}', tr!("Recortar"), "Ctrl+X", Act::Cut), item('\u{E8C8}', tr!("Copiar"), "Ctrl+C", Act::Copy)]);
         }
-        v.push(item('\u{E77F}', "Colar", "Ctrl+V", Act::Paste));
+        v.push(item('\u{E77F}', tr!("Colar"), "Ctrl+V", Act::Paste));
         if t.caret != t.anchor {
-            v.push(item('\u{E74D}', "Apagar", "Del", Act::Erase));
+            v.push(item('\u{E74D}', tr!("Apagar"), "Del", Act::Erase));
         }
         v.push(Row::Line);
         let (u, r) = t.doc.can();
         if u {
-            v.push(item('\u{E7A7}', "Desfazer", "Ctrl+Z", Act::Undo));
+            v.push(item('\u{E7A7}', tr!("Desfazer"), "Ctrl+Z", Act::Undo));
         }
         if r {
-            v.push(item('\u{E7A6}', "Refazer", "Ctrl+Y", Act::Redo));
+            v.push(item('\u{E7A6}', tr!("Refazer"), "Ctrl+Y", Act::Redo));
         }
-        v.push(item('\u{E8B3}', "Selecionar tudo", "Ctrl+A", Act::All));
+        v.push(item('\u{E8B3}', tr!("Selecionar tudo"), "Ctrl+A", Act::All));
         d.menu(at, &v)
     }
     fn pull(&mut self, d: &mut Desk<Self>, at: (f32, f32)) -> Result<()> {
@@ -699,9 +700,9 @@ impl Notes {
 }
 fn why(e: &std::io::Error, what: &str) -> String {
     match e.kind() {
-        std::io::ErrorKind::PermissionDenied => format!("O Windows não deixou {what} este arquivo"),
-        std::io::ErrorKind::NotFound => format!("Não foi possível {what}: o lugar não existe mais"),
-        _ => format!("Não foi possível {what}: {e}"),
+        std::io::ErrorKind::PermissionDenied => tr!("O Windows não deixou {} este arquivo", what),
+        std::io::ErrorKind::NotFound => tr!("Não foi possível {}: o lugar não existe mais", what),
+        _ => tr!("Não foi possível {}: {}", what, e),
     }
 }
 
@@ -761,11 +762,11 @@ impl Program for Notes {
         let (w, h) = ui.size;
         let mut x = ui.bar.right() - 34.0;
         for (g, tip, a, on) in [
-            ('\u{E712}', "Mais", Act::More, false),
-            ('\u{E721}', "Procurar (Ctrl+F)", Act::Find, matches!(self.strip, Strip::Find | Strip::Replace)),
-            ('\u{E74E}', "Salvar (Ctrl+S)", Act::Save, false),
-            ('\u{E838}', "Abrir (Ctrl+O)", Act::Open, false),
-            ('\u{E710}', "Nova aba (Ctrl+N)", Act::New, false),
+            ('\u{E712}', tr!("Mais"), Act::More, false),
+            ('\u{E721}', tr!("Procurar (Ctrl+F)"), Act::Find, matches!(self.strip, Strip::Find | Strip::Replace)),
+            ('\u{E74E}', tr!("Salvar (Ctrl+S)"), Act::Save, false),
+            ('\u{E838}', tr!("Abrir (Ctrl+O)"), Act::Open, false),
+            ('\u{E710}', tr!("Nova aba (Ctrl+N)"), Act::New, false),
         ] {
             if x >= ui.bar.x - 2.0 {
                 ui.icon(p, rect(x, 11.0, 34.0, 34.0), g, on, tip, a);
@@ -800,11 +801,11 @@ impl Program for Notes {
         if self.strip != Strip::None {
             let goto = self.strip == Strip::Goto;
             let r = rect(PAD, y, (w - PAD * 2.0 - 206.0).clamp(120.0, 380.0), 36.0);
-            let (hint, glyph) = if goto { ("Número da linha", '\u{E8D1}') } else { ("Procurar", '\u{E721}') };
+            let (hint, glyph) = if goto { (tr!("Número da linha"), '\u{E8D1}') } else { (tr!("Procurar"), '\u{E721}') };
             self.from[0] = ui.field(p, r, glyph, hint, &self.first, self.focus == Focus::First, Act::First);
             let mut x = r.right() + 8.0;
             if goto {
-                let s = format!("de {}", self.tabs[self.at].doc.lines.len());
+                let s = tr!("de {}", self.tabs[self.at].doc.lines.len());
                 p.text(&s, rect(x, y, 120.0, 36.0), style(12.5, 450, pal.dim, Align::Left));
             } else {
                 let n = self.marks.len();
@@ -816,16 +817,16 @@ impl Program for Notes {
                 };
                 p.text(&s, rect(x, y, 62.0, 36.0), style(12.0, 500, if n == 0 { pal.bad } else { pal.dim }, Align::Left));
                 x += 62.0;
-                ui.icon(p, rect(x, y + 1.0, 34.0, 34.0), '\u{E70E}', false, "Anterior (Shift+F3)", Act::Prev);
-                ui.icon(p, rect(x + 34.0, y + 1.0, 34.0, 34.0), '\u{E70D}', false, "Próximo (F3)", Act::Next);
-                ui.icon(p, rect(x + 68.0, y + 1.0, 34.0, 34.0), '\u{E8E9}', self.case, "Diferenciar maiúsculas", Act::Case);
+                ui.icon(p, rect(x, y + 1.0, 34.0, 34.0), '\u{E70E}', false, tr!("Anterior (Shift+F3)"), Act::Prev);
+                ui.icon(p, rect(x + 34.0, y + 1.0, 34.0, 34.0), '\u{E70D}', false, tr!("Próximo (F3)"), Act::Next);
+                ui.icon(p, rect(x + 68.0, y + 1.0, 34.0, 34.0), '\u{E8E9}', self.case, tr!("Diferenciar maiúsculas"), Act::Case);
             }
-            ui.icon(p, rect(w - PAD - 34.0, y + 1.0, 34.0, 34.0), '\u{E8BB}', false, "Fechar (Esc)", Act::Hide);
+            ui.icon(p, rect(w - PAD - 34.0, y + 1.0, 34.0, 34.0), '\u{E8BB}', false, tr!("Fechar (Esc)"), Act::Hide);
             if self.strip == Strip::Replace {
                 let r = rect(PAD, y + 40.0, r.w, 36.0);
-                self.from[1] = ui.field(p, r, '\u{E8AB}', "Trocar por", &self.second, self.focus == Focus::Second, Act::Second);
-                ui.button(p, rect(r.right() + 8.0, r.y + 1.0, 78.0, 34.0), "Trocar", Tone::Plain, Act::One);
-                ui.button(p, rect(r.right() + 92.0, r.y + 1.0, 106.0, 34.0), "Trocar todas", Tone::Plain, Act::Every);
+                self.from[1] = ui.field(p, r, '\u{E8AB}', tr!("Trocar por"), &self.second, self.focus == Focus::Second, Act::Second);
+                ui.button(p, rect(r.right() + 8.0, r.y + 1.0, 78.0, 34.0), tr!("Trocar"), Tone::Plain, Act::One);
+                ui.button(p, rect(r.right() + 92.0, r.y + 1.0, 106.0, 34.0), tr!("Trocar todas"), Tone::Plain, Act::Every);
             }
         }
         let r = self.sheet(ui.size);
@@ -856,9 +857,9 @@ impl Program for Notes {
         }
         let (a, b) = t.span();
         let col = t.doc.lines[t.caret.line][..t.caret.at].chars().count() + 1;
-        let many = |n: usize| if n == 1 { "1 caractere".to_string() } else { format!("{} caracteres", thousands(n)) };
-        let s = if a == b { many(self.chars.2) } else { format!("{} marcados", thousands(t.doc.count(a, b))) };
-        small(&format!("Linha {}, coluna {col}   ·   {s}", thousands(t.caret.line + 1)), PAD + 6.0, right - PAD - 10.0, Align::Left);
+        let many = |n: usize| if n == 1 { tr!("1 caractere").to_string() } else { tr!("{} caracteres", thousands(n)) };
+        let s = if a == b { many(self.chars.2) } else { tr!("{} marcados", thousands(t.doc.count(a, b))) };
+        small(&tr!("Linha {}, coluna {}   ·   {}", thousands(t.caret.line + 1), col, s), PAD + 6.0, right - PAD - 10.0, Align::Left);
     }
 
     fn act(&mut self, d: &mut Desk<Self>, a: Act) -> Result<()> {
@@ -899,18 +900,18 @@ impl Program for Notes {
             Act::More => {
                 let l = self.look;
                 d.menu((d.size.0 - 10.0, BAR - 4.0), &[
-                    item('\u{E792}', "Salvar como", "Ctrl+Shift+S", Act::SaveAs),
+                    item('\u{E792}', tr!("Salvar como"), "Ctrl+Shift+S", Act::SaveAs),
                     Row::Line,
-                    item('\u{E8AB}', "Procurar e trocar", "Ctrl+H", Act::Replace),
-                    item('\u{E8D1}', "Ir para a linha", "Ctrl+G", Act::Goto),
-                    item('\u{E787}', "Data e hora", "F5", Act::Now),
+                    item('\u{E8AB}', tr!("Procurar e trocar"), "Ctrl+H", Act::Replace),
+                    item('\u{E8D1}', tr!("Ir para a linha"), "Ctrl+G", Act::Goto),
+                    item('\u{E787}', tr!("Data e hora"), "F5", Act::Now),
                     Row::Line,
-                    tick("Quebrar linhas longas", "", l.wrap, Act::Wrap),
-                    tick("Números das linhas", "", l.numbers, Act::Numbers),
-                    tick("Letras da mesma largura", "", l.mono, Act::Mono),
+                    tick(tr!("Quebrar linhas longas"), "", l.wrap, Act::Wrap),
+                    tick(tr!("Números das linhas"), "", l.numbers, Act::Numbers),
+                    tick(tr!("Letras da mesma largura"), "", l.mono, Act::Mono),
                     Row::Line,
-                    item('\u{E8A3}', "Letra maior", "Ctrl +", Act::Zoom(1)),
-                    item('\u{E71F}', "Letra menor", "Ctrl -", Act::Zoom(-1)),
+                    item('\u{E8A3}', tr!("Letra maior"), "Ctrl +", Act::Zoom(1)),
+                    item('\u{E71F}', tr!("Letra menor"), "Ctrl -", Act::Zoom(-1)),
                 ])
             }
             Act::Wrap | Act::Numbers | Act::Mono | Act::Zoom(_) => {
@@ -943,7 +944,7 @@ impl Program for Notes {
                 if t.enc != e {
                     t.enc = e;
                     t.doc.mark_changed();
-                    d.say("Vale quando você salvar");
+                    d.say(tr!("Vale quando você salvar"));
                 }
                 self.show(d)
             }
@@ -952,7 +953,7 @@ impl Program for Notes {
                 if t.eol != e {
                     t.eol = e;
                     t.doc.mark_changed();
-                    d.say("Vale quando você salvar");
+                    d.say(tr!("Vale quando você salvar"));
                 }
                 self.show(d)
             }
@@ -997,9 +998,9 @@ impl Program for Notes {
                 t.doc.replace_all(&all, (t.caret, t.anchor));
                 (t.caret, t.anchor) = (t.doc.clamp(t.caret), t.doc.clamp(t.caret));
                 d.say(match n {
-                    0 => "Nada para trocar".to_string(),
-                    1 => "1 troca".into(),
-                    n => format!("{} trocas", thousands(n)),
+                    0 => tr!("Nada para trocar").to_string(),
+                    1 => tr!("1 troca").into(),
+                    n => tr!("{} trocas", thousands(n)),
                 });
                 self.moved(d, false)
             }
@@ -1020,7 +1021,7 @@ impl Program for Notes {
                 }
                 if ops::put_text(d.hwnd, &t.doc.part(from, to).replace('\n', "\r\n")).is_err() {
                     // Sem ter copiado, recortar perderia o texto.
-                    d.say("Outro programa está usando a área de transferência");
+                    d.say(tr!("Outro programa está usando a área de transferência"));
                     return Ok(());
                 }
                 if a == Act::Cut { self.put(d, "", Why::Other) } else { Ok(()) }

@@ -1,4 +1,5 @@
 //! O véu por cima de tudo: arrastar marca uma área, clicar pega a janela que está embaixo.
+use smooth_base::tr;
 use crate::grab::Shot;
 use smooth_base::halo::Halo;
 use smooth_base::style;
@@ -199,9 +200,9 @@ unsafe fn veil(gfx: &Rc<Gfx>, s: &Shot, look: Look, film: bool, hwnd: HWND) -> R
     v.lens.visual.SetOpacity(0.0)?;
     v.size.visual.SetOpacity(0.0)?;
     let text = if film {
-        "O que gravar? Arraste uma área ou clique numa janela   ·   Enter: tela inteira   ·   Esc: sair"
+        tr!("O que gravar? Arraste uma área ou clique numa janela   ·   Enter: tela inteira   ·   Esc: sair")
     } else {
-        "Arraste uma área ou clique numa janela   ·   Enter: tela inteira   ·   C: copiar a cor   ·   Esc: sair"
+        tr!("Arraste uma área ou clique numa janela   ·   Enter: tela inteira   ·   C: copiar a cor   ·   Esc: sair")
     };
     let wide = gfx.shared.measure(text, 12.5, 500, None).0 + 36.0;
     v.hint.paint(wide, 36.0, k, |p| {

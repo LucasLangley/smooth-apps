@@ -2,6 +2,7 @@
 //! Smooth Voice: grava o microfone ou o som do computador, e guarda tudo numa pasta só.
 mod sound;
 
+use smooth_base::tr;
 use smooth_base::field::{Did, Field};
 use smooth_base::files::{self, Entry, Sort};
 use smooth_base::menu::{Item, Row};
@@ -88,7 +89,7 @@ fn home() -> PathBuf {
     if cfg!(debug_assertions) {
         return shell::folder(Voice::ABOUT.folder).unwrap_or_default().join("gravacoes");
     }
-    unsafe { SHGetKnownFolderPath(&FOLDERID_Music, KF_FLAG_DEFAULT, None).ok().and_then(|p| p.to_string().ok()) }.map(PathBuf::from).unwrap_or_default().join("Gravações")
+    unsafe { SHGetKnownFolderPath(&FOLDERID_Music, KF_FLAG_DEFAULT, None).ok().and_then(|p| p.to_string().ok()) }.map(PathBuf::from).unwrap_or_default().join(tr!("Gravações"))
 }
 fn time(s: f64) -> String {
     let s = s.max(0.0) as u64;
@@ -97,7 +98,7 @@ fn time(s: f64) -> String {
 /// "Gravação 26-12 às 18h43", com um número se já houver uma.
 fn fresh(dir: &Path, ext: &str) -> PathBuf {
     let t = unsafe { GetLocalTime() };
-    let name = format!("Gravação {:02}-{:02} às {:02}h{:02}", t.wDay, t.wMonth, t.wHour, t.wMinute);
+    let name = tr!("Gravação {}-{} às {}h{}", format_args!("{:02}", t.wDay), format_args!("{:02}", t.wMonth), format_args!("{:02}", t.wHour), format_args!("{:02}", t.wMinute));
     (1..).map(|i| dir.join(if i == 1 { format!("{name}.{ext}") } else { format!("{name} ({i}).{ext}") })).find(|p| !p.exists()).unwrap()
 }
 /// O rascunho em WAV vira o arquivo final.
@@ -114,7 +115,7 @@ fn finish(dir: &Path, draft: &Path, m4a: bool) -> std::result::Result<PathBuf, S
         }
     }
     let to = fresh(dir, "wav");
-    std::fs::rename(draft, &to).map_err(|e| format!("Não consegui guardar a gravação: {e}"))?;
+    std::fs::rename(draft, &to).map_err(|e| tr!("Não consegui guardar a gravação: {}", e))?;
     Ok(to)
 }
 
@@ -160,7 +161,7 @@ impl Voice {
             if play { self.player.Play() } else { self.player.Pause() }
         };
         if open().is_err() {
-            d.say("Não consegui abrir esta gravação");
+            d.say(tr!("Não consegui abrir esta gravação"));
         }
         let (tx, bell, live) = (self.tx.clone(), d.bell(), self.live.clone());
         std::thread::spawn(move || {
@@ -194,7 +195,7 @@ impl Voice {
         self.pick = None;
         self.rename = None;
         if let Err(e) = std::fs::create_dir_all(&self.dir) {
-            d.say(format!("Não consegui criar a pasta das gravações: {e}"));
+            d.say(tr!("Não consegui criar a pasta das gravações: {}", e));
             return Ok(());
         }
         self.rec = Some(Recorder::start(self.source.clone(), self.draft(), d.bell()));
@@ -229,9 +230,9 @@ impl Voice {
     }
     fn name(&self) -> String {
         match &self.source {
-            Source::Default => "Microfone padrão".into(),
-            Source::Computer => "Som do computador".into(),
-            Source::Mic(id) => self.mics.iter().find(|m| m.0 == *id).map_or("Microfone padrão".into(), |m| m.1.clone()),
+            Source::Default => tr!("Microfone padrão").into(),
+            Source::Computer => tr!("Som do computador").into(),
+            Source::Mic(id) => self.mics.iter().find(|m| m.0 == *id).map_or(tr!("Microfone padrão").into(), |m| m.1.clone()),
         }
     }
     fn rename(&mut self, d: &mut Desk<Self>) {
@@ -243,7 +244,7 @@ impl Voice {
             return;
         }
         if ops::exists(&to) {
-            return d.say("Já existe uma gravação com esse nome");
+            return d.say(tr!("Já existe uma gravação com esse nome"));
         }
         // O player segura o arquivo aberto.
         let open = self.pick.as_ref() == Some(&p);
@@ -252,7 +253,7 @@ impl Voice {
         }
         let r = std::fs::rename(&p, &to);
         if let Err(e) = &r {
-            d.say(format!("Não deu para mudar o nome: {e}"));
+            d.say(tr!("Não deu para mudar o nome: {}", e));
         }
         self.list(d);
         if open {
@@ -348,7 +349,7 @@ impl Program for Voice {
     fn draw(&mut self, p: &mut Painter, ui: &mut Ui<Act>) {
         let pal = ui.pal;
         let (w, h) = ui.size;
-        ui.icon(p, rect(ui.bar.right() - 34.0, 11.0, 34.0, 34.0), '\u{E8B7}', false, "Abrir a pasta das gravações", Act::Folder);
+        ui.icon(p, rect(ui.bar.right() - 34.0, 11.0, 34.0, 34.0), '\u{E8B7}', false, tr!("Abrir a pasta das gravações"), Act::Folder);
         let c = rect(PAD, BAR, w - PAD * 2.0, TOP - 14.0);
         ui.card(p, c);
         let r = self.wave_at(w);
@@ -365,9 +366,9 @@ impl Program for Voice {
             };
             self.bars(p, r, &v, 1.0, if self.paused { pal.dim } else { red }, pal.faint);
             p.text(&time(rec.secs()), rect(c.x, y, c.w, 44.0), style(34.0, 650, pal.text, Align::Center));
-            ui.button(p, rect(c.cx() - 170.0, b, 108.0, 44.0), "Descartar", Tone::Plain, Act::Drop);
-            ui.button(p, rect(c.cx() - 54.0, b, 108.0, 44.0), if self.paused { "Continuar" } else { "Pausar" }, Tone::Plain, Act::Pause);
-            ui.button(p, rect(c.cx() + 62.0, b, 108.0, 44.0), "Concluir", Tone::Accent, Act::Done);
+            ui.button(p, rect(c.cx() - 170.0, b, 108.0, 44.0), tr!("Descartar"), Tone::Plain, Act::Drop);
+            ui.button(p, rect(c.cx() - 54.0, b, 108.0, 44.0), if self.paused { tr!("Continuar") } else { tr!("Pausar") }, Tone::Plain, Act::Pause);
+            ui.button(p, rect(c.cx() + 62.0, b, 108.0, 44.0), tr!("Concluir"), Tone::Accent, Act::Done);
             return;
         }
         if let Some(t) = self.chosen() {
@@ -384,9 +385,9 @@ impl Program for Voice {
             let on = self.playing();
             p.icon(if on { '\u{E769}' } else { '\u{E768}' }, m.offset(if on { 0.0 } else { 1.5 }, 0.0), 17.0, pal.on_accent);
             ui.round(m, 22.0, Act::Play);
-            ui.icon(p, rect(m.x - 48.0, b + 5.0, 34.0, 34.0), '\u{ED3C}', false, "Voltar 10 segundos (←)", Act::Jump(-10));
-            ui.icon(p, rect(m.right() + 14.0, b + 5.0, 34.0, 34.0), '\u{ED3D}', false, "Avançar 30 segundos (→)", Act::Jump(30));
-            ui.icon(p, rect(c.x + 14.0, b + 5.0, 34.0, 34.0), '\u{E711}', false, "Fechar (Esc)", Act::Out);
+            ui.icon(p, rect(m.x - 48.0, b + 5.0, 34.0, 34.0), '\u{ED3C}', false, tr!("Voltar 10 segundos (←)"), Act::Jump(-10));
+            ui.icon(p, rect(m.right() + 14.0, b + 5.0, 34.0, 34.0), '\u{ED3D}', false, tr!("Avançar 30 segundos (→)"), Act::Jump(30));
+            ui.icon(p, rect(c.x + 14.0, b + 5.0, 34.0, 34.0), '\u{E711}', false, tr!("Fechar (Esc)"), Act::Out);
             let g = rect(c.right() - 56.0, b + 1.0, 42.0, 42.0);
             p.oval(g, 1.6, pal.dim);
             p.circle(g.cx(), g.cy(), 14.0, red);
@@ -396,7 +397,7 @@ impl Program for Voice {
             p.oval(m, 2.0, pal.dim);
             p.circle(m.cx(), m.cy(), 30.0, if self.saving { pal.track } else { red });
             ui.round(m, 38.0, Act::Record);
-            p.text(if self.saving { "Guardando…" } else { "Gravar" }, rect(c.x, m.bottom() + 12.0, c.w, 24.0), style(15.0, 600, pal.text, Align::Center));
+            p.text(if self.saving { tr!("Guardando…") } else { tr!("Gravar") }, rect(c.x, m.bottom() + 12.0, c.w, 24.0), style(15.0, 600, pal.text, Align::Center));
             let s = self.name();
             let wide = (p.measure(&s, 12.5, 500) + 58.0).min(c.w - 120.0);
             let all = wide + 8.0 + 62.0;
@@ -409,12 +410,12 @@ impl Program for Voice {
             let f = rect(q.right() + 8.0, q.y, 62.0, 32.0);
             p.fill(f, 10.0, pal.track);
             p.text(if self.m4a { "M4A" } else { "WAV" }, f, style(12.0, 600, pal.text, Align::Center));
-            ui.push_tip(f, Act::Kind, if self.m4a { "M4A ocupa pouco; clique para WAV" } else { "WAV não perde nada; clique para M4A" });
+            ui.push_tip(f, Act::Kind, if self.m4a { tr!("M4A ocupa pouco; clique para WAV") } else { tr!("WAV não perde nada; clique para M4A") });
         }
         if self.takes.is_empty() {
             let y = BAR + TOP + (h - BAR - TOP) / 2.0 - 34.0;
-            p.text("Nenhuma gravação ainda", rect(0.0, y, w, 24.0), style(14.5, 600, pal.dim, Align::Center));
-            p.text(&format!("Elas ficam em {}", self.dir.display()), rect(PAD, y + 24.0, w - PAD * 2.0, 20.0), style(12.0, 450, pal.faint, Align::Center));
+            p.text(tr!("Nenhuma gravação ainda"), rect(0.0, y, w, 24.0), style(14.5, 600, pal.dim, Align::Center));
+            p.text(&tr!("Elas ficam em {}", self.dir.display()), rect(PAD, y + 24.0, w - PAD * 2.0, 20.0), style(12.0, 450, pal.faint, Align::Center));
         }
     }
     fn body(&mut self, size: (f32, f32)) -> Option<(Rect, f32)> {
@@ -433,7 +434,7 @@ impl Program for Voice {
             }
             ui.round(r, 13.0, Act::Pick(i));
             if let Some((_, f)) = self.rename.as_ref().filter(|x| x.0 == t.e.path) {
-                from = Some(ui.field(p, rect(6.0, r.y + 8.0, w - 12.0, 38.0), '\0', "Nome", f, true, Act::Name));
+                from = Some(ui.field(p, rect(6.0, r.y + 8.0, w - 12.0, 38.0), '\0', tr!("Nome"), f, true, Act::Name));
                 continue;
             }
             let name = t.e.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -442,8 +443,8 @@ impl Program for Voice {
             if t.secs > 0.0 {
                 p.text(&time(t.secs), rect(w - 150.0, r.y, 64.0, r.h), style(12.5, 500, pal.dim, Align::Right));
             }
-            ui.icon(p, rect(w - 76.0, r.y + 10.0, 34.0, 34.0), '\u{E8AC}', false, "Mudar o nome (F2)", Act::Rename(i));
-            ui.icon(p, rect(w - 40.0, r.y + 10.0, 34.0, 34.0), '\u{E74D}', false, "Mandar para a Lixeira", Act::Recycle(i));
+            ui.icon(p, rect(w - 76.0, r.y + 10.0, 34.0, 34.0), '\u{E8AC}', false, tr!("Mudar o nome (F2)"), Act::Rename(i));
+            ui.icon(p, rect(w - 40.0, r.y + 10.0, 34.0, 34.0), '\u{E74D}', false, tr!("Mandar para a Lixeira"), Act::Recycle(i));
         }
         if let Some(f) = from {
             self.from = f + PAD;
@@ -464,7 +465,7 @@ impl Program for Voice {
                 Ok(())
             }
             Act::Done => self.done(d),
-            Act::Drop => d.ask("Descartar esta gravação?", "Ela não vai para a Lixeira.", vec![Reply { text: "Descartar", tone: Tone::Red, act: Some(Act::DropYes) }, Reply { text: "Continuar gravando", tone: Tone::Plain, act: None }]),
+            Act::Drop => d.ask(tr!("Descartar esta gravação?"), tr!("Ela não vai para a Lixeira."), vec![Reply { text: tr!("Descartar"), tone: Tone::Red, act: Some(Act::DropYes) }, Reply { text: tr!("Continuar gravando"), tone: Tone::Plain, act: None }]),
             Act::DropYes => {
                 self.halt(d);
                 let _ = std::fs::remove_file(self.draft());
@@ -473,9 +474,9 @@ impl Program for Voice {
             Act::Sources => {
                 self.mics = sound::mics();
                 // O nome mora aqui até o programa fechar; são poucos.
-                let mut v = vec![("Microfone padrão", self.source == Source::Default)];
+                let mut v = vec![(tr!("Microfone padrão"), self.source == Source::Default)];
                 v.extend(self.mics.iter().map(|m| (&*m.1.clone().leak(), self.source == Source::Mic(m.0.clone()))));
-                v.push(("Som do computador", self.source == Source::Computer));
+                v.push((tr!("Som do computador"), self.source == Source::Computer));
                 let rows: Vec<_> = v.into_iter().enumerate().map(|(i, (text, on))| Row::Item(Item { icon: if on { '\u{E73E}' } else { ' ' }, text, keys: "", on: true, red: false, act: Act::Use(i) })).collect();
                 d.menu((d.size.0 / 2.0 - 130.0, BAR + TOP - 40.0), &rows)
             }
@@ -514,9 +515,9 @@ impl Program for Voice {
                 // As versões de teste só têm arquivos delas mesmas.
                 let r = if cfg!(debug_assertions) { std::fs::remove_file(&p).map(|_| true).map_err(Error::from) } else { ops::run(&Op::Recycle(vec![p]), d.hwnd.0 as isize, false) };
                 match r {
-                    Ok(true) => d.say("Foi para a Lixeira"),
+                    Ok(true) => d.say(tr!("Foi para a Lixeira")),
                     Ok(false) => {}
-                    Err(e) => d.say(format!("Não deu para apagar: {}", e.message())),
+                    Err(e) => d.say(tr!("Não deu para apagar: {}", e.message())),
                 }
                 self.list(d);
                 Ok(())
@@ -524,7 +525,7 @@ impl Program for Voice {
             Act::Folder => {
                 let _ = std::fs::create_dir_all(&self.dir);
                 if !cfg!(debug_assertions) && !files::open(&self.dir) {
-                    d.say("O Windows não abriu a pasta");
+                    d.say(tr!("O Windows não abriu a pasta"));
                 }
                 Ok(())
             }
@@ -592,7 +593,7 @@ impl Program for Voice {
                             match r {
                                 Ok(p) => {
                                     self.list(d);
-                                    d.say("Gravação guardada");
+                                    d.say(tr!("Gravação guardada"));
                                     if self.rec.is_none() {
                                         self.choose(d, Some(p), false);
                                     }

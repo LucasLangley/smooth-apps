@@ -1,4 +1,5 @@
 //! Lê o que está escrito numa imagem, com o leitor que já vem no Windows.
+use smooth_base::tr;
 use smooth_base::pic::Image;
 use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
@@ -20,11 +21,11 @@ pub fn read(img: &Image) -> std::result::Result<String, String> {
     };
     let most = OcrEngine::MaxImageDimension().unwrap_or(2600);
     if img.w > most || img.h > most {
-        return Err("A imagem é grande demais para ler; recorte antes".into());
+        return Err(tr!("A imagem é grande demais para ler; recorte antes").into());
     }
     match go() {
         Ok(Some(s)) => Ok(s),
-        Ok(None) => Err("Falta o leitor de texto do seu idioma no Windows".into()),
-        Err(e) => Err(format!("Não foi possível ler: {}", e.message())),
+        Ok(None) => Err(tr!("Falta o leitor de texto do seu idioma no Windows").into()),
+        Err(e) => Err(tr!("Não foi possível ler: {}", e.message())),
     }
 }

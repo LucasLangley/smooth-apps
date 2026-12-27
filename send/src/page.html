@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="LOCALE">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
-<title>Enviar</title>
+<title>[[Enviar]]</title>
 <style nonce="NONCE">
 :root{--bg:#0b0c0f;--card:#17191e;--line:#ffffff14;--text:#f2f3f5;--dim:#9aa0aa;--accent:#7aa2f7;--on:#0b1020;--track:#ffffff14;--bad:#ff7b7b;--good:#7fd6a2}
 @media(prefers-color-scheme:light){:root{--bg:#eceef2;--card:#fff;--line:#0000000f;--text:#15171b;--dim:#626975;--accent:#3d68c9;--on:#fff;--track:#0000000d;--bad:#c4373c;--good:#1f8a53}}
@@ -39,53 +39,53 @@ textarea::placeholder{color:var(--dim)}
 @media(prefers-reduced-motion:reduce){*{animation-duration:.01s!important;transition:none!important}.dot{animation:none}}
 </style>
 <main>
-  <h1>Enviar</h1>
-  <section id="wait" class="card wait" role="status"><div class="dot" id="dot"></div><div class="name" id="why">Toque em Permitir no computador</div><div class="sub" id="more">Assim só você entra.</div></section>
+  <h1>[[Enviar]]</h1>
+  <section id="wait" class="card wait" role="status"><div class="dot" id="dot"></div><div class="name" id="why">[[Toque em Permitir no computador]]</div><div class="sub" id="more">[[Assim só você entra.]]</div></section>
   <div id="in" hidden>
     <main>
-      <label class="pick">Mandar fotos ou arquivos<input id="files" type="file" multiple></label>
+      <label class="pick">[[Mandar fotos ou arquivos]]<input id="files" type="file" multiple></label>
       <section id="ups" class="card" hidden aria-live="polite"></section>
-      <section class="card"><textarea id="text" rows="1" placeholder="Um texto ou um link" aria-label="Texto para mandar" maxlength="60000"></textarea><button id="say" class="soft" disabled>Mandar texto</button></section>
-      <h2 id="head">Do computador</h2>
-      <section id="downs" class="card"><div class="sub">O que você soltar no programa do computador aparece aqui.</div></section>
+      <section class="card"><textarea id="text" rows="1" placeholder="[[Um texto ou um link]]" aria-label="[[Texto para mandar]]" maxlength="60000"></textarea><button id="say" class="soft" disabled>[[Mandar texto]]</button></section>
+      <h2 id="head">[[Do computador]]</h2>
+      <section id="downs" class="card"><div class="sub">[[O que você soltar no programa do computador aparece aqui.]]</div></section>
     </main>
   </div>
 </main>
 <script nonce="NONCE">
 'use strict';
 const $=i=>document.getElementById(i),make=(t,c,s)=>{const e=document.createElement(t);if(c)e.className=c;if(s!=null)e.textContent=s;return e};
-const size=n=>{const u=['bytes','KB','MB','GB'];let i=0;while(n>=1000&&i<3){n/=1024;i++}return n.toLocaleString('pt-BR',{maximumFractionDigits:i?1:0})+' '+u[i]};
+const size=n=>{const u=['bytes','KB','MB','GB'];let i=0;while(n>=1000&&i<3){n/=1024;i++}return n.toLocaleString('LOCALE',{maximumFractionDigits:i?1:0})+' '+u[i]};
 let last='',on=false,busy=false;const queue=[];
 function stop(a,b){$('wait').hidden=false;$('in').hidden=true;$('dot').hidden=true;$('why').textContent=a;$('more').textContent=b;on=false}
 async function look(){
   let next=1300;
   try{
     const r=await fetch('/a/state',{cache:'no-store'});
-    if(r.status===401){stop('Este código não vale mais','Leia de novo o que está na tela do computador.');return}
+    if(r.status===401){stop('[[Este código não vale mais]]','[[Leia de novo o que está na tela do computador.]]');return}
     const s=await r.json();
-    if(s.ok===2){stop('O computador não permitiu','Leia o código de novo para pedir outra vez.');return}
+    if(s.ok===2){stop('[[O computador não permitiu]]','[[Leia o código de novo para pedir outra vez.]]');return}
     if(s.ok===1){
       if(!on){on=true;$('wait').hidden=true;$('in').hidden=false}
       const t=JSON.stringify(s.items);
       if(t!==last){last=t;show(s.items)}
     }
   }catch(e){
-    if(!busy&&on||!on){$('why').textContent='Sem contato com o computador';$('more').textContent='Veja se o programa está aberto e se os dois estão no mesmo Wi-Fi.';$('wait').hidden=false;$('in').hidden=true;$('dot').hidden=false;on=false}
+    if(!busy&&on||!on){$('why').textContent='[[Sem contato com o computador]]';$('more').textContent='[[Veja se o programa está aberto e se os dois estão no mesmo Wi-Fi.]]';$('wait').hidden=false;$('in').hidden=true;$('dot').hidden=false;on=false}
     next=2500
   }
   setTimeout(look,document.hidden?4000:next)
 }
 function show(v){
   const d=$('downs');d.replaceChildren();
-  if(!v.length)d.append(make('div','sub','O que você soltar no programa do computador aparece aqui.'));
+  if(!v.length)d.append(make('div','sub','[[O que você soltar no programa do computador aparece aqui.]]'));
   for(const i of v){
     const r=make('div','row'),g=make('div','grow');
     if(i.text!=null){
       g.append(make('div','long',i.text));r.append(g);
-      const b=make('button','act soft','Copiar');b.onclick=()=>copy(g.firstChild,b);r.append(b)
+      const b=make('button','act soft','[[Copiar]]');b.onclick=()=>copy(g.firstChild,b);r.append(b)
     }else{
       g.append(make('div','name',i.name),make('div','sub',size(i.size)));r.append(g);
-      const a=make('a','act pick','Baixar');a.href='/a/get/'+i.id;a.setAttribute('download',i.name);a.setAttribute('aria-label','Baixar '+i.name);r.append(a)
+      const a=make('a','act pick','[[Baixar]]');a.href='/a/get/'+i.id;a.setAttribute('download',i.name);a.setAttribute('aria-label','[[Baixar]] '+i.name);r.append(a)
     }
     d.append(r)
   }
@@ -95,11 +95,11 @@ function copy(e,b){
   const s=getSelection(),r=document.createRange();r.selectNodeContents(e);s.removeAllRanges();s.addRange(r);
   let ok=false;try{ok=document.execCommand('copy')}catch(x){}
   if(ok)s.removeAllRanges();
-  b.textContent=ok?'Copiado':'Segure e copie';setTimeout(()=>b.textContent='Copiar',1800)
+  b.textContent=ok?'[[Copiado]]':'[[Segure e copie]]';setTimeout(()=>b.textContent='[[Copiar]]',1800)
 }
 $('files').onchange=e=>{
   for(const f of e.target.files){
-    const r=make('div','row'),g=make('div','grow'),s=make('div','sub','Na fila · '+size(f.size)),b=make('div','bar'),i=make('i');
+    const r=make('div','row'),g=make('div','grow'),s=make('div','sub','[[Na fila]] · '+size(f.size)),b=make('div','bar'),i=make('i');
     b.append(i);g.append(make('div','name',f.name),s,b);r.append(g);$('ups').prepend(r);$('ups').hidden=false;queue.push({f,s,b,i,r})
   }
   e.target.value='';send()
@@ -108,21 +108,21 @@ function send(){
   if(busy)return;const q=queue.shift();if(!q)return;busy=true;
   const x=new XMLHttpRequest(),end=(t,ok)=>{
     q.s.textContent=t;q.s.className='sub '+(ok?'good':'bad');q.b.remove();
-    if(!ok){const a=make('button','act soft','De novo');a.onclick=()=>{a.remove();q.s.className='sub';q.s.textContent='Na fila · '+size(q.f.size);q.i.style.transform='';q.r.firstChild.append(q.b);queue.push(q);send()};q.r.append(a)}
+    if(!ok){const a=make('button','act soft','[[De novo]]');a.onclick=()=>{a.remove();q.s.className='sub';q.s.textContent='[[Na fila]] · '+size(q.f.size);q.i.style.transform='';q.r.firstChild.append(q.b);queue.push(q);send()};q.r.append(a)}
     busy=false;send()
   };
   x.open('POST','/a/file?name='+encodeURIComponent(q.f.name));x.setRequestHeader('X-Smooth','1');
-  x.upload.onprogress=e=>{q.i.style.transform='scaleX('+e.loaded/Math.max(1,e.total)+')';q.s.textContent=size(e.loaded)+' de '+size(q.f.size)};
-  x.onload=()=>x.status===200?end('Chegou · '+size(q.f.size),true):end(x.responseText||'Não chegou',false);
-  x.onerror=()=>end('A conexão caiu',false);x.send(q.f)
+  x.upload.onprogress=e=>{q.i.style.transform='scaleX('+e.loaded/Math.max(1,e.total)+')';q.s.textContent=size(e.loaded)+' [[de]] '+size(q.f.size)};
+  x.onload=()=>x.status===200?end('[[Chegou]] · '+size(q.f.size),true):end(x.responseText||'[[Não chegou]]',false);
+  x.onerror=()=>end('[[A conexão caiu]]',false);x.send(q.f)
 }
 const t=$('text'),b=$('say');
 t.oninput=()=>{b.disabled=!t.value.trim();t.style.height='auto';t.style.height=Math.min(200,t.scrollHeight+2)+'px'};
 b.onclick=async()=>{
   b.disabled=true;
-  try{const r=await fetch('/a/text',{method:'POST',headers:{'X-Smooth':'1'},body:t.value});if(!r.ok)throw 0;t.value='';t.style.height='auto';b.textContent='Chegou'}
-  catch(e){b.disabled=false;b.textContent='Não foi; tente de novo'}
-  setTimeout(()=>b.textContent='Mandar texto',1800)
+  try{const r=await fetch('/a/text',{method:'POST',headers:{'X-Smooth':'1'},body:t.value});if(!r.ok)throw 0;t.value='';t.style.height='auto';b.textContent='[[Chegou]]'}
+  catch(e){b.disabled=false;b.textContent='[[Não foi; tente de novo]]'}
+  setTimeout(()=>b.textContent='[[Mandar texto]]',1800)
 };
 look()
 </script>

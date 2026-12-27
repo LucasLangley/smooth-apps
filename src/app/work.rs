@@ -1,4 +1,5 @@
 //! Os trabalhos demorados que são nossos (compactar, extrair) e o voltar atrás.
+use smooth_base::tr;
 use super::*;
 use smooth_base::undo::{self, Step};
 use smooth_zip::{Archive, Item};
@@ -112,12 +113,12 @@ fn unpack(zip: &Path, v: &[PathBuf], to: &Path, whole: bool, tick: &mut impl FnM
 }
 fn why(e: &IoError) -> &'static str {
     match e.kind() {
-        ErrorKind::PermissionDenied if e.to_string().contains("senha") => "Este arquivo tem senha, e ainda não sei abrir esses",
-        ErrorKind::PermissionDenied => "O Windows não deixa gravar aqui",
-        ErrorKind::Unsupported => "Este arquivo usa uma compactação que o Windows não conhece",
-        ErrorKind::StorageFull => "Não há espaço no disco",
-        ErrorKind::InvalidData | ErrorKind::UnexpectedEof => "Parte do arquivo está estragada",
-        _ => "Não consegui terminar",
+        ErrorKind::PermissionDenied if e.to_string().contains("senha") => tr!("Este arquivo tem senha, e ainda não sei abrir esses"),
+        ErrorKind::PermissionDenied => tr!("O Windows não deixa gravar aqui"),
+        ErrorKind::Unsupported => tr!("Este arquivo usa uma compactação que o Windows não conhece"),
+        ErrorKind::StorageFull => tr!("Não há espaço no disco"),
+        ErrorKind::InvalidData | ErrorKind::UnexpectedEof => tr!("Parte do arquivo está estragada"),
+        _ => tr!("Não consegui terminar"),
     }
 }
 
@@ -128,7 +129,7 @@ impl App {
     }
     fn begin(&mut self, what: &'static str, job: impl FnOnce(&mut dyn FnMut(u64, u64) -> bool) -> std::io::Result<Fruit> + Send + 'static) {
         if self.work.is_some() {
-            return self.say("Espere terminar o que está em andamento");
+            return self.say(tr!("Espere terminar o que está em andamento"));
         }
         let w = self.wish(&Op::Recycle(vec![]));
         let (at, stop) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)));
@@ -149,17 +150,17 @@ impl App {
         let stem = match &v[..] {
             [p] if !p.is_dir() => p.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
             [p] => p.file_name().unwrap_or_default().to_string_lossy().into_owned(),
-            _ => self.path.file_name().map_or("Arquivos".into(), |n| n.to_string_lossy().into_owned()),
+            _ => self.path.file_name().map_or(tr!("Arquivos").into(), |n| n.to_string_lossy().into_owned()),
         };
         let to = ops::free(one.parent().unwrap_or(&self.path), &stem, ".zip");
-        self.begin("Compactando", move |tick| smooth_zip::pack(&v, &to, &mut |a, b| tick(a, b)).map(|_| Fruit { made: vec![to], then: Then::Keep, trouble: None }));
+        self.begin(tr!("Compactando"), move |tick| smooth_zip::pack(&v, &to, &mut |a, b| tick(a, b)).map(|_| Fruit { made: vec![to], then: Then::Keep, trouble: None }));
     }
     /// `v` é um zip inteiro, ou coisas dentro dele.
     pub(super) fn unpack(&mut self, v: Vec<PathBuf>, then: Then) {
         let Some((zip, rest)) = v.first().and_then(|p| files::zipped(p)) else { return };
         let whole = rest.is_empty();
         let side = zip.parent().unwrap_or(&self.path).to_path_buf();
-        let what = if then == Then::Keep { "Extraindo" } else { "Abrindo" };
+        let what = if then == Then::Keep { tr!("Extraindo") } else { tr!("Abrindo") };
         self.begin(what, move |tick| {
             let to = if then == Then::Keep { side } else { nook()? };
             let (made, trouble) = unpack(&zip, &v, &to, whole, &mut |a, b| tick(a, b))?;
@@ -179,7 +180,7 @@ impl App {
     pub(super) fn fruit(&mut self, mut w: Wish, r: std::io::Result<Fruit>) -> Result<()> {
         let mut name = "";
         if let Some(mut k) = self.work.take() {
-            name = if k.what == "Compactando" { "o zip novo" } else { "a extração" };
+            name = if k.what == tr!("Compactando") { tr!("o zip novo") } else { tr!("a extração") };
             if let Some(h) = k.hand.take() {
                 let _ = h.join();
             }
@@ -209,14 +210,14 @@ impl App {
                     self.again();
                 } else if f.trouble.is_none() {
                     let n = f.made[0].file_name().unwrap_or_default().to_string_lossy().into_owned();
-                    self.say(&if f.made.len() == 1 { format!("“{n}” está ao lado do arquivo compactado") } else { format!("{} itens estão ao lado do arquivo compactado", f.made.len()) });
+                    self.say(&if f.made.len() == 1 { tr!("“{}” está ao lado do arquivo compactado", n) } else { tr!("{} itens estão ao lado do arquivo compactado", f.made.len()) });
                 }
             }
             Then::Hold => {
                 let n = f.made.len();
                 self.copy(f.made, false)?;
                 if f.trouble.is_none() && self.note.is_none() {
-                    self.say(if n == 1 { "Copiado" } else { "Copiados" });
+                    self.say(if n == 1 { tr!("Copiado") } else { tr!("Copiados") });
                 }
             }
             Then::Launch => f.made.into_iter().take(15).for_each(launch),
@@ -228,7 +229,7 @@ impl App {
         let zip = files::zipped(v.first()?)?.0;
         let a = Archive::open(&zip).ok()?;
         if wanted(&a, v).0.iter().map(|i| i.size).sum::<u64>() > HEAVY {
-            self.say("É grande para arrastar; use Copiar ou Extrair");
+            self.say(tr!("É grande para arrastar; use Copiar ou Extrair"));
             return None;
         }
         match nook().and_then(|to| unpack(&zip, v, &to, false, &mut |_, _| true)) {
@@ -299,7 +300,7 @@ impl App {
     /// `again`: refazer o que foi desfeito.
     pub(super) fn rewind(&mut self, again: bool) {
         let Some(p) = (if again { self.redo.pop() } else { self.undo.pop() }) else {
-            return self.say(if again { "Nada para refazer" } else { "Nada para desfazer" });
+            return self.say(if again { tr!("Nada para refazer") } else { tr!("Nada para desfazer") });
         };
         let mut w = self.wish(&Op::Recycle(vec![]));
         w.after = p.steps.iter().flat_map(|s| match s {
@@ -325,12 +326,12 @@ impl App {
                     if again { self.undo.push(p) } else { self.redo.push(p) }
                 }
                 self.say(&match (ok, again) {
-                    (false, _) => "Nem tudo pôde voltar".to_string(),
-                    (_, true) => format!("Refiz {name}"),
-                    _ => format!("Desfiz {name}"),
+                    (false, _) => tr!("Nem tudo pôde voltar").to_string(),
+                    (_, true) => tr!("Refiz {}", name),
+                    _ => tr!("Desfiz {}", name),
                 });
             }
-            Err(_) => self.say("Isso já não dá para desfazer: os arquivos mudaram de lugar"),
+            Err(_) => self.say(tr!("Isso já não dá para desfazer: os arquivos mudaram de lugar")),
         }
         if w.dir == self.path {
             self.hope = Some(w);
@@ -340,15 +341,15 @@ impl App {
     /// Os nomes que uma operação tem no menu e nos recados.
     pub fn called(op: &Op) -> &'static str {
         match op {
-            Op::Copy(..) => "a cópia",
-            Op::Move(..) => "a mudança de lugar",
-            Op::Rename(..) => "a troca de nome",
-            Op::Names(_) => "a troca dos nomes",
-            Op::Recycle(_) => "a exclusão",
+            Op::Copy(..) => tr!("a cópia"),
+            Op::Move(..) => tr!("a mudança de lugar"),
+            Op::Rename(..) => tr!("a troca de nome"),
+            Op::Names(_) => tr!("a troca dos nomes"),
+            Op::Recycle(_) => tr!("a exclusão"),
         }
     }
     pub(super) fn born(&mut self, p: &Path) {
-        self.past("a pasta nova", vec![Step::Throw(p.to_path_buf())]);
+        self.past(tr!("a pasta nova"), vec![Step::Throw(p.to_path_buf())]);
     }
 }
 #[cfg(test)]

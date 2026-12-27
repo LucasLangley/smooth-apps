@@ -4,6 +4,7 @@ mod cut;
 mod eye;
 mod reel;
 
+use smooth_base::tr;
 use cut::{clock, Cut, Music, Piece, LEAST};
 use eye::Eye;
 use reel::{is, secs, ticks, Kind, Source, Work, PHOTO, SOUND, VIDEO};
@@ -261,7 +262,7 @@ impl Clip {
         self.settle(d);
         d.sub = match self.cut.pieces.len() {
             0 => String::new(),
-            _ => format!("{}  ·  {}", clock(self.cut.total(), false), if self.cut.pieces.len() == 1 { "1 pedaço".into() } else { format!("{} pedaços", self.cut.pieces.len()) }),
+            _ => format!("{}  ·  {}", clock(self.cut.total(), false), if self.cut.pieces.len() == 1 { tr!("1 pedaço").into() } else { tr!("{} pedaços", self.cut.pieces.len()) }),
         };
         if let Some(p) = project() {
             let _ = p.parent().map(std::fs::create_dir_all);
@@ -280,14 +281,14 @@ impl Clip {
             let made = reel::build(&self.cut, &self.sources).and_then(|m| reel::preview(&m, size));
             match made {
                 Ok(s) => self.player.SetSource(&s)?,
-                Err(_) => d.say("O Windows não conseguiu montar a prévia"),
+                Err(_) => d.say(tr!("O Windows não conseguiu montar a prévia")),
             }
         }
         self.show(d)
     }
     fn step(&mut self, d: &mut Desk<Self>, back: bool) -> Result<()> {
         let Some(c) = (if back { self.past.pop() } else { self.future.pop() }) else {
-            d.say(if back { "Não há o que desfazer" } else { "Não há o que refazer" });
+            d.say(if back { tr!("Não há o que desfazer") } else { tr!("Não há o que refazer") });
             return Ok(());
         };
         let now = std::mem::replace(&mut self.cut, c);
@@ -297,7 +298,7 @@ impl Clip {
     fn add(&mut self, d: &mut Desk<Self>, v: Vec<PathBuf>) {
         let good: Vec<PathBuf> = v.iter().filter(|p| is(p, &VIDEO) || is(p, &PHOTO) || is(p, &SOUND)).map(|p| std::path::absolute(p).unwrap_or(p.clone())).collect();
         if good.is_empty() && !v.is_empty() {
-            d.say("Só vídeos, fotos e músicas");
+            d.say(tr!("Só vídeos, fotos e músicas"));
         }
         for p in good {
             self.opening += 1;
@@ -314,7 +315,7 @@ impl Clip {
                 n
             }
             Err(_) => {
-                d.say(format!("O Windows não sabe abrir \"{}\"", name(&p)));
+                d.say(tr!("O Windows não sabe abrir \"{}\"", name(&p)));
                 // Sem ele, um trabalho antigo não fecha a conta: sai o que dependia dele.
                 self.cut.pieces.retain(|x| x.path != p);
                 self.cut.music = self.cut.music.take().filter(|m| m.path != p);
@@ -329,7 +330,7 @@ impl Clip {
         let song = is(&p, &SOUND);
         let long = if is(&p, &PHOTO) { 4.0 } else { whole };
         if !song && long < LEAST {
-            d.say("Esse vídeo não tem duração");
+            d.say(tr!("Esse vídeo não tem duração"));
             return Ok(());
         }
         self.change(d, |c| {
@@ -345,7 +346,7 @@ impl Clip {
             self.sel = Some(at);
         }
         if song && self.cut.pieces.is_empty() {
-            d.say("A música toca junto quando houver um vídeo");
+            d.say(tr!("A música toca junto quando houver um vídeo"));
         }
         Ok(())
     }
@@ -585,12 +586,12 @@ impl Clip {
                 p.icon('\u{E8D6}', rect(q.x + 6.0, q.y, 22.0, q.h), 12.0, pal.accent);
                 p.text(&item::middle(p, &name(&m.path), q.w - 210.0, 12.0, 550), rect(q.x + 32.0, q.y, q.w - 210.0, q.h), style(12.0, 550, pal.text, Align::Left));
                 ui.slider(p, rect(q.right() - 150.0, q.y, 104.0, q.h), m.volume, Act::SongVolume);
-                ui.icon(p, rect(q.right() - 32.0, q.y + 2.0, 26.0, 26.0), '\u{E711}', false, "Tirar a música", Act::NoSong);
+                ui.icon(p, rect(q.right() - 32.0, q.y + 2.0, 26.0, 26.0), '\u{E711}', false, tr!("Tirar a música"), Act::NoSong);
             }
             None => {
                 let q = rect(s.x, s.y, 158.0, SONG);
                 p.icon('\u{E8D6}', rect(q.x + 6.0, q.y, 22.0, q.h), 12.0, pal.dim);
-                p.text("Pôr uma música", rect(q.x + 32.0, q.y, 124.0, q.h), style(12.0, 500, pal.dim, Align::Left));
+                p.text(tr!("Pôr uma música"), rect(q.x + 32.0, q.y, 124.0, q.h), style(12.0, 500, pal.dim, Align::Left));
                 ui.hit(q, Act::Song);
             }
         }
@@ -602,11 +603,11 @@ impl Clip {
         let c = r.cx();
         if let Some(w) = &self.work {
             let v = w.done.load(Ordering::Relaxed) as f32 / 1000.0;
-            p.text(&format!("Exportando  {}%", (v * 100.0) as u32), rect(r.x + 8.0, y, 140.0, 44.0), style(13.0, 600, pal.text, Align::Left));
+            p.text(&tr!("Exportando  {}%", (v * 100.0) as u32), rect(r.x + 8.0, y, 140.0, 44.0), style(13.0, 600, pal.text, Align::Left));
             let b = rect(r.x + 152.0, y + 19.0, r.w - 152.0 - 110.0, 6.0);
             p.fill(b, 3.0, pal.track);
             p.fill(rect(b.x, b.y, (b.w * v).max(6.0), b.h), 3.0, pal.accent);
-            ui.button(p, rect(r.right() - 98.0, y + 5.0, 98.0, 34.0), "Parar", Tone::Plain, Act::Stop);
+            ui.button(p, rect(r.right() - 98.0, y + 5.0, 98.0, 34.0), tr!("Parar"), Tone::Plain, Act::Stop);
             return;
         }
         let on = self.playing();
@@ -617,28 +618,28 @@ impl Clip {
         p.text(&clock(self.cut.total(), true), rect(c + 32.0, y, 84.0, 44.0), style(12.5, 450, pal.dim, Align::Left));
         let mut x = r.x;
         for (g, tip, a) in [
-            ('\u{E8C6}', "Cortar aqui (S)", Act::Cut),
-            ('\u{E74D}', "Tirar o pedaço escolhido (Del)", Act::Delete),
-            ('\u{E7A7}', "Desfazer (Ctrl+Z)", Act::Undo),
-            ('\u{E7A6}', "Refazer (Ctrl+Y)", Act::Redo),
+            ('\u{E8C6}', tr!("Cortar aqui (S)"), Act::Cut),
+            ('\u{E74D}', tr!("Tirar o pedaço escolhido (Del)"), Act::Delete),
+            ('\u{E7A7}', tr!("Desfazer (Ctrl+Z)"), Act::Undo),
+            ('\u{E7A6}', tr!("Refazer (Ctrl+Y)"), Act::Redo),
         ] {
             ui.icon(p, rect(x, y + 5.0, 34.0, 34.0), g, false, tip, a);
             x += 36.0;
         }
         let mut x = r.right() - 34.0;
-        ui.icon(p, rect(x, y + 5.0, 34.0, 34.0), '\u{E8A3}', false, "Aproximar (Ctrl+roda)", Act::Closer);
+        ui.icon(p, rect(x, y + 5.0, 34.0, 34.0), '\u{E8A3}', false, tr!("Aproximar (Ctrl+roda)"), Act::Closer);
         x -= 36.0;
-        ui.icon(p, rect(x, y + 5.0, 34.0, 34.0), '\u{E71F}', false, "Afastar", Act::Wider);
+        ui.icon(p, rect(x, y + 5.0, 34.0, 34.0), '\u{E71F}', false, tr!("Afastar"), Act::Wider);
         if let (Some(q), true) = (self.sel.and_then(|i| self.cut.pieces.get(i)), r.w > 700.0) {
             x -= 116.0;
             let v = q.volume;
             ui.slider(p, rect(x, y + 10.0, 96.0, 24.0), v, Act::Volume);
-            ui.icon(p, rect(x - 44.0, y + 5.0, 34.0, 34.0), if v == 0.0 { '\u{E74F}' } else { '\u{E995}' }, false, "Som deste pedaço", Act::Hush);
+            ui.icon(p, rect(x - 44.0, y + 5.0, 34.0, 34.0), if v == 0.0 { '\u{E74F}' } else { '\u{E995}' }, false, tr!("Som deste pedaço"), Act::Hush);
         }
     }
     fn export(&mut self, d: &mut Desk<Self>, kind: Kind, to: PathBuf) -> Result<()> {
         if self.sources.keys().any(|p| p.as_os_str().eq_ignore_ascii_case(to.as_os_str())) {
-            d.say("Esse arquivo está sendo usado no vídeo; escolha outro nome");
+            d.say(tr!("Esse arquivo está sendo usado no vídeo; escolha outro nome"));
             return Ok(());
         }
         let w = Arc::new(Work::default());
@@ -664,16 +665,16 @@ impl Clip {
         match r {
             Ok(true) => {
                 let mb = std::fs::metadata(&to).map_or(0, |m| m.len()) as f64 / 1048576.0;
-                let size = if mb < 10.0 { format!("{mb:.1}").replace('.', ",") } else { format!("{mb:.0}") };
+                let size = if mb < 10.0 { format!("{mb:.1}").replace('.', smooth_base::lang::comma()) } else { format!("{mb:.0}") };
                 let s = format!("{}  ·  {}  ·  {size} MB", to.file_name().unwrap_or_default().to_string_lossy(), clock(self.cut.total(), false));
                 self.made = Some(to);
-                d.ask("Pronto", s, vec![Reply { text: "Assistir", tone: Tone::Accent, act: Some(Act::Watch) }, Reply { text: "Mostrar na pasta", tone: Tone::Plain, act: Some(Act::Show) }, Reply { text: "Fechar", tone: Tone::Plain, act: None }])
+                d.ask(tr!("Pronto"), s, vec![Reply { text: tr!("Assistir"), tone: Tone::Accent, act: Some(Act::Watch) }, Reply { text: tr!("Mostrar na pasta"), tone: Tone::Plain, act: Some(Act::Show) }, Reply { text: tr!("Fechar"), tone: Tone::Plain, act: None }])
             }
             Ok(false) => {
-                d.say("Parou; nada foi gravado");
+                d.say(tr!("Parou; nada foi gravado"));
                 Ok(())
             }
-            Err(e) => d.ask("Não deu para exportar", format!("O Windows respondeu: {}", if e.message().is_empty() { "erro sem explicação".into() } else { e.message() }), vec![Reply { text: "Entendi", tone: Tone::Plain, act: None }]),
+            Err(e) => d.ask(tr!("Não deu para exportar"), tr!("O Windows respondeu: {}", if e.message().is_empty() { tr!("erro sem explicação").into() } else { e.message() }), vec![Reply { text: tr!("Entendi"), tone: Tone::Plain, act: None }]),
         }
     }
     /// Põe em segundos do arquivo a ponta que o ponteiro segura.
@@ -757,7 +758,7 @@ impl Program for Clip {
             let _ = self.player.Pause();
             return true;
         }
-        let _ = d.ask("Parar de exportar?", "O vídeo ainda não ficou pronto. O seu trabalho fica guardado.", vec![Reply { text: "Continuar", tone: Tone::Accent, act: None }, Reply { text: "Parar e sair", tone: Tone::Red, act: Some(Act::LeaveYes) }]);
+        let _ = d.ask(tr!("Parar de exportar?"), tr!("O vídeo ainda não ficou pronto. O seu trabalho fica guardado."), vec![Reply { text: tr!("Continuar"), tone: Tone::Accent, act: None }, Reply { text: tr!("Parar e sair"), tone: Tone::Red, act: Some(Act::LeaveYes) }]);
         false
     }
     fn placed(&mut self, d: &mut Desk<Self>, fresh: bool) -> Result<()> {
@@ -776,24 +777,24 @@ impl Program for Clip {
         if self.cut.pieces.is_empty() {
             let y = h / 2.0 - 110.0;
             if self.opening > 0 {
-                return p.text("Abrindo…", rect(0.0, y + 70.0, w, 28.0), style(16.0, 600, pal.dim, Align::Center));
+                return p.text(tr!("Abrindo…"), rect(0.0, y + 70.0, w, 28.0), style(16.0, 600, pal.dim, Align::Center));
             }
             p.icon('\u{E8B2}', rect(0.0, y, w, 60.0), 42.0, pal.faint);
-            p.text("Escolha um vídeo", rect(0.0, y + 70.0, w, 28.0), style(17.0, 600, pal.text, Align::Center));
-            p.text("Ou solte aqui vídeos, fotos e uma música. Os originais nunca mudam.", rect(PAD, y + 98.0, w - PAD * 2.0, 22.0), style(13.0, 450, pal.dim, Align::Center));
+            p.text(tr!("Escolha um vídeo"), rect(0.0, y + 70.0, w, 28.0), style(17.0, 600, pal.text, Align::Center));
+            p.text(tr!("Ou solte aqui vídeos, fotos e uma música. Os originais nunca mudam."), rect(PAD, y + 98.0, w - PAD * 2.0, 22.0), style(13.0, 450, pal.dim, Align::Center));
             let two = self.old.is_some();
-            ui.button(p, rect(w / 2.0 - if two { 185.0 } else { 80.0 }, y + 140.0, if two { 180.0 } else { 160.0 }, 40.0), "Escolher vídeos", Tone::Accent, Act::Add);
+            ui.button(p, rect(w / 2.0 - if two { 185.0 } else { 80.0 }, y + 140.0, if two { 180.0 } else { 160.0 }, 40.0), tr!("Escolher vídeos"), Tone::Accent, Act::Add);
             if two {
-                ui.button(p, rect(w / 2.0 + 5.0, y + 140.0, 180.0, 40.0), "Continuar o último", Tone::Plain, Act::Again);
+                ui.button(p, rect(w / 2.0 + 5.0, y + 140.0, 180.0, 40.0), tr!("Continuar o último"), Tone::Plain, Act::Again);
             }
             return;
         }
         let x = ui.bar.right() - 100.0;
         if self.work.is_none() {
-            ui.button(p, rect(x, 11.0, 100.0, 34.0), "Exportar", Tone::Accent, Act::Export);
+            ui.button(p, rect(x, 11.0, 100.0, 34.0), tr!("Exportar"), Tone::Accent, Act::Export);
         }
-        ui.icon(p, rect(x - 42.0, 11.0, 34.0, 34.0), '\u{E710}', false, "Pôr mais vídeos ou fotos (Ctrl+O)", Act::Add);
-        ui.icon(p, rect(x - 78.0, 11.0, 34.0, 34.0), '\u{E8A5}', false, "Começar outro (Ctrl+N)", Act::New);
+        ui.icon(p, rect(x - 42.0, 11.0, 34.0, 34.0), '\u{E710}', false, tr!("Pôr mais vídeos ou fotos (Ctrl+O)"), Act::Add);
+        ui.icon(p, rect(x - 78.0, 11.0, 34.0, 34.0), '\u{E8A5}', false, tr!("Começar outro (Ctrl+N)"), Act::New);
         self.draw_tools(p, ui);
         self.draw_line(p, ui);
     }
@@ -803,7 +804,7 @@ impl Program for Clip {
             Act::Add | Act::Song => {
                 let list = |v: &[&str]| v.iter().map(|e| format!("*.{e}")).collect::<Vec<_>>().join(";");
                 let film = [&VIDEO[..], &PHOTO[..]].concat();
-                let (names, all) = if a == Act::Song { ("Músicas", list(&SOUND)) } else { ("Vídeos e fotos", list(&film)) };
+                let (names, all) = if a == Act::Song { (tr!("Músicas"), list(&SOUND)) } else { (tr!("Vídeos e fotos"), list(&film)) };
                 d.modal(move |h| pick::open(h, &[(names, &all)]), |s, d, v| {
                     s.add(d, v);
                     Ok(())
@@ -823,7 +824,7 @@ impl Program for Clip {
             }
             Act::New => {
                 if !self.cut.pieces.is_empty() {
-                    return d.ask("Começar outro vídeo?", "O corte de agora sai da janela. Os arquivos continuam onde estão.", vec![Reply { text: "Começar outro", tone: Tone::Accent, act: Some(Act::NewYes) }, Reply { text: "Cancelar", tone: Tone::Plain, act: None }]);
+                    return d.ask(tr!("Começar outro vídeo?"), tr!("O corte de agora sai da janela. Os arquivos continuam onde estão."), vec![Reply { text: tr!("Começar outro"), tone: Tone::Accent, act: Some(Act::NewYes) }, Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None }]);
                 }
             }
             Act::NewYes => {
@@ -839,7 +840,7 @@ impl Program for Clip {
                 let n = self.cut.pieces.len();
                 self.change(d, |c| c.split(t))?;
                 if self.cut.pieces.len() == n {
-                    d.say("Aqui já é a ponta de um pedaço");
+                    d.say(tr!("Aqui já é a ponta de um pedaço"));
                 } else {
                     self.sel = self.cut.at(t).map(|x| x.0);
                 }
@@ -865,7 +866,7 @@ impl Program for Clip {
             }
             Act::Delete => {
                 let Some(n) = self.sel.or_else(|| self.cut.at(self.t).filter(|_| self.cut.pieces.len() == 1).map(|x| x.0)) else {
-                    d.say("Clique no pedaço que quer tirar");
+                    d.say(tr!("Clique no pedaço que quer tirar"));
                     return Ok(());
                 };
                 self.t = self.t.min(self.cut.start(n));
@@ -896,19 +897,19 @@ impl Program for Clip {
             }
             Act::Export => {
                 let v = [
-                    i('\u{E8B2}', "Do tamanho original", "", true, Act::Save(Kind::Same)),
-                    i('\u{E7F4}', "Full HD (1080p)", "", true, Act::Save(Kind::High)),
-                    i('\u{E7F4}', "HD (720p)", "", true, Act::Save(Kind::Medium)),
-                    i('\u{E8EA}', "Leve, para mandar no celular", "", true, Act::Save(Kind::Small)),
+                    i('\u{E8B2}', tr!("Do tamanho original"), "", true, Act::Save(Kind::Same)),
+                    i('\u{E7F4}', tr!("Full HD (1080p)"), "", true, Act::Save(Kind::High)),
+                    i('\u{E7F4}', tr!("HD (720p)"), "", true, Act::Save(Kind::Medium)),
+                    i('\u{E8EA}', tr!("Leve, para mandar no celular"), "", true, Act::Save(Kind::Small)),
                     Row::Line,
-                    i('\u{E8D6}', "Só o som (M4A)", "", true, Act::Save(Kind::Sound)),
+                    i('\u{E8D6}', tr!("Só o som (M4A)"), "", true, Act::Save(Kind::Sound)),
                 ];
                 return d.menu((d.size.0 - 420.0, 50.0), &v);
             }
             Act::Save(kind) => {
                 let _ = self.player.Pause();
-                let (ext, types) = if kind == Kind::Sound { ("m4a", ("Som", "*.m4a")) } else { ("mp4", ("Vídeo", "*.mp4")) };
-                let n = format!("{} editado.{ext}", self.cut.pieces.first().map_or(String::new(), |p| name(&p.path)));
+                let (ext, types) = if kind == Kind::Sound { ("m4a", (tr!("Som"), "*.m4a")) } else { ("mp4", (tr!("Vídeo"), "*.mp4")) };
+                let n = tr!("{} editado.{}", self.cut.pieces.first().map_or(String::new(), |p| name(&p.path)), ext);
                 d.modal(
                     move |h| match std::env::var_os("SMOOTH_CLIP_SAIDA") {
                         Some(p) if cfg!(debug_assertions) => Some(PathBuf::from(p).join(n)),
@@ -1085,7 +1086,7 @@ impl Program for Clip {
                         }
                         Msg::Failed if !self.cut.pieces.is_empty() => {
                             self.ready = false;
-                            d.say("O Windows não conseguiu mostrar este vídeo");
+                            d.say(tr!("O Windows não conseguiu mostrar este vídeo"));
                         }
                         Msg::Sought => {
                             self.seeking = false;
@@ -1133,14 +1134,14 @@ impl Program for Clip {
                 d.menu(
                     at,
                     &[
-                        i('\u{E8C6}', "Cortar aqui", "S", Act::Cut),
-                        i('\u{E892}', "Tirar o que vem antes", "I", Act::Head),
-                        i('\u{E893}', "Tirar o que vem depois", "O", Act::Tail),
+                        i('\u{E8C6}', tr!("Cortar aqui"), "S", Act::Cut),
+                        i('\u{E892}', tr!("Tirar o que vem antes"), "I", Act::Head),
+                        i('\u{E893}', tr!("Tirar o que vem depois"), "O", Act::Tail),
                         Row::Line,
-                        i('\u{E8C8}', "Repetir este pedaço", "Ctrl+D", Act::Double),
-                        i(if quiet { '\u{E995}' } else { '\u{E74F}' }, if quiet { "Com som" } else { "Sem som" }, "M", Act::Hush),
+                        i('\u{E8C8}', tr!("Repetir este pedaço"), "Ctrl+D", Act::Double),
+                        i(if quiet { '\u{E995}' } else { '\u{E74F}' }, if quiet { tr!("Com som") } else { tr!("Sem som") }, "M", Act::Hush),
                         Row::Line,
-                        i('\u{E74D}', "Tirar o pedaço", "Del", Act::Delete),
+                        i('\u{E74D}', tr!("Tirar o pedaço"), "Del", Act::Delete),
                     ],
                 )
             }

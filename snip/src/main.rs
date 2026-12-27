@@ -6,6 +6,7 @@ mod ocr;
 mod over;
 mod rec;
 
+use smooth_base::tr;
 use over::{Look, Picked};
 use rec::{Film, Target, Want};
 use smooth_base::ink::{Stroke, Tool};
@@ -196,7 +197,7 @@ impl Snip {
             Ok(s) => s,
             Err(e) => {
                 win::show(d.hwnd);
-                d.say(format!("O Windows não deixou ler a tela: {}", e.message()));
+                d.say(tr!("O Windows não deixou ler a tela: {}", e.message()));
                 return Ok(());
             }
         };
@@ -220,14 +221,14 @@ impl Snip {
                 win::show(d.hwnd);
                 if let Some(c) = color {
                     let _ = ops::put_text(d.hwnd, &c);
-                    d.say(format!("Cor {c} copiada"));
+                    d.say(tr!("Cor {} copiada", c));
                 }
                 if let Some(i) = img {
                     app.film = None;
                     app.undo.clear();
                     app.redo.clear();
                     let ok = i.copy(d.hwnd).is_ok();
-                    d.say(if ok { "Já está copiada; é só colar" } else { "Capturada, mas outro programa segura a área de transferência" });
+                    d.say(if ok { tr!("Já está copiada; é só colar") } else { tr!("Capturada, mas outro programa segura a área de transferência") });
                     app.set(d, i)?;
                 }
                 app.label(d);
@@ -265,7 +266,7 @@ impl Snip {
                         app.now = None;
                         app.undo.clear();
                         app.redo.clear();
-                        d.say(f.note.clone().unwrap_or("Vídeo guardado".into()));
+                        d.say(f.note.clone().unwrap_or(tr!("Vídeo guardado").into()));
                         let still = f.still.as_ref().map(|i| i.bitmap());
                         app.film = Some((f, still));
                         app.place(d, true)?;
@@ -307,7 +308,7 @@ impl Snip {
         p.icon('\u{E768}', rect(v.cx() - 28.0, v.cy() - 30.0, 60.0, 60.0), 24.0, Color::WHITE);
         let name = f.path.file_name().unwrap_or_default().to_string_lossy();
         p.text(&name, rect(PAD, v.bottom() + 6.0, w - PAD * 2.0, 20.0), style(12.5, 500, pal.dim, Align::Center));
-        let all = [("Assistir", 116.0, Tone::Accent, Act::Watch), ("Mostrar na pasta", 148.0, Tone::Plain, Act::Reveal), ("Copiar", 92.0, Tone::Plain, Act::CopyFilm), ("Apagar", 92.0, Tone::Plain, Act::Throw)];
+        let all = [(tr!("Assistir"), 116.0, Tone::Accent, Act::Watch), (tr!("Mostrar na pasta"), 148.0, Tone::Plain, Act::Reveal), (tr!("Copiar"), 92.0, Tone::Plain, Act::CopyFilm), (tr!("Apagar"), 92.0, Tone::Plain, Act::Throw)];
         let mut x = (w - all.iter().map(|b| b.1).sum::<f32>() - 24.0) / 2.0;
         for (t, bw, tone, a) in all {
             ui.button(p, rect(x, h - FOOT + 12.0, bw, 40.0), t, tone, a);
@@ -356,10 +357,10 @@ fn film_name() -> PathBuf {
     let dir = if cfg!(debug_assertions) {
         shell::folder(Snip::ABOUT.folder).unwrap_or_default().join("videos")
     } else {
-        unsafe { SHGetKnownFolderPath(&FOLDERID_Videos, KF_FLAG_DEFAULT, None).ok().and_then(|p| p.to_string().ok()) }.map(PathBuf::from).unwrap_or_default().join("Gravações de tela")
+        unsafe { SHGetKnownFolderPath(&FOLDERID_Videos, KF_FLAG_DEFAULT, None).ok().and_then(|p| p.to_string().ok()) }.map(PathBuf::from).unwrap_or_default().join(tr!("Gravações de tela"))
     };
     let t = unsafe { GetLocalTime() };
-    ops::free(&dir, &format!("Gravação {}-{:02}-{:02} {:02}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond), ".mp4")
+    ops::free(&dir, &tr!("Gravação {}-{}-{} {}-{}-{}", t.wYear, format_args!("{:02}", t.wMonth), format_args!("{:02}", t.wDay), format_args!("{:02}", t.wHour), format_args!("{:02}", t.wMinute), format_args!("{:02}", t.wSecond)), ".mp4")
 }
 /// Uma tela de mentira: os testes nunca olham a tela de quem está usando o computador.
 fn fake(d: &Desk<Snip>) -> Result<grab::Shot> {
@@ -434,22 +435,22 @@ impl Program for Snip {
         let some = self.now.is_some();
         let mut x = ui.bar.right() - 34.0;
         if some {
-            for (g, tip, a) in [('\u{E74E}', "Salvar (Ctrl+S)", Act::Save), ('\u{E8C8}', "Copiar (Ctrl+C)", Act::Copy), ('\u{E8D2}', "Copiar o texto da imagem (Ctrl+T)", Act::Text)] {
+            for (g, tip, a) in [('\u{E74E}', tr!("Salvar (Ctrl+S)"), Act::Save), ('\u{E8C8}', tr!("Copiar (Ctrl+C)"), Act::Copy), ('\u{E8D2}', tr!("Copiar o texto da imagem (Ctrl+T)"), Act::Text)] {
                 ui.icon(p, rect(x, 11.0, 34.0, 34.0), g, false, tip, a);
                 x -= 36.0;
             }
         }
-        ui.icon(p, rect(x, 11.0, 34.0, 34.0), '\u{E8E5}', false, "Abrir uma imagem (Ctrl+O)", Act::Open);
+        ui.icon(p, rect(x, 11.0, 34.0, 34.0), '\u{E8E5}', false, tr!("Abrir uma imagem (Ctrl+O)"), Act::Open);
         x -= 36.0;
-        ui.icon(p, rect(x, 11.0, 34.0, 34.0), '\u{E916}', self.wait > 0, "Esperar antes de capturar", Act::Wait);
+        ui.icon(p, rect(x, 11.0, 34.0, 34.0), '\u{E916}', self.wait > 0, tr!("Esperar antes de capturar"), Act::Wait);
         x -= 36.0;
-        ui.icon(p, rect(x, 11.0, 34.0, 34.0), '\u{E713}', false, "Opções do vídeo", Act::Options);
+        ui.icon(p, rect(x, 11.0, 34.0, 34.0), '\u{E713}', false, tr!("Opções do vídeo"), Act::Options);
         x -= 36.0;
         if some || self.film.is_some() {
             let bw = 116.0;
             x -= 36.0;
-            ui.icon(p, rect(x + 36.0, 11.0, 34.0, 34.0), '\u{E714}', false, "Gravar vídeo (Ctrl+G)", Act::Film);
-            ui.button(p, rect(x - bw + 30.0, 11.0, bw, 34.0), "Nova captura", Tone::Accent, Act::New);
+            ui.icon(p, rect(x + 36.0, 11.0, 34.0, 34.0), '\u{E714}', false, tr!("Gravar vídeo (Ctrl+G)"), Act::Film);
+            ui.button(p, rect(x - bw + 30.0, 11.0, bw, 34.0), tr!("Nova captura"), Tone::Accent, Act::New);
         }
         let v = stage(ui.size);
         if let Some((f, still)) = self.film.as_ref().filter(|_| !some) {
@@ -458,10 +459,10 @@ impl Program for Snip {
         if !some {
             let y = v.cy() - 90.0;
             p.icon('\u{E7A8}', rect(0.0, y, w, 60.0), 42.0, pal.faint);
-            ui.button(p, rect(w / 2.0 - 166.0, y + 84.0, 160.0, 44.0), "Nova captura", Tone::Accent, Act::New);
-            ui.button(p, rect(w / 2.0 + 6.0, y + 84.0, 160.0, 44.0), "Gravar vídeo", Tone::Plain, Act::Film);
-            p.text("Arraste uma área, clique numa janela ou pegue a tela inteira", rect(PAD, y + 140.0, w - PAD * 2.0, 22.0), style(13.0, 450, pal.dim, Align::Center));
-            p.text("Também dá para colar (Ctrl+V) ou soltar uma imagem aqui", rect(PAD, y + 162.0, w - PAD * 2.0, 22.0), style(13.0, 450, pal.dim, Align::Center));
+            ui.button(p, rect(w / 2.0 - 166.0, y + 84.0, 160.0, 44.0), tr!("Nova captura"), Tone::Accent, Act::New);
+            ui.button(p, rect(w / 2.0 + 6.0, y + 84.0, 160.0, 44.0), tr!("Gravar vídeo"), Tone::Plain, Act::Film);
+            p.text(tr!("Arraste uma área, clique numa janela ou pegue a tela inteira"), rect(PAD, y + 140.0, w - PAD * 2.0, 22.0), style(13.0, 450, pal.dim, Align::Center));
+            p.text(tr!("Também dá para colar (Ctrl+V) ou soltar uma imagem aqui"), rect(PAD, y + 162.0, w - PAD * 2.0, 22.0), style(13.0, 450, pal.dim, Align::Center));
             return;
         }
         let (r, _) = self.at;
@@ -476,14 +477,14 @@ impl Program for Snip {
         let mut x = b.x + 8.0;
         let y = b.y + 7.0;
         for (g, tip, t) in [
-            ('\u{E76D}', "Caneta", With::Ink(Tool::Pen)),
-            ('\u{E7E6}', "Marca-texto", With::Ink(Tool::Marker)),
-            ('\0', "Seta", With::Ink(Tool::Arrow)),
-            ('\u{F16B}', "Linha", With::Ink(Tool::Line)),
-            ('\0', "Retângulo", With::Ink(Tool::Box)),
-            ('\0', "Círculo", With::Ink(Tool::Oval)),
-            ('\u{E8B9}', "Esconder em quadradinhos", With::Hide),
-            ('\u{E7A8}', "Recortar", With::Crop),
+            ('\u{E76D}', tr!("Caneta"), With::Ink(Tool::Pen)),
+            ('\u{E7E6}', tr!("Marca-texto"), With::Ink(Tool::Marker)),
+            ('\0', tr!("Seta"), With::Ink(Tool::Arrow)),
+            ('\u{F16B}', tr!("Linha"), With::Ink(Tool::Line)),
+            ('\0', tr!("Retângulo"), With::Ink(Tool::Box)),
+            ('\0', tr!("Círculo"), With::Ink(Tool::Oval)),
+            ('\u{E8B9}', tr!("Esconder em quadradinhos"), With::Hide),
+            ('\u{E7A8}', tr!("Recortar"), With::Crop),
         ] {
             let r = rect(x, y, 34.0, 34.0);
             let on = self.with == t;
@@ -542,7 +543,7 @@ impl Program for Snip {
         }
         line(p, x);
         x += 18.0;
-        for (g, tip, a, on) in [('\u{E7A7}', "Desfazer (Ctrl+Z)", Act::Undo, !self.undo.is_empty()), ('\u{E7A6}', "Refazer (Ctrl+Y)", Act::Redo, !self.redo.is_empty())] {
+        for (g, tip, a, on) in [('\u{E7A7}', tr!("Desfazer (Ctrl+Z)"), Act::Undo, !self.undo.is_empty()), ('\u{E7A6}', tr!("Refazer (Ctrl+Y)"), Act::Redo, !self.redo.is_empty())] {
             let r = rect(x, y, 34.0, 34.0);
             if on { ui.icon(p, r, g, false, tip, a) } else { p.icon(g, r, 14.0, pal.faint) }
             x += 36.0;
@@ -563,7 +564,7 @@ impl Program for Snip {
                 Ok(())
             }
             Act::Wait => {
-                let v: Vec<_> = [(0, "Capturar na hora"), (3, "Esperar 3 segundos"), (5, "Esperar 5 segundos"), (10, "Esperar 10 segundos")]
+                let v: Vec<_> = [(0, tr!("Capturar na hora")), (3, tr!("Esperar 3 segundos")), (5, tr!("Esperar 5 segundos")), (10, tr!("Esperar 10 segundos"))]
                     .into_iter()
                     .map(|(n, text)| Row::Item(Item { icon: if n == self.wait { '\u{E73E}' } else { ' ' }, text, keys: "", on: true, red: false, act: Act::SetWait(n) }))
                     .collect();
@@ -574,7 +575,7 @@ impl Program for Snip {
                 Ok(())
             }
             Act::Open => {
-                d.modal(|h| pick::open(h, &[("Imagens", "*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.tif;*.tiff;*.ico")]), |app, d, all| app.load(d, all));
+                d.modal(|h| pick::open(h, &[(tr!("Imagens"), "*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.webp;*.tif;*.tiff;*.ico")]), |app, d, all| app.load(d, all));
                 Ok(())
             }
             Act::Paste => {
@@ -583,25 +584,25 @@ impl Program for Snip {
                         self.step();
                         self.set(d, i)?;
                     }
-                    None => d.say("Não há imagem copiada"),
+                    None => d.say(tr!("Não há imagem copiada")),
                 }
                 self.label(d);
                 Ok(())
             }
             Act::Copy => {
                 if let Some(i) = self.whole(d) {
-                    d.say(if i.copy(d.hwnd).is_ok() { "Copiada" } else { "Outro programa está usando a área de transferência" });
+                    d.say(if i.copy(d.hwnd).is_ok() { tr!("Copiada") } else { tr!("Outro programa está usando a área de transferência") });
                 }
                 Ok(())
             }
             Act::Save => {
                 let Some(i) = self.whole(d) else { return Ok(()) };
                 let t = unsafe { GetLocalTime() };
-                let name = format!("Captura {}-{:02}-{:02} {:02}-{:02}-{:02}.png", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+                let name = tr!("Captura {}-{}-{} {}-{}-{}.png", t.wYear, format_args!("{:02}", t.wMonth), format_args!("{:02}", t.wDay), format_args!("{:02}", t.wHour), format_args!("{:02}", t.wMinute), format_args!("{:02}", t.wSecond));
                 d.modal(move |h| pick::save(h, &TYPES, "png", &name), move |_, d, p| {
                     if let Some(p) = p {
                         d.say(match i.save(&p) {
-                            Ok(()) => "Salva".to_string(),
+                            Ok(()) => tr!("Salva").to_string(),
                             Err(e) => e,
                         });
                     }
@@ -621,7 +622,7 @@ impl Program for Snip {
                     bell();
                 });
                 self.read = Some(rx);
-                d.say("Lendo o texto…");
+                d.say(tr!("Lendo o texto…"));
                 Ok(())
             }
             Act::Tool(t) => {
@@ -653,7 +654,7 @@ impl Program for Snip {
             Act::Page => Ok(()),
             Act::Options => {
                 let on = |b: bool| if b { '\u{E73E}' } else { ' ' };
-                let v = [("Som do computador", self.computer, Act::Computer), ("Microfone", self.mic, Act::Mic), ("60 quadros por segundo", self.fps == 60, Act::Fps)];
+                let v = [(tr!("Som do computador"), self.computer, Act::Computer), (tr!("Microfone"), self.mic, Act::Mic), (tr!("60 quadros por segundo"), self.fps == 60, Act::Fps)];
                 let v: Vec<_> = v.into_iter().map(|(text, b, act)| Row::Item(Item { icon: on(b), text, keys: "", on: true, red: false, act })).collect();
                 d.menu(d.mouse.map_or((d.size.0 - 200.0, BAR), |m| (m.0 - 40.0, BAR - 4.0)), &v)
             }
@@ -671,17 +672,17 @@ impl Program for Snip {
                 match a {
                     Act::Watch => ops::open_in("Play", &path),
                     Act::Reveal => ops::reveal(&path),
-                    Act::CopyFilm => d.say(if ops::put(&[path], false).is_ok() { "Copiado; é só colar numa pasta ou numa conversa" } else { "Outro programa está usando a área de transferência" }),
+                    Act::CopyFilm => d.say(if ops::put(&[path], false).is_ok() { tr!("Copiado; é só colar numa pasta ou numa conversa") } else { tr!("Outro programa está usando a área de transferência") }),
                     Act::Throw => {
-                        let r = vec![Reply { text: "Apagar", tone: Tone::Red, act: Some(Act::Thrown) }, Reply { text: "Cancelar", tone: Tone::Plain, act: None }];
-                        return d.ask("Apagar este vídeo?", "Ele vai para a Lixeira.", r);
+                        let r = vec![Reply { text: tr!("Apagar"), tone: Tone::Red, act: Some(Act::Thrown) }, Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None }];
+                        return d.ask(tr!("Apagar este vídeo?"), tr!("Ele vai para a Lixeira."), r);
                     }
                     Act::Thrown => match ops::run(&ops::Op::Recycle(vec![path]), d.hwnd.0 as isize, true) {
                         Ok(true) => {
                             self.film = None;
-                            d.say("Foi para a Lixeira");
+                            d.say(tr!("Foi para a Lixeira"));
                         }
-                        _ => d.say("Não consegui apagar; ele pode estar aberto em outro programa"),
+                        _ => d.say(tr!("Não consegui apagar; ele pode estar aberto em outro programa")),
                     },
                     _ => self.film = None,
                 }
@@ -759,11 +760,11 @@ impl Program for Snip {
                 if let Some(r) = self.read.as_ref().and_then(|r| r.try_recv().ok()) {
                     self.read = None;
                     match r {
-                        Ok(s) if s.trim().is_empty() => d.say("Não achei texto nesta imagem"),
+                        Ok(s) if s.trim().is_empty() => d.say(tr!("Não achei texto nesta imagem")),
                         Ok(s) => {
                             let n = s.split_whitespace().count();
                             let ok = ops::put_text(d.hwnd, &s.replace('\n', "\r\n")).is_ok();
-                            d.say(if ok { format!("Texto copiado: {n} {}", if n == 1 { "palavra" } else { "palavras" }) } else { "Outro programa está usando a área de transferência".into() });
+                            d.say(if ok { tr!("Texto copiado: {} {}", n, if n == 1 { tr!("palavra") } else { tr!("palavras") }) } else { tr!("Outro programa está usando a área de transferência").into() });
                         }
                         Err(e) => d.say(e),
                     }

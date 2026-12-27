@@ -129,7 +129,7 @@ pub fn clock(t: f64, fine: bool) -> String {
     let c = (t.max(0.0) * 100.0).round() as u64;
     let (s, c) = (c / 100, c % 100);
     let m = if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) };
-    if fine { format!("{m},{c:02}") } else { m }
+    if fine { format!("{m}{}{c:02}", smooth_base::lang::comma()) } else { m }
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 //! O que há nas pastas. Só leitura: nada aqui cria, muda ou apaga arquivo; isso é com `ops`.
+use crate::tr;
 use std::cmp::Ordering;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::MetadataExt;
@@ -54,8 +55,8 @@ impl Entry {
     }
     pub fn kind(&self) -> String {
         match (self.dir, self.ext()) {
-            (true, _) => "Pasta".into(),
-            (_, e) if e.is_empty() => "Arquivo".into(),
+            (true, _) => tr!("Pasta").into(),
+            (_, e) if e.is_empty() => tr!("Arquivo").into(),
             (_, e) => e.to_uppercase(),
         }
     }
@@ -270,7 +271,7 @@ pub fn size(n: u64) -> String {
         i += 1;
     }
     let s = if i == 0 || v >= 100.0 { format!("{v:.0}") } else { format!("{v:.1}") };
-    format!("{} {}", s.trim_end_matches(".0").replace('.', ","), U[i])
+    format!("{} {}", s.trim_end_matches(".0").replace('.', crate::lang::comma()), U[i])
 }
 
 fn local(t: u64) -> Option<SYSTEMTIME> {
@@ -293,11 +294,11 @@ pub fn when(t: u64) -> String {
     let same = |t: u64| local(t).is_some_and(|n| (n.wYear, n.wMonth, n.wDay) == (d.wYear, d.wMonth, d.wDay));
     let at = format!("{:02}:{:02}", d.wHour, d.wMinute);
     if same(now) {
-        format!("Hoje {at}")
+        tr!("Hoje {}", at)
     } else if same(now.saturating_sub(DAY)) {
-        format!("Ontem {at}")
+        tr!("Ontem {}", at)
     } else {
-        format!("{:02}/{:02}/{} {at}", d.wDay, d.wMonth, d.wYear)
+        tr!("{}/{}/{} {}", format_args!("{:02}", d.wDay), format_args!("{:02}", d.wMonth), d.wYear, at)
     }
 }
 
@@ -324,13 +325,13 @@ pub fn places() -> Vec<Place> {
         path.is_dir().then(|| Place { name: name.into(), path, icon })
     };
     [
-        one("Início", &FOLDERID_Profile, '\u{E80F}'),
-        one("Área de Trabalho", &FOLDERID_Desktop, '\u{E7F4}'),
-        one("Downloads", &FOLDERID_Downloads, '\u{E896}'),
-        one("Documentos", &FOLDERID_Documents, '\u{E8A5}'),
-        one("Imagens", &FOLDERID_Pictures, '\u{E8B9}'),
-        one("Músicas", &FOLDERID_Music, '\u{E8D6}'),
-        one("Vídeos", &FOLDERID_Videos, '\u{E8B2}'),
+        one(tr!("Início"), &FOLDERID_Profile, '\u{E80F}'),
+        one(tr!("Área de Trabalho"), &FOLDERID_Desktop, '\u{E7F4}'),
+        one(tr!("Downloads"), &FOLDERID_Downloads, '\u{E896}'),
+        one(tr!("Documentos"), &FOLDERID_Documents, '\u{E8A5}'),
+        one(tr!("Imagens"), &FOLDERID_Pictures, '\u{E8B9}'),
+        one(tr!("Músicas"), &FOLDERID_Music, '\u{E8D6}'),
+        one(tr!("Vídeos"), &FOLDERID_Videos, '\u{E8B2}'),
     ]
     .into_iter()
     .flatten()
@@ -347,10 +348,10 @@ pub fn drives() -> Vec<Drive> {
         let h = HSTRING::from(&root);
         let kind = unsafe { GetDriveTypeW(&h) };
         let (icon, plain) = match kind {
-            2 => ('\u{E88E}', "Removível"),
-            4 => ('\u{E968}', "Rede"),
-            5 => ('\u{E958}', "Disco óptico"),
-            _ => ('\u{EDA2}', "Disco local"),
+            2 => ('\u{E88E}', tr!("Removível")),
+            4 => ('\u{E968}', tr!("Rede")),
+            5 => ('\u{E958}', tr!("Disco óptico")),
+            _ => ('\u{EDA2}', tr!("Disco local")),
         };
         let mut label = [0u16; 64];
         let named = unsafe { GetVolumeInformationW(&h, Some(&mut label), None, None, None, None) }.is_ok();

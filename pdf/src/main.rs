@@ -7,6 +7,7 @@ mod sheet;
 mod text;
 mod work;
 
+use smooth_base::tr;
 use mark::How;
 use smooth_base::field::{Did, Field};
 use smooth_base::menu::{Item, Row};
@@ -367,10 +368,10 @@ impl Reader {
     }
     fn unsaved(&mut self, d: &mut Desk<Self>, then: Then) -> Result<()> {
         self.then = then;
-        d.ask(format!("Salvar as marcas em {}?", name(&self.path)), "O que você marcou ainda não está no arquivo.", vec![
-            Reply { text: "Salvar", tone: Tone::Accent, act: Some(Act::Leave) },
-            Reply { text: "Não salvar", tone: Tone::Plain, act: Some(Act::Drop) },
-            Reply { text: "Cancelar", tone: Tone::Plain, act: None },
+        d.ask(tr!("Salvar as marcas em {}?", name(&self.path)), tr!("O que você marcou ainda não está no arquivo."), vec![
+            Reply { text: tr!("Salvar"), tone: Tone::Accent, act: Some(Act::Leave) },
+            Reply { text: tr!("Não salvar"), tone: Tone::Plain, act: Some(Act::Drop) },
+            Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None },
         ])
     }
     fn after(&mut self, d: &mut Desk<Self>) {
@@ -385,7 +386,7 @@ impl Reader {
     }
     fn label(&self, d: &mut Desk<Self>) {
         let n = self.sizes.len();
-        d.sub = format!("{} · {}{}", if n == 1 { "1 página".into() } else { format!("{n} páginas") }, files::size(self.bytes as u64), if self.dirty { " · falta salvar" } else { "" });
+        d.sub = format!("{} · {}{}", if n == 1 { tr!("1 página").into() } else { tr!("{} páginas", n) }, files::size(self.bytes as u64), if self.dirty { tr!(" · falta salvar") } else { "" });
         d.paint();
     }
     fn hunt(&mut self, d: &mut Desk<Self>) {
@@ -464,7 +465,7 @@ impl Reader {
     fn ink(&mut self, d: &mut Desk<Self>, how: How, color: [f32; 3]) {
         let Some((a, b)) = self.span() else { return };
         if !self.open {
-            return d.say("Este arquivo não aceita marcas");
+            return d.say(tr!("Este arquivo não aceita marcas"));
         }
         for i in a.0..=b.0 {
             if let (Some(t), Some((x, y))) = (self.texts.get(&i), self.part(i)) {
@@ -531,7 +532,7 @@ impl Reader {
                         self.path = p;
                         self.dirty = false;
                         self.remember();
-                        d.say("Salvo");
+                        d.say(tr!("Salvo"));
                         self.after(d);
                     }
                     Err(e) => {
@@ -545,7 +546,7 @@ impl Reader {
                     }
                 }
                 Tell::Printed(r) => d.say(match r {
-                    Ok(()) => "Foi para a impressora".to_string(),
+                    Ok(()) => tr!("Foi para a impressora").to_string(),
                     Err(e) => e,
                 }),
             }
@@ -577,14 +578,14 @@ impl Reader {
         let tall = 150.0 + if n > 0.0 { 40.0 + n * 58.0 } else { 0.0 };
         let y = (BAR + (h - BAR - tall) / 2.0).max(BAR + 6.0);
         p.icon('\u{EA90}', rect(0.0, y, w, 46.0), 38.0, pal.accent);
-        p.text("Solte um PDF aqui", rect(0.0, y + 54.0, w, 26.0), style(17.0, 650, pal.text, Align::Center));
-        ui.button(p, rect(w / 2.0 - 75.0, y + 92.0, 150.0, 36.0), "Escolher arquivo", Tone::Accent, Act::Open);
+        p.text(tr!("Solte um PDF aqui"), rect(0.0, y + 54.0, w, 26.0), style(17.0, 650, pal.text, Align::Center));
+        ui.button(p, rect(w / 2.0 - 75.0, y + 92.0, 150.0, 36.0), tr!("Escolher arquivo"), Tone::Accent, Act::Open);
         if self.recents.is_empty() {
             return;
         }
         let wide = (w - 60.0).min(560.0);
         let x = (w - wide) / 2.0;
-        p.text("Continuar lendo", rect(x + 4.0, y + 150.0, wide, 22.0), style(13.0, 600, pal.dim, Align::Left));
+        p.text(tr!("Continuar lendo"), rect(x + 4.0, y + 150.0, wide, 22.0), style(13.0, 600, pal.dim, Align::Left));
         for (i, r) in self.recents.iter().enumerate() {
             let c = rect(x, y + 180.0 + i as f32 * 58.0, wide, 52.0);
             if c.bottom() > h - 8.0 {
@@ -594,9 +595,9 @@ impl Reader {
             p.icon('\u{EA90}', rect(c.x + 12.0, c.y, 26.0, c.h), 18.0, pal.accent);
             p.text(&name(&r.path), rect(c.x + 50.0, c.y + 7.0, c.w - 180.0, 20.0), style(13.5, 600, pal.text, Align::Left));
             p.text(&r.path.parent().map(name).unwrap_or_default(), rect(c.x + 50.0, c.y + 27.0, c.w - 180.0, 17.0), style(11.5, 400, pal.dim, Align::Left));
-            p.text(&format!("{} de {}", r.page + 1, r.of), rect(c.right() - 126.0, c.y, 78.0, c.h), style(12.0, 500, pal.dim, Align::Right));
+            p.text(&tr!("{} de {}", r.page + 1, r.of), rect(c.right() - 126.0, c.y, 78.0, c.h), style(12.0, 500, pal.dim, Align::Right));
             ui.round(c, 14.0, Act::Recent(i));
-            ui.icon(p, rect(c.right() - 42.0, c.y + 10.0, 32.0, 32.0), '\u{E711}', false, "Tirar da lista", Act::Forget(i));
+            ui.icon(p, rect(c.right() - 42.0, c.y + 10.0, 32.0, 32.0), '\u{E711}', false, tr!("Tirar da lista"), Act::Forget(i));
         }
     }
     fn draw_side(&self, p: &mut Painter, ui: &mut Ui<Act>) {
@@ -631,63 +632,63 @@ impl Reader {
         let (pal, (w, h)) = (ui.pal, ui.size);
         let y = h - FOOT + 8.0;
         let x = if self.side { SIDE } else { PAD };
-        ui.icon(p, rect(x, y, 32.0, 32.0), '\u{E70E}', false, "Página anterior", Act::Step(false));
-        ui.icon(p, rect(x + 34.0, y, 32.0, 32.0), '\u{E70D}', false, "Próxima página", Act::Step(true));
+        ui.icon(p, rect(x, y, 32.0, 32.0), '\u{E70E}', false, tr!("Página anterior"), Act::Step(false));
+        ui.icon(p, rect(x + 34.0, y, 32.0, 32.0), '\u{E70D}', false, tr!("Próxima página"), Act::Step(true));
         ui.field(p, rect(x + 72.0, y, 52.0, 32.0), '\0', "", &self.number, self.focus == Focus::Number, Act::Number);
-        p.text(&format!("de {}", self.sizes.len()), rect(x + 132.0, y, 70.0, 32.0), style(12.5, 500, pal.dim, Align::Left));
+        p.text(&tr!("de {}", self.sizes.len()), rect(x + 132.0, y, 70.0, 32.0), style(12.5, 500, pal.dim, Align::Left));
         let mut x = w - PAD;
         let mut put = |ui: &mut Ui<Act>, glyph, on, tip, a| {
             x -= 34.0;
             ui.icon(p, rect(x, y, 32.0, 32.0), glyph, on, tip, a);
         };
-        put(ui, '\u{E749}', false, "Imprimir", Act::Print);
-        put(ui, '\u{E708}', self.night, "Papel escuro", Act::Night);
-        put(ui, '\u{E7AD}', false, "Virar as páginas", Act::Spin);
-        put(ui, if self.fit == Fit::Width { '\u{E9A6}' } else { '\u{E740}' }, false, if self.fit == Fit::Width { "Ver a página inteira" } else { "Ajustar à largura" }, Act::Fit);
+        put(ui, '\u{E749}', false, tr!("Imprimir"), Act::Print);
+        put(ui, '\u{E708}', self.night, tr!("Papel escuro"), Act::Night);
+        put(ui, '\u{E7AD}', false, tr!("Virar as páginas"), Act::Spin);
+        put(ui, if self.fit == Fit::Width { '\u{E9A6}' } else { '\u{E740}' }, false, if self.fit == Fit::Width { tr!("Ver a página inteira") } else { tr!("Ajustar à largura") }, Act::Fit);
         x -= 10.0;
         let mut put = |ui: &mut Ui<Act>, glyph, tip, a| {
             x -= 34.0;
             ui.icon(p, rect(x, y, 32.0, 32.0), glyph, false, tip, a);
             x
         };
-        let r = put(ui, '\u{E710}', "Aumentar", Act::Zoom(true));
+        let r = put(ui, '\u{E710}', tr!("Aumentar"), Act::Zoom(true));
         x -= 52.0;
         let mid = rect(r - 52.0, y, 50.0, 32.0);
         p.text(&format!("{:.0}%", self.zoom * 100.0), mid, style(12.5, 550, pal.text, Align::Center));
-        ui.push_tip(mid, Act::Real, "Tamanho real");
+        ui.push_tip(mid, Act::Real, tr!("Tamanho real"));
         x -= 34.0;
-        ui.icon(p, rect(x, y, 32.0, 32.0), '\u{E738}', false, "Diminuir", Act::Zoom(false));
+        ui.icon(p, rect(x, y, 32.0, 32.0), '\u{E738}', false, tr!("Diminuir"), Act::Zoom(false));
     }
     fn draw_bar(&self, p: &mut Painter, ui: &mut Ui<Act>) {
         let pal = ui.pal;
         let b = ui.bar;
         let mut x = b.right() - 6.0;
         x -= 34.0;
-        ui.icon(p, rect(x, b.y + 1.0, 32.0, 32.0), '\u{E712}', false, "Mais opções", Act::More);
+        ui.icon(p, rect(x, b.y + 1.0, 32.0, 32.0), '\u{E712}', false, tr!("Mais opções"), Act::More);
         if self.dirty {
             x -= 78.0;
-            ui.button(p, rect(x, b.y + 1.0, 72.0, 32.0), "Salvar", Tone::Accent, Act::Save);
+            ui.button(p, rect(x, b.y + 1.0, 72.0, 32.0), tr!("Salvar"), Tone::Accent, Act::Save);
         }
         x -= 36.0;
-        ui.icon(p, rect(x, b.y + 1.0, 32.0, 32.0), '\u{E8A9}', self.side, "Páginas", Act::Side);
+        ui.icon(p, rect(x, b.y + 1.0, 32.0, 32.0), '\u{E8A9}', self.side, tr!("Páginas"), Act::Side);
         if !self.find {
             x -= 34.0;
-            return ui.icon(p, rect(x, b.y + 1.0, 32.0, 32.0), '\u{E721}', false, "Procurar", Act::Find);
+            return ui.icon(p, rect(x, b.y + 1.0, 32.0, 32.0), '\u{E721}', false, tr!("Procurar"), Act::Find);
         }
         // À direita do campo ficam a conta e as setas.
         let end = rect(x - 170.0, b.y + 2.0, 164.0, 30.0);
         let wide = (end.x - b.x - 4.0).min(260.0);
         let r = rect(end.x - wide, b.y, wide, 34.0);
-        ui.field(p, r, '\u{E721}', "Procurar", &self.query, self.focus == Focus::Find, Act::Find);
+        ui.field(p, r, '\u{E721}', tr!("Procurar"), &self.query, self.focus == Focus::Find, Act::Find);
         let (n, all) = (self.hits.len(), self.read >= self.sizes.len());
         let s = match self.hit {
             _ if self.query.is_empty() => String::new(),
-            Some(i) => format!("{} de {n}{}", i + 1, if all { "" } else { "…" }),
-            None if all => "Nada".into(),
+            Some(i) => tr!("{} de {}{}", i + 1, n, if all { "" } else { "…" }),
+            None if all => tr!("Nada").into(),
             None => format!("{}%", self.read * 100 / self.sizes.len().max(1)),
         };
         p.text(&s, rect(end.x, end.y, 78.0, end.h), style(12.0, 500, pal.dim, Align::Right));
-        for (i, (g, t, a)) in [('\u{E70E}', "Anterior", Act::Before), ('\u{E70D}', "Próxima", Act::Next), ('\u{E711}', "Fechar", Act::Clear)].into_iter().enumerate() {
+        for (i, (g, t, a)) in [('\u{E70E}', tr!("Anterior"), Act::Before), ('\u{E70D}', tr!("Próxima"), Act::Next), ('\u{E711}', tr!("Fechar"), Act::Clear)].into_iter().enumerate() {
             if a == Act::Clear || n > 0 {
                 ui.icon(p, rect(end.right() - 84.0 + i as f32 * 28.0, end.y + 1.0, 28.0, 28.0), g, false, t, a);
             }
@@ -713,16 +714,16 @@ impl Reader {
             for (i, (col, tip)) in INKS.iter().enumerate() {
                 let r = rect(x, c.y + 6.0, 32.0, 32.0);
                 p.circle(r.cx(), r.cy(), 9.5, rgb(*col));
-                ui.push_tip(r, Act::Ink(i), tip);
+                ui.push_tip(r, Act::Ink(i), smooth_base::lang::t(tip));
                 x += 34.0;
             }
             x += 2.0;
-            for (g, tip, a) in [('\u{E8DC}', "Sublinhar", Act::Line(false)), ('\u{EDE0}', "Riscar", Act::Line(true))] {
+            for (g, tip, a) in [('\u{E8DC}', tr!("Sublinhar"), Act::Line(false)), ('\u{EDE0}', tr!("Riscar"), Act::Line(true))] {
                 ui.icon(p, rect(x, c.y + 6.0, 34.0, 32.0), g, false, tip, a);
                 x += 36.0;
             }
         }
-        ui.icon(p, rect(x, c.y + 6.0, 34.0, 32.0), '\u{E8C8}', false, "Copiar", Act::Copy);
+        ui.icon(p, rect(x, c.y + 6.0, 34.0, 32.0), '\u{E8C8}', false, tr!("Copiar"), Act::Copy);
     }
 }
 
@@ -806,18 +807,18 @@ impl Program for Reader {
         let mid = BAR + (h - BAR) * 0.4;
         match &self.state {
             State::Empty => self.start(p, ui),
-            State::Loading => p.text("Abrindo…", rect(0.0, mid, w, 24.0), style(14.0, 500, pal.dim, Align::Center)),
+            State::Loading => p.text(tr!("Abrindo…"), rect(0.0, mid, w, 24.0), style(14.0, 500, pal.dim, Align::Center)),
             State::Failed(s) => {
                 p.icon('\u{E783}', rect(0.0, mid - 60.0, w, 40.0), 30.0, pal.warn);
                 p.text(s, rect(20.0, mid - 10.0, w - 40.0, 24.0), style(14.5, 600, pal.text, Align::Center));
-                ui.button(p, rect(w / 2.0 - 75.0, mid + 30.0, 150.0, 36.0), "Escolher outro", Tone::Plain, Act::Open);
+                ui.button(p, rect(w / 2.0 - 75.0, mid + 30.0, 150.0, 36.0), tr!("Escolher outro"), Tone::Plain, Act::Open);
             }
             State::Locked(wrong) => {
                 p.icon('\u{E72E}', rect(0.0, mid - 90.0, w, 40.0), 30.0, pal.accent);
-                p.text(if *wrong { "Não é esta a senha" } else { "Este PDF pede senha" }, rect(20.0, mid - 42.0, w - 40.0, 24.0), style(15.0, 650, pal.text, Align::Center));
+                p.text(if *wrong { tr!("Não é esta a senha") } else { tr!("Este PDF pede senha") }, rect(20.0, mid - 42.0, w - 40.0, 24.0), style(15.0, 650, pal.text, Align::Center));
                 let dots = Field::new(&"•".repeat(self.key.string().chars().count()));
-                ui.field(p, rect(w / 2.0 - 150.0, mid, 210.0, 36.0), '\0', "Senha", &dots, self.focus == Focus::Key, Act::Key);
-                ui.button(p, rect(w / 2.0 + 68.0, mid, 82.0, 36.0), "Abrir", Tone::Accent, Act::Unlock);
+                ui.field(p, rect(w / 2.0 - 150.0, mid, 210.0, 36.0), '\0', tr!("Senha"), &dots, self.focus == Focus::Key, Act::Key);
+                ui.button(p, rect(w / 2.0 + 68.0, mid, 82.0, 36.0), tr!("Abrir"), Tone::Accent, Act::Unlock);
             }
             State::Ready => {
                 if self.side {
@@ -883,7 +884,7 @@ impl Program for Reader {
                 if (at.0 - self.from.0).hypot(at.1 - self.from.1) < 4.0 && self.span().is_none() {
                     self.sel = None;
                     if let Some((i, id)) = self.marked(d, at).filter(|_| self.open) {
-                        d.menu(at, &[Row::Item(Item { icon: '\u{E75C}', text: "Tirar a marca", keys: "", on: false, red: false, act: Act::Unmark(i, id) })])?;
+                        d.menu(at, &[Row::Item(Item { icon: '\u{E75C}', text: tr!("Tirar a marca"), keys: "", on: false, red: false, act: Act::Unmark(i, id) })])?;
                     }
                 }
             }
@@ -975,7 +976,7 @@ impl Program for Reader {
                 d.modal(move |h| print::ask(h, n), |r, d, j| {
                     if let (Some(j), Some((data, key))) = (j, r.work.data()) {
                         let (back, bell, spin, name) = (r.work.back.clone(), d.bell(), r.spin, name(&r.path));
-                        d.say("Imprimindo…");
+                        d.say(tr!("Imprimindo…"));
                         std::thread::spawn(move || {
                             let _ = back.send(Tell::Printed(print::run(j, data, &key, spin, &name)));
                             bell();
@@ -986,20 +987,20 @@ impl Program for Reader {
             }
             Act::More => {
                 let i = |icon, text, keys, act| Row::Item(Item { icon, text, keys, on: false, red: false, act });
-                let mut v = vec![i('\u{E8E5}', "Abrir", "Ctrl+O", Act::Open), i('\u{E74E}', "Salvar", "Ctrl+S", Act::Save), i('\u{E792}', "Salvar como", "Ctrl+Shift+S", Act::SaveAs), Row::Line];
+                let mut v = vec![i('\u{E8E5}', tr!("Abrir"), "Ctrl+O", Act::Open), i('\u{E74E}', tr!("Salvar"), "Ctrl+S", Act::Save), i('\u{E792}', tr!("Salvar como"), "Ctrl+Shift+S", Act::SaveAs), Row::Line];
                 if self.undo {
-                    v.push(i('\u{E7A7}', "Desfazer", "Ctrl+Z", Act::Undo));
+                    v.push(i('\u{E7A7}', tr!("Desfazer"), "Ctrl+Z", Act::Undo));
                 }
                 if self.redo {
-                    v.push(i('\u{E7A6}', "Refazer", "Ctrl+Y", Act::Redo));
+                    v.push(i('\u{E7A6}', tr!("Refazer"), "Ctrl+Y", Act::Redo));
                 }
                 if self.undo || self.redo {
                     v.push(Row::Line);
                 }
-                v.extend([i('\u{E749}', "Imprimir", "Ctrl+P", Act::Print), i('\u{E838}', "Mostrar na pasta", "", Act::Reveal), i('\u{E946}', "Propriedades", "", Act::Properties)]);
+                v.extend([i('\u{E749}', tr!("Imprimir"), "Ctrl+P", Act::Print), i('\u{E838}', tr!("Mostrar na pasta"), "", Act::Reveal), i('\u{E946}', tr!("Propriedades"), "", Act::Properties)]);
                 d.menu((d.size.0 - 160.0, BAR), &v)?;
             }
-            Act::Save if !self.dirty => d.say("Nada mudou para salvar"),
+            Act::Save if !self.dirty => d.say(tr!("Nada mudou para salvar")),
             Act::Save => self.work.ask(Ask::Save(None)),
             Act::SaveAs => {
                 let name = name(&self.path);
@@ -1019,7 +1020,7 @@ impl Program for Reader {
             Act::Copy => {
                 let s = self.chosen();
                 if !s.is_empty() {
-                    d.say(if ops::put_text(d.hwnd, &s).is_ok() { "Copiado" } else { "Não foi possível copiar" });
+                    d.say(if ops::put_text(d.hwnd, &s).is_ok() { tr!("Copiado") } else { tr!("Não foi possível copiar") });
                 }
             }
             Act::All => {
@@ -1091,15 +1092,15 @@ impl Program for Reader {
                 let i = |icon, text, keys, act| Row::Item(Item { icon, text, keys, on: false, red: false, act });
                 let mut v = vec![];
                 if self.span().is_some() {
-                    v.push(i('\u{E8C8}', "Copiar", "Ctrl+C", Act::Copy));
+                    v.push(i('\u{E8C8}', tr!("Copiar"), "Ctrl+C", Act::Copy));
                     if self.open {
-                        v.push(i('\u{E7E6}', "Marcar", "H", Act::Ink(0)));
+                        v.push(i('\u{E7E6}', tr!("Marcar"), "H", Act::Ink(0)));
                     }
                 }
                 if let Some((p, id)) = self.marked(d, at).filter(|_| self.open) {
-                    v.push(i('\u{E75C}', "Tirar a marca", "", Act::Unmark(p, id)));
+                    v.push(i('\u{E75C}', tr!("Tirar a marca"), "", Act::Unmark(p, id)));
                 }
-                v.extend([i('\u{E8B3}', "Selecionar a página", "Ctrl+A", Act::All), i('\u{E721}', "Procurar", "Ctrl+F", Act::Find)]);
+                v.extend([i('\u{E8B3}', tr!("Selecionar a página"), "Ctrl+A", Act::All), i('\u{E721}', tr!("Procurar"), "Ctrl+F", Act::Find)]);
                 d.menu(at, &v)?;
             }
             Ev::Wheel(n, x, y) if self.ready() => {
@@ -1119,7 +1120,7 @@ impl Program for Reader {
                 if let Some(p) = win::dropped().into_iter().find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"))) {
                     self.turn_to(d, p)?;
                 } else {
-                    d.say("Só abro arquivos PDF");
+                    d.say(tr!("Só abro arquivos PDF"));
                 }
             }
             Ev::Char(c) => {

@@ -1,5 +1,6 @@
 //! Grava a tela, ou uma janela, num MP4. As imagens ficam na placa de vídeo do começo ao fim; o
 //! som do computador e o do microfone são somados aqui.
+use smooth_base::tr;
 use smooth_base::pic::Image;
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -95,7 +96,7 @@ impl Recorder {
                 let _ = MFStartup(MF_VERSION, MFSTARTUP_LITE);
             }
             if let Some(d) = w.to.parent() {
-                std::fs::create_dir_all(d).map_err(|e| format!("Não consegui criar a pasta dos vídeos: {e}"))?;
+                std::fs::create_dir_all(d).map_err(|e| tr!("Não consegui criar a pasta dos vídeos: {}", e))?;
             }
             // Primeiro com a placa de vídeo codificando; se ela não quiser, o processador.
             let r = film(&w, &s, true).or_else(|e| if e.1 { Err(e) } else { film(&w, &s, false) });
@@ -121,15 +122,15 @@ impl Recorder {
     }
     pub fn end(mut self) -> Ending {
         self.stop();
-        self.thread.take().map_or(Err("A gravação já tinha terminado".into()), |t| t.join().unwrap_or(Err("A gravação parou no meio".into())))
+        self.thread.take().map_or(Err(tr!("A gravação já tinha terminado").into()), |t| t.join().unwrap_or(Err(tr!("A gravação parou no meio").into())))
     }
 }
 fn why(e: Error) -> String {
     match e.code().0 as u32 {
-        0x80070070 => "O disco está cheio".into(),
-        0x80070005 => "O Windows não deixou gravar a tela ou criar o arquivo".into(),
-        0xC00D5212 => "Este Windows não tem o codificador de vídeo H.264 (falta o Media Feature Pack)".into(),
-        _ => format!("Não foi possível gravar: {}", e.message()),
+        0x80070070 => tr!("O disco está cheio").into(),
+        0x80070005 => tr!("O Windows não deixou gravar a tela ou criar o arquivo").into(),
+        0xC00D5212 => tr!("Este Windows não tem o codificador de vídeo H.264 (falta o Media Feature Pack)").into(),
+        _ => tr!("Não foi possível gravar: {}", e.message()),
     }
 }
 
@@ -355,7 +356,7 @@ fn film(want: &Want, sh: &Arc<Shared>, hard: bool) -> std::result::Result<Film, 
         while last.is_none() {
             last = pool.TryGetNextFrame().ok();
             if begun.elapsed().as_secs() >= 4 {
-                return Err(early(Error::new(E_FAIL, "a tela não mandou nenhuma imagem")));
+                return Err(early(Error::new(E_FAIL, tr!("a tela não mandou nenhuma imagem"))));
             }
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -384,7 +385,7 @@ fn film(want: &Want, sh: &Arc<Shared>, hard: bool) -> std::result::Result<Film, 
                 if asked.elapsed().as_millis() > 300 {
                     asked = Instant::now();
                     if !IsWindow(Some(HWND(h as _))).as_bool() {
-                        *sh.note.lock().unwrap() = Some("A janela foi fechada, e a gravação terminou ali".into());
+                        *sh.note.lock().unwrap() = Some(tr!("A janela foi fechada, e a gravação terminou ali").into());
                         break;
                     }
                 }
@@ -442,7 +443,7 @@ fn film(want: &Want, sh: &Arc<Shared>, hard: bool) -> std::result::Result<Film, 
                 *sh.clock.0.lock().unwrap() = Default::default();
                 return Err((e, false));
             }
-            (Some(e), Ok(())) => *sh.note.lock().unwrap() = Some(format!("A gravação parou antes da hora: {}", e.message())),
+            (Some(e), Ok(())) => *sh.note.lock().unwrap() = Some(tr!("A gravação parou antes da hora: {}", e.message())),
             (_, Err(e)) => return Err((e, true)),
             _ => {}
         }
@@ -522,7 +523,7 @@ fn listen(w: &IMFSinkWriter, stream: u32, sh: &Shared, want: &Want) {
             if on && !fake {
                 match Ear::new(mic) {
                     Ok(e) => ears.push(e),
-                    Err(_) => *sh.note.lock().unwrap() = Some(if mic { "Gravei sem o microfone: não achei um ligado, ou o Windows não deixou usar" } else { "Gravei sem o som do computador" }.into()),
+                    Err(_) => *sh.note.lock().unwrap() = Some(if mic { tr!("Gravei sem o microfone: não achei um ligado, ou o Windows não deixou usar") } else { tr!("Gravei sem o som do computador") }.into()),
                 }
             }
         }

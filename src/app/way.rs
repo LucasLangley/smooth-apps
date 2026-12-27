@@ -1,4 +1,5 @@
 //! O caminho da pasta escrito à mão, no lugar dos pedaços clicáveis.
+use smooth_base::tr;
 use super::*;
 
 /// O que a pessoa escreveu, como um caminho inteiro. `here` é a pasta de onde se parte.
@@ -83,7 +84,7 @@ impl App {
             launch(p);
             return Ok(());
         }
-        self.say("Não encontrei esse caminho");
+        self.say(tr!("Não encontrei esse caminho"));
         Ok(())
     }
     /// Completa com a primeira pasta que começa como o que foi escrito.

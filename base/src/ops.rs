@@ -1,6 +1,7 @@
 //! O que mexe nos arquivos. Tudo passa pelo mecanismo do próprio Windows (`IFileOperation`):
 //! é ele que pergunta quando há conflito, mostra o progresso, pede permissão e manda para a
 //! Lixeira. Aqui não existe apagar de vez.
+use crate::tr;
 use crate::undo::{Step, Trace};
 use std::path::{Path, PathBuf};
 use windows::core::*;
@@ -150,7 +151,7 @@ pub fn free(dir: &Path, stem: &str, ext: &str) -> PathBuf {
 /// "Nova pasta", ou "Nova pasta (2)" e assim por diante.
 pub fn new_folder(dir: &Path) -> std::io::Result<PathBuf> {
     for n in 1.. {
-        let p = dir.join(numbered("Nova pasta", "", n));
+        let p = dir.join(numbered(tr!("Nova pasta"), "", n));
         match std::fs::create_dir(&p) {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
             r => return r.map(|_| p),

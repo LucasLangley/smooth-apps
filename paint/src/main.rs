@@ -2,6 +2,7 @@
 //! Smooth Paint: desenhar, escrever, recortar e retocar imagens.
 mod board;
 
+use smooth_base::tr;
 use board::Board;
 use smooth_base::field::Field;
 use smooth_base::ink::{Stroke, Tool};
@@ -432,7 +433,7 @@ impl Paint {
         Ok(())
     }
     fn label(&self, d: &mut Desk<Self>) {
-        d.title = self.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or("Sem nome".into());
+        d.title = self.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or(tr!("Sem nome").into());
         if self.dirty() {
             d.title.push_str("  •");
         }
@@ -458,15 +459,15 @@ impl Paint {
         if !self.dirty() {
             return self.act(d, Act::Lose);
         }
-        let name = self.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or("Sem nome".into());
-        d.ask("Salvar o que você fez?", format!("\"{name}\" tem mudanças que ainda não foram salvas."), vec![Reply { text: "Salvar", tone: Tone::Accent, act: Some(Act::SaveThen) }, Reply { text: "Não salvar", tone: Tone::Plain, act: Some(Act::Lose) }, Reply { text: "Cancelar", tone: Tone::Plain, act: None }])
+        let name = self.path.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or(tr!("Sem nome").into());
+        d.ask(tr!("Salvar o que você fez?"), tr!("\"{}\" tem mudanças que ainda não foram salvas.", name), vec![Reply { text: tr!("Salvar"), tone: Tone::Accent, act: Some(Act::SaveThen) }, Reply { text: tr!("Não salvar"), tone: Tone::Plain, act: Some(Act::Lose) }, Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None }])
     }
     fn write(&mut self, d: &mut Desk<Self>, p: PathBuf) -> bool {
         match self.board.img.save(&p) {
             Ok(()) => {
                 self.board.mark();
                 self.path = Some(p);
-                d.say("Salvo");
+                d.say(tr!("Salvo"));
                 self.label(d);
                 true
             }
@@ -486,7 +487,7 @@ impl Paint {
             }
             return Ok(());
         }
-        let name = self.path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().into_owned()).unwrap_or("Sem nome".into());
+        let name = self.path.as_ref().and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().into_owned()).unwrap_or(tr!("Sem nome").into());
         d.modal(move |h| pick::save(h, &TYPES, "png", &format!("{name}.png")), move |app, d, p| {
             if p.is_some_and(|p| app.write(d, p)) && then { app.act(d, Act::Lose) } else { Ok(()) }
         });
@@ -584,12 +585,12 @@ impl Program for Paint {
         let (undo, redo) = self.board.can();
         let mut x = ui.bar.right() - 34.0;
         for (g, tip, a, on) in [
-            ('\u{E712}', "Girar, espelhar e tamanho", Act::More, true),
-            ('\u{E74E}', "Salvar (Ctrl+S)", Act::Save, true),
-            ('\u{E8E5}', "Abrir (Ctrl+O)", Act::Open, true),
-            ('\u{E7C3}', "Folha nova (Ctrl+N)", Act::New, true),
-            ('\u{E7A6}', "Refazer (Ctrl+Y)", Act::Redo, redo),
-            ('\u{E7A7}', "Desfazer (Ctrl+Z)", Act::Undo, undo || self.dirty()),
+            ('\u{E712}', tr!("Girar, espelhar e tamanho"), Act::More, true),
+            ('\u{E74E}', tr!("Salvar (Ctrl+S)"), Act::Save, true),
+            ('\u{E8E5}', tr!("Abrir (Ctrl+O)"), Act::Open, true),
+            ('\u{E7C3}', tr!("Folha nova (Ctrl+N)"), Act::New, true),
+            ('\u{E7A6}', tr!("Refazer (Ctrl+Y)"), Act::Redo, redo),
+            ('\u{E7A7}', tr!("Desfazer (Ctrl+Z)"), Act::Undo, undo || self.dirty()),
         ] {
             let r = rect(x, 11.0, 34.0, 34.0);
             if on { ui.icon(p, r, g, false, tip, a) } else { p.icon(g, r, 14.0, pal.faint) }
@@ -610,7 +611,7 @@ impl Program for Paint {
                 p.fill(r, 10.0, pal.accent.alpha(0.22));
             }
             draw_kit(p, *k, r, if on { pal.accent } else { pal.text });
-            ui.push_tip(r, Act::Kit(*k), tip);
+            ui.push_tip(r, Act::Kit(*k), smooth_base::lang::t(tip));
         }
 
         // Cores, grossura e zoom.
@@ -622,7 +623,7 @@ impl Program for Paint {
         let r = rect(x, mid - 15.0, 30.0, 30.0);
         p.circle(r.cx(), r.cy(), 13.0, self.color);
         p.oval(r.center(26.0, 26.0), 1.2, pal.dim);
-        ui.push_tip(r, Act::Mix, "Outra cor");
+        ui.push_tip(r, Act::Mix, tr!("Outra cor"));
         x += 40.0;
         p.fill(rect(x - 4.0, mid - 11.0, 1.0, 22.0), 0.0, pal.line);
         x += 4.0;
@@ -645,18 +646,18 @@ impl Program for Paint {
         if matches!(self.kit, Kit::Box | Kit::Oval) {
             let r = rect(x, mid - 16.0, 64.0, 32.0);
             p.fill(r, 10.0, if self.solid { pal.accent.alpha(0.22) } else { pal.track });
-            p.text("Cheio", r, style(12.0, 600, if self.solid { pal.accent } else { pal.text }, Align::Center));
+            p.text(tr!("Cheio"), r, style(12.0, 600, if self.solid { pal.accent } else { pal.text }, Align::Center));
             ui.hit(r, Act::Solid);
         }
         let x = c.right() - 148.0;
-        ui.icon(p, rect(x, mid - 17.0, 34.0, 34.0), '\u{E949}', false, "Diminuir (Ctrl+−)", Act::Zoom(-1));
+        ui.icon(p, rect(x, mid - 17.0, 34.0, 34.0), '\u{E949}', false, tr!("Diminuir (Ctrl+−)"), Act::Zoom(-1));
         let r = rect(x + 36.0, mid - 15.0, 66.0, 30.0);
         p.text(&format!("{:.0}%", self.z * self.k * 100.0), r, style(12.5, 600, pal.text, Align::Center));
-        ui.push_tip(r, Act::Fit, "Caber na janela (Ctrl+0)");
-        ui.icon(p, rect(x + 104.0, mid - 17.0, 34.0, 34.0), '\u{E948}', false, "Aumentar (Ctrl+=)", Act::Zoom(1));
+        ui.push_tip(r, Act::Fit, tr!("Caber na janela (Ctrl+0)"));
+        ui.icon(p, rect(x + 104.0, mid - 17.0, 34.0, 34.0), '\u{E948}', false, tr!("Aumentar (Ctrl+=)"), Act::Zoom(1));
 
         if self.float.is_some() && self.pull.is_none() && self.panel.is_none() {
-            let all = [("Recortar", 86.0, Act::Crop), ("Copiar", 72.0, Act::Copy), ("Apagar", 74.0, Act::Erase)];
+            let all = [(tr!("Recortar"), 86.0, Act::Crop), (tr!("Copiar"), 72.0, Act::Copy), (tr!("Apagar"), 74.0, Act::Erase)];
             let b = rect(v.cx() - 128.0, v.y + 10.0, 256.0, 44.0);
             p.fill(b, 15.0, pal.solid.alpha(0.95));
             p.stroke(b, 15.0, 1.0, pal.line);
@@ -691,21 +692,21 @@ impl Program for Paint {
                         let r = rect(s.x, b.bottom() + 12.0, 130.0, 38.0);
                         p.text("#", rect(r.x, r.y, 14.0, r.h), style(14.0, 600, pal.dim, Align::Left));
                         ui.field(p, rect(r.x + 16.0, r.y, 100.0, r.h), '\0', "3B82F6", &self.hex, self.focus, Act::Hex);
-                        ui.button(p, rect(at.right() - 100.0, r.y, 86.0, 38.0), "Pronto", Tone::Accent, Act::Shut);
+                        ui.button(p, rect(at.right() - 100.0, r.y, 86.0, 38.0), tr!("Pronto"), Tone::Accent, Act::Shut);
                     }
                     Panel::Size { w, h, tall, lock } => {
-                        p.text("Tamanho da imagem", rect(at.x + 20.0, at.y + 14.0, 260.0, 26.0), style(15.0, 650, pal.text, Align::Left));
-                        ui.icon(p, rect(at.right() - 44.0, at.y + 10.0, 34.0, 34.0), '\u{E711}', false, "Fechar (Esc)", Act::Shut);
+                        p.text(tr!("Tamanho da imagem"), rect(at.x + 20.0, at.y + 14.0, 260.0, 26.0), style(15.0, 650, pal.text, Align::Left));
+                        ui.icon(p, rect(at.right() - 44.0, at.y + 10.0, 34.0, 34.0), '\u{E711}', false, tr!("Fechar (Esc)"), Act::Shut);
                         let y = at.y + 52.0;
-                        for (i, (s, f, a)) in [("Largura", w, Act::Wide), ("Altura", h, Act::Tall)].into_iter().enumerate() {
+                        for (i, (s, f, a)) in [(tr!("Largura"), w, Act::Wide), (tr!("Altura"), h, Act::Tall)].into_iter().enumerate() {
                             let x = at.x + 20.0 + i as f32 * 144.0;
                             p.text(s, rect(x, y, 120.0, 18.0), style(12.0, 500, pal.dim, Align::Left));
                             ui.field(p, rect(x, y + 20.0, 136.0, 38.0), '\0', "", f, *tall == (i == 1), a);
                         }
-                        p.text("Manter a proporção", rect(at.x + 20.0, y + 72.0, 200.0, 24.0), style(13.0, 500, pal.text, Align::Left));
+                        p.text(tr!("Manter a proporção"), rect(at.x + 20.0, y + 72.0, 200.0, 24.0), style(13.0, 500, pal.text, Align::Left));
                         ui.switch(p, at.right() - 64.0, y + 72.0, *lock, Act::Lock);
-                        ui.button(p, rect(at.x + 20.0, at.bottom() - 56.0, 136.0, 40.0), "Só a folha", Tone::Plain, Act::Sheet);
-                        ui.button(p, rect(at.x + 164.0, at.bottom() - 56.0, 136.0, 40.0), "Redimensionar", Tone::Accent, Act::Apply);
+                        ui.button(p, rect(at.x + 20.0, at.bottom() - 56.0, 136.0, 40.0), tr!("Só a folha"), Tone::Plain, Act::Sheet);
+                        ui.button(p, rect(at.x + 164.0, at.bottom() - 56.0, 136.0, 40.0), tr!("Redimensionar"), Tone::Accent, Act::Apply);
                     }
                 }
             }
@@ -890,14 +891,14 @@ impl Paint {
             Act::More => {
                 let i = |icon, text, keys, act| Row::Item(Item { icon, text, keys, on: true, red: false, act });
                 let v = [
-                    i('\u{E7AD}', "Girar para a direita", "Ctrl+R", Act::Turn(true)),
-                    i('\u{E7A7}', "Girar para a esquerda", "", Act::Turn(false)),
-                    i('\u{E8AB}', "Espelhar de lado", "", Act::Flip(true)),
-                    i('\u{E8CB}', "Virar de cabeça para baixo", "", Act::Flip(false)),
-                    i('\u{E740}', "Mudar o tamanho", "Ctrl+E", Act::Resize),
-                    i('\u{E8B3}', "Escolher tudo", "Ctrl+A", Act::All),
-                    i('\u{E77F}', "Colar", "Ctrl+V", Act::Paste),
-                    i('\u{E792}', "Salvar como", "Ctrl+Shift+S", Act::SaveAs),
+                    i('\u{E7AD}', tr!("Girar para a direita"), "Ctrl+R", Act::Turn(true)),
+                    i('\u{E7A7}', tr!("Girar para a esquerda"), "", Act::Turn(false)),
+                    i('\u{E8AB}', tr!("Espelhar de lado"), "", Act::Flip(true)),
+                    i('\u{E8CB}', tr!("Virar de cabeça para baixo"), "", Act::Flip(false)),
+                    i('\u{E740}', tr!("Mudar o tamanho"), "Ctrl+E", Act::Resize),
+                    i('\u{E8B3}', tr!("Escolher tudo"), "Ctrl+A", Act::All),
+                    i('\u{E77F}', tr!("Colar"), "Ctrl+V", Act::Paste),
+                    i('\u{E792}', tr!("Salvar como"), "Ctrl+Shift+S", Act::SaveAs),
                 ];
                 return d.menu((d.size.0 - 380.0, BAR - 4.0), &v);
             }
@@ -929,11 +930,11 @@ impl Paint {
                 let Some(Panel::Size { w, h, .. }) = &self.panel else { return Ok(()) };
                 let n = |f: &Field| f.string().parse::<u32>().ok().filter(|n| (1..=MOST).contains(n));
                 let (Some(w), Some(h)) = (n(w), n(h)) else {
-                    d.say(format!("Use números de 1 a {MOST}"));
+                    d.say(tr!("Use números de 1 a {}", MOST));
                     return Ok(());
                 };
                 if w as u64 * h as u64 > 120_000_000 {
-                    d.say("Essa imagem ficaria grande demais para a memória");
+                    d.say(tr!("Essa imagem ficaria grande demais para a memória"));
                     return Ok(());
                 }
                 self.panel = None;
@@ -963,14 +964,14 @@ impl Paint {
             }
             Act::Copy | Act::Cut => {
                 let i = self.taken().unwrap_or_else(|| self.board.img.clone());
-                d.say(if i.copy(d.hwnd).is_ok() { "Copiado" } else { "Outro programa está usando a área de transferência" });
+                d.say(if i.copy(d.hwnd).is_ok() { tr!("Copiado") } else { tr!("Outro programa está usando a área de transferência") });
                 if a == Act::Cut && self.float.is_some() {
                     return self.act(d, Act::Erase);
                 }
             }
             Act::Paste => match Image::paste() {
                 Some(i) => return self.paste(d, i),
-                None => d.say("Não há imagem copiada"),
+                None => d.say(tr!("Não há imagem copiada")),
             },
             Act::Erase => {
                 self.lift(d)?;

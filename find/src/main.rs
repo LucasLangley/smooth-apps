@@ -3,6 +3,7 @@
 mod index;
 mod live;
 
+use smooth_base::tr;
 use index::{Answer, Found, Kind, MOST};
 use live::Live;
 use smooth_base::art::{self, Key, Studio};
@@ -96,7 +97,7 @@ fn whereabouts(p: &Path, home: &Path) -> String {
         v.join(" › ")
     };
     match d.strip_prefix(home) {
-        Ok(r) if !home.as_os_str().is_empty() => if r.as_os_str().is_empty() { "Pasta do usuário".into() } else { v(home.components().filter(|c| !matches!(c, Component::RootDir)).count()) },
+        Ok(r) if !home.as_os_str().is_empty() => if r.as_os_str().is_empty() { tr!("Pasta do usuário").into() } else { v(home.components().filter(|c| !matches!(c, Component::RootDir)).count()) },
         _ => v(0),
     }
 }
@@ -193,11 +194,11 @@ impl Finder {
     fn status(&self, d: &mut Desk<Self>) {
         let n = thousands(self.live.len());
         d.sub = if !self.live.ready.load(Ordering::Relaxed) {
-            format!("Lendo os discos pela primeira vez: {n} itens")
+            tr!("Lendo os discos pela primeira vez: {} itens", n)
         } else if self.live.reading.load(Ordering::Relaxed) {
-            format!("{n} itens   ·   conferindo o que mudou")
+            tr!("{} itens   ·   conferindo o que mudou", n)
         } else {
-            format!("{n} itens")
+            tr!("{} itens", n)
         };
     }
 }
@@ -246,12 +247,12 @@ impl Program for Finder {
     fn draw(&mut self, p: &mut Painter, ui: &mut Ui<Act>) {
         let (pal, (w, h)) = (ui.pal, ui.size);
         let f = rect(PAD, BAR + 4.0, w - PAD * 2.0, 44.0);
-        ui.field(p, f, '\u{E721}', "Escreva parte do nome, em qualquer ordem", &self.query, true, Act::Search);
+        ui.field(p, f, '\u{E721}', tr!("Escreva parte do nome, em qualquer ordem"), &self.query, true, Act::Search);
         if !self.query.is_empty() {
-            ui.icon(p, rect(f.right() - 38.0, f.y + 7.0, 30.0, 30.0), '\u{E711}', false, "Limpar (Esc)", Act::Clear);
+            ui.icon(p, rect(f.right() - 38.0, f.y + 7.0, 30.0, 30.0), '\u{E711}', false, tr!("Limpar (Esc)"), Act::Clear);
         }
         let mut x = PAD;
-        for (t, k) in KINDS {
+        for (t, k) in KINDS.map(|x| (smooth_base::lang::t(x.0), x.1)) {
             let tw = p.measure(t, 12.5, 550) + 26.0;
             let r = rect(x, f.bottom() + 12.0, tw, 30.0);
             let on = k == self.kind;
@@ -266,29 +267,29 @@ impl Program for Finder {
         let v = self.view(ui.size);
         if self.all.is_empty() {
             let t = if !self.answered || !self.live.ready.load(Ordering::Relaxed) && self.query.is_empty() {
-                "Lendo os nomes dos arquivos deste computador…".to_string()
+                tr!("Lendo os nomes dos arquivos deste computador…").to_string()
             } else if self.query.is_empty() {
-                "Nada mudou por aqui há pouco".into()
+                tr!("Nada mudou por aqui há pouco").into()
             } else {
-                format!("Nada com “{}”", self.query.string())
+                tr!("Nada com “{}”", self.query.string())
             };
             p.text(&t, rect(v.x, v.y, v.w, v.h * 0.8), style(14.0, 450, pal.dim, Align::Center));
         }
         let t = if self.all.is_empty() {
             String::new()
         } else if self.query.is_empty() {
-            "Mexidos há pouco".into()
+            tr!("Mexidos há pouco").into()
         } else if self.total > MOST {
-            format!("Os {MOST} que mais combinam, de {}", thousands(self.total))
+            tr!("Os {} que mais combinam, de {}", MOST, thousands(self.total))
         } else if self.total == 1 {
-            "1 resultado".into()
+            tr!("1 resultado").into()
         } else {
-            format!("{} resultados", self.total)
+            tr!("{} resultados", self.total)
         };
         let r = rect(PAD + 4.0, h - FOOT, w - PAD * 2.0 - 8.0, FOOT);
         p.text(&t, r, style(12.0, 500, pal.dim, Align::Left));
         if w > 640.0 && !self.all.is_empty() {
-            p.text("Enter abre   ·   Ctrl+Enter mostra na pasta   ·   arraste para levar", r, style(12.0, 400, pal.faint, Align::Right));
+            p.text(tr!("Enter abre   ·   Ctrl+Enter mostra na pasta   ·   arraste para levar"), r, style(12.0, 400, pal.faint, Align::Right));
         }
     }
     fn body(&mut self, size: (f32, f32)) -> Option<(Rect, f32)> {
@@ -341,7 +342,7 @@ impl Program for Finder {
                     p.text(&files::size(e.size), rect(right.x, r.y + 26.0, right.w, 18.0), style(11.5, 400, pal.faint, Align::Right));
                 }
             } else {
-                p.text("Não está mais aqui", rect(right.x, r.y, right.w, r.h), style(11.5, 400, pal.faint, Align::Right));
+                p.text(tr!("Não está mais aqui"), rect(right.x, r.y, right.w, r.h), style(11.5, 400, pal.faint, Align::Right));
             }
         }
     }
@@ -361,7 +362,7 @@ impl Program for Finder {
             _ => {
                 let Some(p) = self.chosen().map(|f| f.path.clone()) else { return Ok(()) };
                 if !ops::exists(&p) {
-                    d.say("Este item não está mais aqui");
+                    d.say(tr!("Este item não está mais aqui"));
                     return Ok(());
                 }
                 match a {
@@ -369,10 +370,10 @@ impl Program for Finder {
                     Act::Open if p.is_dir() => ops::open_in("Files", &p),
                     Act::Open => ops::open_in("", &p),
                     Act::Reveal if !cfg!(debug_assertions) => ops::reveal(&p),
-                    Act::Copy => d.say(if ops::put(&[p], false).is_ok() { "Copiado" } else { "Outro programa está usando a área de transferência" }),
+                    Act::Copy => d.say(if ops::put(&[p], false).is_ok() { tr!("Copiado") } else { tr!("Outro programa está usando a área de transferência") }),
                     Act::CopyPath => {
                         let _ = ops::put_text(d.hwnd, &p.to_string_lossy());
-                        d.say("Caminho copiado");
+                        d.say(tr!("Caminho copiado"));
                     }
                     Act::Properties => ops::properties(d.hwnd, &[p])?,
                     _ => {}
@@ -471,13 +472,13 @@ impl Finder {
                     d.paint();
                     let item = |icon, text, keys, act| Row::Item(Item { icon, text, keys, on: true, red: false, act });
                     let rows = [
-                        item('\u{E8E5}', "Abrir", "Enter", Act::Open),
-                        item('\u{E8B7}', "Mostrar na pasta", "Ctrl+Enter", Act::Reveal),
+                        item('\u{E8E5}', tr!("Abrir"), "Enter", Act::Open),
+                        item('\u{E8B7}', tr!("Mostrar na pasta"), "Ctrl+Enter", Act::Reveal),
                         Row::Line,
-                        item('\u{E8C8}', "Copiar", "Ctrl+C", Act::Copy),
-                        item('\u{E71B}', "Copiar o caminho", "Ctrl+Shift+C", Act::CopyPath),
+                        item('\u{E8C8}', tr!("Copiar"), "Ctrl+C", Act::Copy),
+                        item('\u{E71B}', tr!("Copiar o caminho"), "Ctrl+Shift+C", Act::CopyPath),
                         Row::Line,
-                        item('\u{E946}', "Propriedades", "Alt+Enter", Act::Properties),
+                        item('\u{E946}', tr!("Propriedades"), "Alt+Enter", Act::Properties),
                     ];
                     d.menu((x as f32 / d.k, y as f32 / d.k), &rows)?;
                 }

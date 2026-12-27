@@ -1,4 +1,5 @@
 //! Buscar um arquivo na internet, sempre por HTTPS. Só o atualizador usa.
+use crate::tr;
 use std::ffi::c_void;
 use windows::core::*;
 use windows::Win32::Foundation::{ERROR_FILE_TOO_LARGE, E_INVALIDARG};
@@ -39,7 +40,7 @@ pub fn fetch(url: &str, limit: usize, mut so_far: impl FnMut(usize) -> bool) -> 
         let (mut code, mut n) = (0u32, 4u32);
         WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, None, Some(&mut code as *mut _ as _), &mut n, std::ptr::null_mut())?;
         if code != 200 {
-            return Err(Error::new(HRESULT(0x8019_0000u32 as i32 | code as i32), format!("o servidor respondeu {code}")));
+            return Err(Error::new(HRESULT(0x8019_0000u32 as i32 | code as i32), tr!("o servidor respondeu {}", code)));
         }
         let (mut out, mut b) = (vec![], vec![0u8; 1 << 16]);
         loop {

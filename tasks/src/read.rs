@@ -1,4 +1,5 @@
 //! O que está rodando e quanto cada coisa usa. Tudo é só leitura e nada precisa de administrador.
+use smooth_base::tr;
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -235,11 +236,11 @@ impl Reader {
         let path = image(id.0).and_then(|p| self.letter(&p));
         let mut soon = false;
         let name = match (exe.to_lowercase().as_str(), &path) {
-            ("system", _) => "Núcleo do Windows".into(),
-            ("registry", _) => "Registro do Windows".into(),
-            ("memory compression", _) => "Memória comprimida".into(),
-            ("secure system", _) => "Sistema seguro".into(),
-            ("svchost.exe", _) => "Serviços do Windows".into(),
+            ("system", _) => tr!("Núcleo do Windows").into(),
+            ("registry", _) => tr!("Registro do Windows").into(),
+            ("memory compression", _) => tr!("Memória comprimida").into(),
+            ("secure system", _) => tr!("Sistema seguro").into(),
+            ("svchost.exe", _) => tr!("Serviços do Windows").into(),
             (_, Some(p)) if !self.names.contains_key(p) && Instant::now() > self.until => {
                 soon = true;
                 bare(exe)

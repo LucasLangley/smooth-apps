@@ -1,5 +1,6 @@
 //! As janelas de abrir e salvar: o Smooth Files, ou a do Windows quando ele não está na mesma pasta.
 //! Têm um laço só delas: chamar por `Desk::modal`.
+use crate::lang::find;
 use smooth_ask::{Kind, Request};
 use std::path::PathBuf;
 use windows::core::*;
@@ -20,14 +21,14 @@ fn path(i: IShellItem) -> Option<PathBuf> {
 fn ours(h: HWND, kind: Kind, types: &[(&str, &str)], ext: &str, name: &str) -> Option<Vec<PathBuf>> {
     let me = std::env::current_exe().ok()?;
     let key = me.file_name()?.to_string_lossy().to_lowercase();
-    let types = types.iter().map(|t| (t.0.to_string(), t.1.to_string())).collect();
+    let types = types.iter().map(|t| (find(t.0).to_string(), t.1.to_string())).collect();
     let r = Request { kind, owner: h.0 as isize, name: name.into(), ext: ext.into(), types, key, exists: true, overwrite: true, ..Default::default() };
     let a = smooth_ask::show(&smooth_ask::program(&me)?, &r, |_| true).ok()?;
     Some(a.map(|a| a.paths).unwrap_or_default())
 }
 /// `types`: nome e padrões, como `("Texto", "*.txt;*.md")`.
 fn filter<R>(types: &[(&str, &str)], f: impl FnOnce(&[COMDLG_FILTERSPEC]) -> R) -> R {
-    let s: Vec<(HSTRING, HSTRING)> = types.iter().map(|t| (t.0.into(), t.1.into())).collect();
+    let s: Vec<(HSTRING, HSTRING)> = types.iter().map(|t| (find(t.0).into(), t.1.into())).collect();
     let v: Vec<COMDLG_FILTERSPEC> = s.iter().map(|t| COMDLG_FILTERSPEC { pszName: PCWSTR(t.0.as_ptr()), pszSpec: PCWSTR(t.1.as_ptr()) }).collect();
     f(&v)
 }

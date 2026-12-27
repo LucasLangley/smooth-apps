@@ -1,4 +1,5 @@
 //! O programa: a foto na tela, a fileira de miniaturas, e o que o ponteiro e o teclado fazem.
+use smooth_base::tr;
 use crate::read::{self, Ask, Frame, Got, Px, Reader, Want};
 use crate::view::{depth, Pose, View};
 use smooth_base::art::{self, Key, Picture, Studio};
@@ -276,7 +277,7 @@ fn px(r: Rect, k: f32) -> RECT {
 pub fn choose(h: HWND) -> Option<PathBuf> {
     unsafe {
         let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_ALL).ok()?;
-        let types = [COMDLG_FILTERSPEC { pszName: w!("Fotos e imagens"), pszSpec: w!("*.jpg;*.jpeg;*.jpe;*.jfif;*.png;*.bmp;*.dib;*.gif;*.tif;*.tiff;*.ico;*.webp;*.heic;*.heif;*.avif;*.jxl") }];
+        let types = [COMDLG_FILTERSPEC { pszName: smooth_base::shell::wide(tr!("Fotos e imagens")), pszSpec: w!("*.jpg;*.jpeg;*.jpe;*.jfif;*.png;*.bmp;*.dib;*.gif;*.tif;*.tiff;*.ico;*.webp;*.heic;*.heif;*.avif;*.jxl") }];
         d.SetFileTypes(&types).ok()?;
         d.Show(Some(h)).ok()?;
         let p = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
@@ -352,10 +353,10 @@ impl App {
         let saved = memory().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
         let num = |k: &str, d: f32| saved.lines().find_map(|l| l.strip_prefix(k)?.strip_prefix('=')).and_then(|v| v.parse().ok()).unwrap_or(d);
         let size = (num("largura", 1120.0).clamp(560.0, 4000.0), num("altura", 760.0).clamp(400.0, 3000.0));
-        let hwnd = win::create(win::Kind { class: w!("SmoothPhotos"), title: w!("Fotos"), size, min: (560.0, 400.0), pump: crate::pump })?;
+        let hwnd = win::create(win::Kind { class: w!("SmoothPhotos"), title: smooth_base::shell::wide(tr!("Fotos")), size, min: (560.0, 400.0), pump: crate::pump })?;
         let gfx = Gfx::new()?;
         let theme = theme::read();
-        gfx.shared.set_locale("pt-BR");
+        gfx.shared.set_locale(smooth_base::lang::locale());
         gfx.shared.set_family(&theme.font);
         let target = unsafe { gfx.compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(hwnd, false)? };
         let root = gfx.compositor.CreateContainerVisual()?;
@@ -548,8 +549,8 @@ impl App {
     /// O que dizer no lugar da foto.
     fn message(&self) -> Option<(char, &'static str, &'static str, Act)> {
         match self.list.get(self.i) {
-            None => Some(('\u{E91B}', "Nenhuma foto aberta", "Abrir foto", Act::Open)),
-            Some(e) => matches!(self.fits.get(&e.path), Some(None)).then_some(('\u{E7BA}', "Não consegui mostrar esta imagem", "Abrir com outro programa", Act::Other)),
+            None => Some(('\u{E91B}', tr!("Nenhuma foto aberta"), tr!("Abrir foto"), Act::Open)),
+            Some(e) => matches!(self.fits.get(&e.path), Some(None)).then_some(('\u{E7BA}', tr!("Não consegui mostrar esta imagem"), tr!("Abrir com outro programa"), Act::Other)),
         }
     }
     fn arrow(&self, i: usize) -> Rect {
@@ -568,7 +569,7 @@ impl App {
             Some(e) => {
                 let mut v = vec![];
                 if self.list.len() > 1 {
-                    v.push(format!("{} de {}", self.i + 1, self.list.len()));
+                    v.push(tr!("{} de {}", self.i + 1, self.list.len()));
                 }
                 if let Some(Some(f)) = self.fits.get(&e.path) {
                     v.push(format!("{} × {}", f.size.0, f.size.1));
@@ -578,7 +579,7 @@ impl App {
                 v.retain(|s| !s.is_empty());
                 (e.name.clone(), v.join("  ·  "))
             }
-            None => ("Fotos".into(), String::new()),
+            None => (tr!("Fotos").into(), String::new()),
         };
         let about = self.note.clone().unwrap_or(about);
         let photo = self.shown.is_some();
@@ -650,7 +651,7 @@ impl App {
         win::spots(in_bar, hits.iter().find(|h| h.1 == Act::Max).map(|h| px(h.0, k)).unwrap_or_default());
         self.hits = hits;
         unsafe {
-            let t = if self.list.is_empty() { "Fotos".to_string() } else { format!("{name} - Fotos") };
+            let t = if self.list.is_empty() { tr!("Fotos").to_string() } else { tr!("{} - Fotos", name) };
             let _ = SetWindowTextW(self.hwnd, &HSTRING::from(t));
         }
         let over = self.hover.take();
@@ -662,7 +663,7 @@ impl App {
         self.ch.percent.visual.SetIsVisible(at.is_some())?;
         let (Some(r), Some(s)) = (at, &self.shown) else { return Ok(()) };
         let s = s.target().s * 100.0;
-        let text = if s < 10.0 { format!("{s:.1}%").replace('.', ",") } else { format!("{s:.0}%") };
+        let text = if s < 10.0 { format!("{s:.1}%").replace('.', smooth_base::lang::comma()) } else { format!("{s:.0}%") };
         let dim = self.theme.pal.dim;
         self.ch.percent.paint(r.w, r.h, self.k, |p| p.text(&text, p.area(), style(12.0, 550, dim, Align::Center)))?;
         self.ch.percent.visual.SetOffset(Vector3 { X: (r.x * self.k).round(), Y: (r.y * self.k).round(), Z: 0.0 })
@@ -762,14 +763,14 @@ impl App {
     fn tip(&mut self) -> Result<()> {
         let Some(h) = self.hover.and_then(|a| self.hits.iter().find(|h| h.1 == a)).filter(|h| h.0.y < BAR) else { return Ok(()) };
         let (text, keys) = match h.1 {
-            Act::Open => ("Abrir foto", "Ctrl+O"),
-            Act::Out => ("Diminuir", "−"),
-            Act::In => ("Aumentar", "+"),
-            Act::Real if self.fitted => ("Tamanho real", "1"),
-            Act::Real => ("Ver inteira", "0"),
-            Act::Turn => ("Girar só na tela", "R"),
-            Act::Full if win::is_full() => ("Sair da tela cheia", "Esc"),
-            Act::Full => ("Tela cheia", "F"),
+            Act::Open => (tr!("Abrir foto"), "Ctrl+O"),
+            Act::Out => (tr!("Diminuir"), "−"),
+            Act::In => (tr!("Aumentar"), "+"),
+            Act::Real if self.fitted => (tr!("Tamanho real"), "1"),
+            Act::Real => (tr!("Ver inteira"), "0"),
+            Act::Turn => (tr!("Girar só na tela"), "R"),
+            Act::Full if win::is_full() => (tr!("Sair da tela cheia"), "Esc"),
+            Act::Full => (tr!("Tela cheia"), "F"),
             _ => return Ok(()),
         };
         let (k, pal, r) = (self.k, self.theme.pal, h.0);
@@ -1337,7 +1338,7 @@ impl App {
                 VK_O => self.act(Act::Open),
                 VK_W => self.act(Act::Close),
                 VK_C => match self.list.get(self.i).map(|e| e.path.clone()) {
-                    Some(p) if ops::put(std::slice::from_ref(&p), false).is_ok() => self.say("Arquivo copiado"),
+                    Some(p) if ops::put(std::slice::from_ref(&p), false).is_ok() => self.say(tr!("Arquivo copiado")),
                     _ => Ok(()),
                 },
                 _ => Ok(()),

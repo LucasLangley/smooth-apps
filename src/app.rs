@@ -1,4 +1,5 @@
 //! O programa: o que está na tela, o que o ponteiro e o teclado fazem, e por onde se andou.
+use smooth_base::tr;
 use crate::art::{self, Key, Picture, Studio};
 use crate::field::{Did, Field};
 use crate::files::{self, Drive, Entry, Place, Sort};
@@ -240,7 +241,7 @@ pub fn perform(h: HWND, j: Job) {
     crate::with(|a| {
         let gave_up = r.as_ref().is_err_and(|e| e.code() == HRESULT::from_win32(ERROR_CANCELLED.0));
         if r.is_err() && !gave_up && !matches!(j, Job::Drag(_)) {
-            a.say("O Windows não conseguiu abrir isso");
+            a.say(tr!("O Windows não conseguiu abrir isso"));
         }
         a.undrag();
         a.again();
@@ -420,14 +421,14 @@ impl App {
         let num = |k: &str, d: f32| get(k).and_then(|v| v.parse().ok()).unwrap_or(d);
         let size = (num("largura", 1120.0).clamp(780.0, 4000.0), num("altura", 720.0).clamp(480.0, 3000.0));
         let size = if pick.is_some() { (1000.0, 640.0) } else { size };
-        let hwnd = win::create(win::Kind { class: w!("SmoothFiles"), title: w!("Arquivos"), size, min: (780.0, 480.0), pump: crate::pump })?;
+        let hwnd = win::create(win::Kind { class: w!("SmoothFiles"), title: smooth_base::shell::wide(tr!("Arquivos")), size, min: (780.0, 480.0), pump: crate::pump })?;
         if let Some(p) = &pick {
             choose::settle(hwnd, p.owner);
         }
         let _ = unsafe { windows::Win32::System::DataExchange::AddClipboardFormatListener(hwnd) };
         let gfx = Gfx::new()?;
         let theme = theme::read();
-        gfx.shared.set_locale("pt-BR");
+        gfx.shared.set_locale(smooth_base::lang::locale());
         gfx.shared.set_family(&theme.font);
         let target = unsafe { gfx.compositor.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(hwnd, false)? };
         let root = gfx.compositor.CreateContainerVisual()?;
@@ -702,7 +703,7 @@ impl App {
         // Sem altura para as barras de espaço, os discos ficam só com o nome.
         let tall = BAR + 4.0 + self.places.len() as f32 * 38.0 + 36.0 + self.drives.len() as f32 * 60.0 + 6.0;
         let short = tall > h;
-        let name = self.pick.as_ref().map_or("Arquivos".to_string(), |p| p.req.title.clone());
+        let name = self.pick.as_ref().map_or(tr!("Arquivos").to_string(), |p| p.req.title.clone());
         let picking = self.pick.is_some();
         let news = self.news.clone();
         self.ch.side.paint(SIDE, h, k, |p| {
@@ -727,7 +728,7 @@ impl App {
                 y += 38.0;
             }
             if !self.drives.is_empty() {
-                p.text("Discos", rect(PAD + 12.0, y + 12.0, 150.0, 18.0), style(11.5, 600, pal.faint, Align::Left));
+                p.text(tr!("Discos"), rect(PAD + 12.0, y + 12.0, 150.0, 18.0), style(11.5, 600, pal.faint, Align::Left));
                 y += 36.0;
             }
             for d in &self.drives {
@@ -737,7 +738,7 @@ impl App {
                     let b = rect(PAD + 40.0, y + 31.0, SIDE - PAD * 2.0 - 54.0, 4.0);
                     p.fill(b, 2.0, pal.track);
                     p.fill(rect(b.x, b.y, (b.w * used).max(4.0), b.h), 2.0, if used > 0.92 { pal.warn } else { pal.accent });
-                    p.text(&format!("{} livres", files::size(free)), rect(b.x, y + 37.0, b.w, 16.0), style(11.0, 400, pal.dim, Align::Left));
+                    p.text(&tr!("{} livres", files::size(free)), rect(b.x, y + 37.0, b.w, 16.0), style(11.0, 400, pal.dim, Align::Left));
                     y += 60.0;
                 } else {
                     y += 38.0;
@@ -748,7 +749,7 @@ impl App {
             if let Some(v) = news.filter(|_| !picking && y < r.y) {
                 p.fill(r, 11.0, pal.accent.alpha(0.16));
                 p.icon('\u{E896}', rect(r.x + 10.0, r.y + 8.0, 20.0, 20.0), 14.0, pal.accent);
-                p.text(&format!("Versão {v}"), rect(r.x + 40.0, r.y + 7.0, r.w - 48.0, 22.0), style(13.0, 600, pal.accent, Align::Left));
+                p.text(&tr!("Versão {}", v), rect(r.x + 40.0, r.y + 7.0, r.w - 48.0, 22.0), style(13.0, 600, pal.accent, Align::Left));
                 hit(r, Act::Update);
             }
         })?;
@@ -833,7 +834,7 @@ impl App {
             let t = rect(s.x + 34.0, s.y, s.w - 34.0 - 32.0, s.h);
             (caret_at, text_at) = (at + t.x, at + t.x);
             if self.query.is_empty() {
-                p.text("Procurar aqui", rect(t.x, t.y, t.w + 24.0, t.h), style(13.0, 400, pal.faint, Align::Left));
+                p.text(tr!("Procurar aqui"), rect(t.x, t.y, t.w + 24.0, t.h), style(13.0, 400, pal.faint, Align::Left));
             } else {
                 let (c, x) = text_field(p, &self.query, t, 400, &pal, false);
                 (caret_at, text_at) = (at + c, at + x);
@@ -884,10 +885,10 @@ impl App {
         let looking = !self.query.is_empty();
         let title = if looking { format!("“{}”", self.query.string()) } else { self.title(&self.path) };
         let mut count = match (looking, shown) {
-            (true, 0) if self.seeking => "Procurando…".to_string(),
-            (true, n) => format!("{n}{} {}{}", if n >= MOST { "+" } else { "" }, if n == 1 { "resultado" } else { "resultados" }, if self.seeking { ", procurando…" } else { "" }),
-            (_, 1) => "1 item".into(),
-            (_, n) => format!("{n} itens"),
+            (true, 0) if self.seeking => tr!("Procurando…").to_string(),
+            (true, n) => format!("{n}{} {}{}", if n >= MOST { "+" } else { "" }, if n == 1 { tr!("resultado") } else { tr!("resultados") }, if self.seeking { tr!(", procurando…") } else { "" }),
+            (_, 1) => tr!("1 item").into(),
+            (_, n) => tr!("{} itens", n),
         };
         let picked = self.page.as_ref().map_or(0, |p| p.picked.len());
         if let Some(n) = &self.note {
@@ -895,7 +896,7 @@ impl App {
         } else if let (Some(p), true) = (&self.page, picked > 1) {
             let all = || p.picked.iter().filter_map(|i| p.items.get(*i));
             let total = if all().any(|e| e.dir) { String::new() } else { format!("  ·  {}", files::size(all().map(|e| e.size).sum())) };
-            count = format!("{count}  ·  {picked} selecionados{total}");
+            count = tr!("{}  ·  {} selecionados{}", count, picked, total);
         } else if let Some(e) = self.page.as_ref().and_then(|p| p.items.get(p.chosen?)) {
             let about = if e.dir { files::when(e.time) } else { format!("{} · {}", files::size(e.size), files::when(e.time)) };
             count = format!("{count}  ·  {}  ·  {about}", e.shown());
@@ -916,7 +917,7 @@ impl App {
                 hit(r.offset(card.x, card.y), Act::List(list));
             }
             x = g.x - 10.0;
-            let names = [("Nome", Sort::Name, 72.0), ("Data", Sort::Time, 66.0), ("Tamanho", Sort::Size, 90.0)];
+            let names = [(tr!("Nome"), Sort::Name, 72.0), (tr!("Data"), Sort::Time, 66.0), (tr!("Tamanho"), Sort::Size, 90.0)];
             let slim = card.w < 520.0;
             // Num lado estreito cabe só o que está valendo, que abre a lista.
             let names: Vec<_> = names.into_iter().filter(|n| !slim || n.1 == self.sort.0).collect();
@@ -1113,10 +1114,10 @@ impl App {
             }
         }
         self.failed = r.as_ref().err().map(|e| match e.kind() {
-            std::io::ErrorKind::PermissionDenied => "O Windows não deixa abrir esta pasta".into(),
-            std::io::ErrorKind::NotFound => "Esta pasta não existe mais".into(),
-            std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof => "Este arquivo está estragado ou incompleto".into(),
-            _ => "Não foi possível abrir esta pasta".to_string(),
+            std::io::ErrorKind::PermissionDenied => tr!("O Windows não deixa abrir esta pasta").into(),
+            std::io::ErrorKind::NotFound => tr!("Esta pasta não existe mais").into(),
+            std::io::ErrorKind::InvalidData | std::io::ErrorKind::UnexpectedEof => tr!("Este arquivo está estragado ou incompleto").into(),
+            _ => tr!("Não foi possível abrir esta pasta").to_string(),
         });
         self.all = r.unwrap_or_default();
         let mut all = std::mem::take(&mut self.all);
@@ -1143,14 +1144,14 @@ impl App {
         }
         if self.query.is_empty() {
             let t = match &self.pick {
-                Some(p) if p.req.kind == smooth_ask::Kind::Folder => "Não há outra pasta aqui dentro",
-                Some(p) if !p.req.masks(p.at).is_empty() => "Nenhum arquivo deste tipo aqui",
-                _ if self.packed() => "Não há nada aqui dentro",
-                _ => "Esta pasta está vazia",
+                Some(p) if p.req.kind == smooth_ask::Kind::Folder => tr!("Não há outra pasta aqui dentro"),
+                Some(p) if !p.req.masks(p.at).is_empty() => tr!("Nenhum arquivo deste tipo aqui"),
+                _ if self.packed() => tr!("Não há nada aqui dentro"),
+                _ => tr!("Esta pasta está vazia"),
             };
             return Some(('\u{E8B7}', t.into()));
         }
-        (!self.seeking).then(|| ('\u{E721}', format!("Nada com “{}” por aqui", self.query.string())))
+        (!self.seeking).then(|| ('\u{E721}', tr!("Nada com “{}” por aqui", self.query.string())))
     }
     /// A página nova entra e a de agora sai.
     fn swap(&mut self, items: Vec<Entry>, how: How, spot: Option<&Spot>) -> Result<()> {
@@ -1894,7 +1895,7 @@ impl App {
         }
         // Cancelar não é erro: 0x800704C7 e 0x80270000 são o "Cancelar" do Windows.
         if r.as_ref().is_err_and(|e| ![0x800704C7u32, 0x80270000].contains(&(e.code().0 as u32))) {
-            self.say("O Windows não conseguiu terminar");
+            self.say(tr!("O Windows não conseguiu terminar"));
         }
         if w.dir != self.path {
             return;
@@ -1979,7 +1980,7 @@ impl App {
         }
         match ops::put(&v, cut) {
             Ok(()) => self.cut = if cut { v.into_iter().collect() } else { HashSet::new() },
-            Err(_) => self.say("Outro programa está usando a área de transferência"),
+            Err(_) => self.say(tr!("Outro programa está usando a área de transferência")),
         }
         self.repaint()
     }
@@ -1997,7 +1998,7 @@ impl App {
         if v.iter().any(|p| files::zipped(p).is_some_and(|z| !z.1.is_empty())) || self.packed() && [Do::Paste, Do::NewFolder].contains(&d) {
             match d {
                 Do::Cut | Do::Paste | Do::Rename | Do::Recycle | Do::NewFolder | Do::Pack => {
-                    self.say("Aqui dentro não dá para mudar nada; extraia primeiro");
+                    self.say(tr!("Aqui dentro não dá para mudar nada; extraia primeiro"));
                     return Ok(());
                 }
                 Do::Copy => {
@@ -2058,7 +2059,7 @@ impl App {
             },
             Do::CopyPath => {
                 let t: Vec<String> = v.iter().map(|p| p.to_string_lossy().into_owned()).collect();
-                let said = if ops::put_text(self.hwnd, &t.join("\r\n")).is_ok() { "Caminho copiado" } else { "Outro programa está usando a área de transferência" };
+                let said = if ops::put_text(self.hwnd, &t.join("\r\n")).is_ok() { tr!("Caminho copiado") } else { tr!("Outro programa está usando a área de transferência") };
                 self.say(said);
             }
             Do::Rename if v.len() > 1 => self.many_names(v),
@@ -2101,7 +2102,7 @@ impl App {
                         self.hope = Some(w);
                         self.again();
                     }
-                    Err(_) => self.say("O Windows não deixa criar pastas aqui"),
+                    Err(_) => self.say(tr!("O Windows não deixa criar pastas aqui")),
                 }
             }
             Do::All => {
@@ -2138,14 +2139,14 @@ impl App {
         });
         let mut rows = if let Some(p) = side {
             self.subject = vec![p];
-            vec![item('\u{E8A7}', "Abrir em nova aba", "", Do::OpenTab), item('\u{E89F}', "Abrir ao lado", "", Do::Beside), item('\u{E8C8}', "Copiar caminho", "", Do::CopyPath), Row::Line, item('\u{E946}', "Propriedades", "", Do::Properties), item('\u{E712}', "Mais opções do Windows", "", Do::More)]
+            vec![item('\u{E8A7}', tr!("Abrir em nova aba"), "", Do::OpenTab), item('\u{E89F}', tr!("Abrir ao lado"), "", Do::Beside), item('\u{E8C8}', tr!("Copiar caminho"), "", Do::CopyPath), Row::Line, item('\u{E946}', tr!("Propriedades"), "", Do::Properties), item('\u{E712}', tr!("Mais opções do Windows"), "", Do::More)]
         } else if !s.contains(x, y) {
             return Ok(());
         } else if self.picks().is_empty() {
             self.subject = vec![self.path.clone()];
             let here = self.query.is_empty() && self.failed.is_none();
             if self.packed() {
-                let mut v = vec![may(item('\u{E8B7}', "Extrair tudo", "", Do::Unpack), self.failed.is_none()), Row::Line, item('\u{E8B3}', "Selecionar tudo", "Ctrl+A", Do::All)];
+                let mut v = vec![may(item('\u{E8B7}', tr!("Extrair tudo"), "", Do::Unpack), self.failed.is_none()), Row::Line, item('\u{E8B3}', tr!("Selecionar tudo"), "Ctrl+A", Do::All)];
                 if let Some(z) = &self.zip {
                     self.subject = vec![z.clone()];
                 }
@@ -2155,58 +2156,58 @@ impl App {
                 v
             } else {
             vec![
-                may(item('\u{E8F4}', "Nova pasta", "Ctrl+Shift+N", Do::NewFolder), here),
-                may(item('\u{E77F}', "Colar", "Ctrl+V", Do::Paste), here && ops::any_held()),
-                may(item('\u{E7A7}', "Desfazer", "Ctrl+Z", Do::Undo), !self.undo.is_empty()),
+                may(item('\u{E8F4}', tr!("Nova pasta"), "Ctrl+Shift+N", Do::NewFolder), here),
+                may(item('\u{E77F}', tr!("Colar"), "Ctrl+V", Do::Paste), here && ops::any_held()),
+                may(item('\u{E7A7}', tr!("Desfazer"), "Ctrl+Z", Do::Undo), !self.undo.is_empty()),
                 Row::Line,
-                item('\u{E8B3}', "Selecionar tudo", "Ctrl+A", Do::All),
-                item('\u{E72C}', "Atualizar", "F5", Do::Refresh),
-                item('\u{E8C8}', "Copiar caminho", "", Do::CopyPath),
+                item('\u{E8B3}', tr!("Selecionar tudo"), "Ctrl+A", Do::All),
+                item('\u{E72C}', tr!("Atualizar"), "F5", Do::Refresh),
+                item('\u{E8C8}', tr!("Copiar caminho"), "", Do::CopyPath),
                 Row::Line,
-                item('\u{E946}', "Propriedades", "", Do::Properties),
-                item('\u{E712}', "Mais opções do Windows", "", Do::More),
+                item('\u{E946}', tr!("Propriedades"), "", Do::Properties),
+                item('\u{E712}', tr!("Mais opções do Windows"), "", Do::More),
             ]
             }
         } else if self.packed() {
             self.subject = self.picks();
             let n = self.subject.len();
             vec![
-                may(item('\u{E8E5}', "Abrir", "Enter", Do::Open), n <= 15),
+                may(item('\u{E8E5}', tr!("Abrir"), "Enter", Do::Open), n <= 15),
                 Row::Line,
-                item('\u{E8B7}', "Extrair para fora", "", Do::Unpack),
-                item('\u{E8C8}', "Copiar", "Ctrl+C", Do::Copy),
-                item('\u{E71B}', if n > 1 { "Copiar caminhos" } else { "Copiar caminho" }, "Ctrl+Shift+C", Do::CopyPath),
+                item('\u{E8B7}', tr!("Extrair para fora"), "", Do::Unpack),
+                item('\u{E8C8}', tr!("Copiar"), "Ctrl+C", Do::Copy),
+                item('\u{E71B}', if n > 1 { tr!("Copiar caminhos") } else { tr!("Copiar caminho") }, "Ctrl+Shift+C", Do::CopyPath),
             ]
         } else {
             self.subject = self.picks();
             let n = self.subject.len();
             let dirs = self.page.as_ref().is_some_and(|p| p.picked.iter().all(|i| p.items[*i].dir));
-            let mut v = vec![may(item('\u{E8E5}', "Abrir", "Enter", Do::Open), n <= 15)];
+            let mut v = vec![may(item('\u{E8E5}', tr!("Abrir"), "Enter", Do::Open), n <= 15)];
             if dirs {
-                v.push(may(item('\u{E8A7}', "Abrir em nova aba", "", Do::OpenTab), n <= 15));
-                v.push(may(item('\u{E89F}', "Abrir ao lado", "", Do::Beside), n == 1));
+                v.push(may(item('\u{E8A7}', tr!("Abrir em nova aba"), "", Do::OpenTab), n <= 15));
+                v.push(may(item('\u{E89F}', tr!("Abrir ao lado"), "", Do::Beside), n == 1));
             }
             if self.far_path().is_some() {
                 v.push(Row::Line);
-                v.push(item('\u{E8C8}', "Copiar para o outro lado", "", Do::CopyOver));
-                v.push(item('\u{E8DE}', "Mover para o outro lado", "", Do::MoveOver));
+                v.push(item('\u{E8C8}', tr!("Copiar para o outro lado"), "", Do::CopyOver));
+                v.push(item('\u{E8DE}', tr!("Mover para o outro lado"), "", Do::MoveOver));
             }
             let zip = n == 1 && !dirs && smooth_zip::known(&self.subject[0]);
             v.extend([
                 Row::Line,
-                if zip { item('\u{E8B7}', "Extrair aqui", "", Do::Unpack) } else { item('\u{F012}', "Compactar em zip", "", Do::Pack) },
+                if zip { item('\u{E8B7}', tr!("Extrair aqui"), "", Do::Unpack) } else { item('\u{F012}', tr!("Compactar em zip"), "", Do::Pack) },
                 Row::Line,
-                item('\u{E8C6}', "Recortar", "Ctrl+X", Do::Cut),
-                item('\u{E8C8}', "Copiar", "Ctrl+C", Do::Copy),
-                item('\u{E71B}', if n > 1 { "Copiar caminhos" } else { "Copiar caminho" }, "Ctrl+Shift+C", Do::CopyPath),
+                item('\u{E8C6}', tr!("Recortar"), "Ctrl+X", Do::Cut),
+                item('\u{E8C8}', tr!("Copiar"), "Ctrl+C", Do::Copy),
+                item('\u{E71B}', if n > 1 { tr!("Copiar caminhos") } else { tr!("Copiar caminho") }, "Ctrl+Shift+C", Do::CopyPath),
                 Row::Line,
-                may(item('\u{E8AC}', if n > 1 { "Renomear vários" } else { "Renomear" }, "F2", Do::Rename), n == 1 || ops::sibling("Rename").is_some()),
-                item('\u{E74D}', "Mover para a Lixeira", "Del", Do::Recycle),
+                may(item('\u{E8AC}', if n > 1 { tr!("Renomear vários") } else { tr!("Renomear") }, "F2", Do::Rename), n == 1 || ops::sibling("Rename").is_some()),
+                item('\u{E74D}', tr!("Mover para a Lixeira"), "Del", Do::Recycle),
                 Row::Line,
-                item('\u{E8B2}', if n > 1 { "Juntar em um vídeo" } else { "Cortar vídeo" }, "", Do::Clip),
-                item('\u{E8EA}', "Enviar para o celular", "", Do::Send),
-                item('\u{E946}', "Propriedades", "Alt+Enter", Do::Properties),
-                item('\u{E712}', "Mais opções do Windows", "", Do::More),
+                item('\u{E8B2}', if n > 1 { tr!("Juntar em um vídeo") } else { tr!("Cortar vídeo") }, "", Do::Clip),
+                item('\u{E8EA}', tr!("Enviar para o celular"), "", Do::Send),
+                item('\u{E946}', tr!("Propriedades"), "Alt+Enter", Do::Properties),
+                item('\u{E712}', tr!("Mais opções do Windows"), "", Do::More),
             ]);
             v
         };

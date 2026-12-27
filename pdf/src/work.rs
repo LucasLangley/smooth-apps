@@ -1,4 +1,5 @@
 //! O trabalho pesado, longe da janela: uma thread desenha páginas; outra lê, procura, marca e salva.
+use smooth_base::tr;
 use crate::doc::{File, Page};
 use crate::mark::{self, How};
 use crate::sheet::{Bad, Sheets};
@@ -296,16 +297,16 @@ impl<B: Fn()> Desk<B> {
             Ok(b) => Arc::new(b),
             Err(e) => {
                 return self.say(Tell::Failed(match e.kind() {
-                    std::io::ErrorKind::NotFound => "Este arquivo não está mais aqui.".into(),
-                    std::io::ErrorKind::PermissionDenied => "O Windows não deixou ler este arquivo.".into(),
-                    _ => format!("Não foi possível ler o arquivo: {e}"),
+                    std::io::ErrorKind::NotFound => tr!("Este arquivo não está mais aqui.").into(),
+                    std::io::ErrorKind::PermissionDenied => tr!("O Windows não deixou ler este arquivo.").into(),
+                    _ => tr!("Não foi possível ler o arquivo: {}", e),
                 }))
             }
         };
         let s = match Sheets::open(&b, &key) {
             Ok(s) => s,
             Err(Bad::Locked) => return self.say(Tell::Locked(!key.is_empty())),
-            Err(Bad::Broken) => return self.say(Tell::Failed("Este arquivo não é um PDF, ou está estragado.".into())),
+            Err(Bad::Broken) => return self.say(Tell::Failed(tr!("Este arquivo não é um PDF, ou está estragado.").into())),
         };
         let sizes = s.sizes();
         let f = File::open(b.clone());
@@ -393,12 +394,12 @@ impl<B: Fn()> Desk<B> {
         self.reload(b, vec![page]);
     }
     fn save(&mut self, to: Option<PathBuf>) -> Result<PathBuf, String> {
-        let b = self.file.as_ref().map(|f| f.data.clone()).ok_or("Não há nada aberto")?;
+        let b = self.file.as_ref().map(|f| f.data.clone()).ok_or(tr!("Não há nada aberto"))?;
         let p = to.unwrap_or_else(|| self.path.clone());
         if p == self.path && stamp(&p).is_some_and(|s| Some(s) != self.stamp) {
-            return Err("O arquivo mudou fora daqui; use Salvar como para não perder nada".into());
+            return Err(tr!("O arquivo mudou fora daqui; use Salvar como para não perder nada").into());
         }
-        let why = |e: std::io::Error| if e.kind() == std::io::ErrorKind::PermissionDenied { "Não dá para escrever aqui; use Salvar como".to_string() } else { format!("Não foi possível salvar: {e}") };
+        let why = |e: std::io::Error| if e.kind() == std::io::ErrorKind::PermissionDenied { tr!("Não dá para escrever aqui; use Salvar como").to_string() } else { tr!("Não foi possível salvar: {}", e) };
         put(&p, &b).map_err(why)?;
         (self.stamp, self.path) = (stamp(&p), p.clone());
         self.saved = Some(self.done.len());

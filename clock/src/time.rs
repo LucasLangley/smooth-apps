@@ -1,4 +1,5 @@
 //! As contas do relógio: quando um alarme toca, quanto falta, e que horas são em cada cidade.
+use smooth_base::tr;
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::Win32::Foundation::{FILETIME, SYSTEMTIME};
 use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
@@ -39,12 +40,12 @@ impl Alarm {
     pub fn when(&self) -> String {
         const D: [&str; 7] = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
         match self.days & 127 {
-            0 => "Uma vez".into(),
-            127 => "Todos os dias".into(),
-            0b0111110 => "De segunda a sexta".into(),
-            0b1000001 => "Sábado e domingo".into(),
+            0 => tr!("Uma vez").into(),
+            127 => tr!("Todos os dias").into(),
+            0b0111110 => tr!("De segunda a sexta").into(),
+            0b1000001 => tr!("Sábado e domingo").into(),
             d => {
-                let v: Vec<&str> = (0..7).filter(|i| d >> i & 1 == 1).map(|i| D[i]).collect();
+                let v: Vec<&str> = (0..7).filter(|i| d >> i & 1 == 1).map(|i| smooth_base::lang::t(D[i])).collect();
                 v.join(", ")
             }
         }
@@ -55,7 +56,7 @@ pub fn away(min: u64) -> String {
     let (d, h, m) = (min / 1440, min / 60 % 24, min % 60);
     let mut v = vec![];
     if d > 0 {
-        v.push(if d == 1 { "1 dia".to_string() } else { format!("{d} dias") });
+        v.push(if d == 1 { tr!("1 dia").to_string() } else { tr!("{} dias", d) });
     }
     if h > 0 {
         v.push(format!("{h} h"));
@@ -63,7 +64,7 @@ pub fn away(min: u64) -> String {
     if m > 0 && d == 0 {
         v.push(format!("{m} min"));
     }
-    if v.is_empty() { "menos de 1 min".into() } else { v.join(" ") }
+    if v.is_empty() { tr!("menos de 1 min").into() } else { v.join(" ") }
 }
 fn clean(s: &str) -> String {
     s.replace(['|', ';', '\n', '\r'], " ")

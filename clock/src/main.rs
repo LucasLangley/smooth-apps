@@ -3,6 +3,8 @@
 mod sound;
 mod time;
 
+use smooth_base::lang;
+use smooth_base::tr;
 use smooth_base::field::{Did, Field};
 use smooth_base::files::plain;
 use smooth_base::shell::{self, About, Desk, Program, Tone, Ui, BAR, MINE, PAD};
@@ -142,7 +144,7 @@ fn two(t: &SYSTEMTIME) -> String {
 fn ahead(min: i64) -> String {
     let (s, a) = (if min < 0 { "−" } else { "+" }, min.abs());
     match (a / 60, a % 60) {
-        _ if a < 1 => "mesma hora".into(),
+        _ if a < 1 => tr!("mesma hora").into(),
         (h, 0) => format!("{s}{h} h"),
         (0, m) => format!("{s}{m} min"),
         (h, m) => format!("{s}{h} h {m} min"),
@@ -213,13 +215,13 @@ impl Clock {
     fn label(&mut self, d: &mut Desk<Self>) {
         let now = minute(&local());
         d.sub = match self.next() {
-            Some((t, a)) => format!("Próximo alarme {} às {:02}:{:02}", if t / 1440 == now / 1440 { "hoje" } else if t / 1440 == now / 1440 + 1 { "amanhã" } else { DAYS[weekday(t) as usize] }, a.h, a.m),
+            Some((t, a)) => tr!("Próximo alarme {} às {}:{}", if t / 1440 == now / 1440 { tr!("hoje") } else if t / 1440 == now / 1440 + 1 { tr!("amanhã") } else { lang::t(DAYS[weekday(t) as usize]) }, format_args!("{:02}", a.h), format_args!("{:02}", a.m)),
             None => String::new(),
         };
         let tip = self.needed().then(|| {
-            let mut s = String::from("Relógio");
+            let mut s = String::from(tr!("Relógio"));
             if let Some(t) = self.timers.iter().filter(|t| t.end.is_some()).map(|t| t.left(unix())).min_by(f64::total_cmp) {
-                s += &format!("\nTimer: termina às {}", {
+                s += &tr!("\nTimer: termina às {}", {
                     let m = now + ((local().wSecond as f64 + t) / 60.0) as u64;
                     format!("{:02}:{:02}", m / 60 % 24, m % 60)
                 });
@@ -287,13 +289,13 @@ impl Clock {
             for a in self.alarms.iter_mut().filter(|a| a.on) {
                 if let Some(t) = a.next(from).filter(|t| *t <= now) {
                     a.on = a.days != 0;
-                    let late = if t < now { format!("Era às {:02}:{:02}", a.h, a.m) } else { String::new() };
-                    calls.push((true, if a.name.trim().is_empty() { "Alarme".into() } else { a.name.clone() }, late));
+                    let late = if t < now { tr!("Era às {}:{}", format_args!("{:02}", a.h), format_args!("{:02}", a.m)) } else { String::new() };
+                    calls.push((true, if a.name.trim().is_empty() { tr!("Alarme").into() } else { a.name.clone() }, late));
                 }
             }
             let (due, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.snooze).into_iter().partition(|s| s.0 <= now);
             self.snooze = keep;
-            calls.extend(due.into_iter().map(|s| (true, s.1, "De novo, como você pediu".into())));
+            calls.extend(due.into_iter().map(|s| (true, s.1, tr!("De novo, como você pediu").into())));
             self.last = now;
             self.label(d);
             d.paint();
@@ -303,7 +305,7 @@ impl Clock {
         for q in self.timers.iter_mut() {
             if q.end.is_some_and(|e| e <= t) {
                 (q.end, q.left) = (None, q.total);
-                calls.push((false, "Acabou o tempo".into(), format!("Timer de {}", span(q.total))));
+                calls.push((false, tr!("Acabou o tempo").into(), tr!("Timer de {}", span(q.total))));
             }
         }
         let some = !calls.is_empty();
@@ -312,8 +314,8 @@ impl Clock {
         }
         // Ninguém respondeu em dez minutos: cala, mas deixa escrito que tocou.
         if let Some(r) = self.ring.first_mut().filter(|r| r.since.elapsed() > Duration::from_secs(600)) {
-            if r.text.is_empty() || !r.text.starts_with("Tocou") {
-                r.text = format!("Tocou até {}", two(&local()));
+            if r.text.is_empty() || !r.text.starts_with(tr!("Tocou")) {
+                r.text = tr!("Tocou até {}", two(&local()));
                 sound::stop();
             }
         }
@@ -360,8 +362,8 @@ impl Clock {
         let (w, _) = ui.size;
         if self.adding {
             let r = rect(PAD, BAR + 48.0, w - PAD * 2.0 - 42.0, 38.0);
-            self.from = ui.field(p, r, '\u{E721}', "Qual cidade?", &self.search, true, Act::Search);
-            ui.icon(p, rect(r.right() + 6.0, r.y + 2.0, 34.0, 34.0), '\u{E8BB}', false, "Voltar (Esc)", Act::Back);
+            self.from = ui.field(p, r, '\u{E721}', tr!("Qual cidade?"), &self.search, true, Act::Search);
+            ui.icon(p, rect(r.right() + 6.0, r.y + 2.0, 34.0, 34.0), '\u{E8BB}', false, tr!("Voltar (Esc)"), Act::Back);
             return;
         }
         let t = local();
@@ -384,11 +386,11 @@ impl Clock {
         p.circle(x, y, 6.5, pal.text);
         let y = y + r + 10.0;
         p.text(&two(&t), rect(0.0, y, w, 50.0), style(40.0, 650, pal.text, Align::Center));
-        let day = format!("{}, {} de {}", DAYS[t.wDayOfWeek as usize % 7], t.wDay, MONTHS[(t.wMonth as usize - 1) % 12]);
+        let day = tr!("{}, {} de {}", lang::t(DAYS[t.wDayOfWeek as usize % 7]), t.wDay, lang::t(MONTHS[(t.wMonth as usize - 1) % 12]));
         p.text(&day, rect(0.0, y + 48.0, w, 22.0), style(13.5, 450, pal.dim, Align::Center));
         if self.cities.is_empty() && ui.size.1 - y > 130.0 {
             let b = rect(w / 2.0 - 90.0, y + 88.0, 180.0, 36.0);
-            ui.button(p, b, "Adicionar cidade", Tone::Plain, Act::Add);
+            ui.button(p, b, tr!("Adicionar cidade"), Tone::Plain, Act::Add);
         }
     }
     fn draw_edit(&mut self, p: &mut Painter, ui: &mut Ui<Act>) {
@@ -410,19 +412,19 @@ impl Clock {
         let mut b = a.clone();
         (b.h, b.m) = (self.set[0], self.set[1]);
         let now = minute(&local());
-        let s = b.next(now).map(|t| format!("{}  ·  toca em {}", b.when(), away(t - now))).unwrap_or_default();
+        let s = b.next(now).map(|t| tr!("{}  ·  toca em {}", b.when(), away(t - now))).unwrap_or_default();
         p.text(&s, rect(PAD, y + 48.0, w - PAD * 2.0, 22.0), style(12.5, 450, pal.dim, Align::Center));
         let f = rect((w - (w - PAD * 2.0).min(380.0)) / 2.0, y + 84.0, (w - PAD * 2.0).min(380.0), 38.0);
-        self.from = ui.field(p, f, '\u{E8EC}', "Nome, se quiser", &self.name, self.focus, Act::Name);
+        self.from = ui.field(p, f, '\u{E8EC}', tr!("Nome, se quiser"), &self.name, self.focus, Act::Name);
         let y = (f.bottom() + 20.0).min(h - 48.0);
         let each = if new { (f.w - 8.0) / 2.0 } else { (f.w - 16.0) / 3.0 };
         let mut x = f.x;
         if !new {
-            ui.button(p, rect(x, y, each, 38.0), "Apagar", Tone::Red, Act::Erase);
+            ui.button(p, rect(x, y, each, 38.0), tr!("Apagar"), Tone::Red, Act::Erase);
             x += each + 8.0;
         }
-        ui.button(p, rect(x, y, each, 38.0), "Cancelar", Tone::Plain, Act::Back);
-        ui.button(p, rect(x + each + 8.0, y, each, 38.0), if new { "Criar" } else { "Salvar" }, Tone::Accent, Act::Keep);
+        ui.button(p, rect(x, y, each, 38.0), tr!("Cancelar"), Tone::Plain, Act::Back);
+        ui.button(p, rect(x + each + 8.0, y, each, 38.0), if new { tr!("Criar") } else { tr!("Salvar") }, Tone::Accent, Act::Keep);
     }
     fn draw_ring(&mut self, p: &mut Painter, ui: &mut Ui<Act>) {
         let pal = ui.pal;
@@ -444,15 +446,15 @@ impl Clock {
         p.text(&t, rect(PAD, y + 38.0, w - PAD * 2.0, 24.0), style(15.0, 450, pal.dim, Align::Center));
         let (bw, by) = (150.0f32.min((w - 40.0) / 2.0), (y + 88.0).min(h - 58.0));
         if r.alarm {
-            ui.button(p, rect(x - bw - 5.0, by, bw, 44.0), "Mais 10 min", Tone::Plain, Act::Snooze);
-            ui.button(p, rect(x + 5.0, by, bw, 44.0), "Parar", Tone::Accent, Act::Stop);
+            ui.button(p, rect(x - bw - 5.0, by, bw, 44.0), tr!("Mais 10 min"), Tone::Plain, Act::Snooze);
+            ui.button(p, rect(x + 5.0, by, bw, 44.0), tr!("Parar"), Tone::Accent, Act::Stop);
         } else {
-            ui.button(p, rect(x - bw / 2.0, by, bw, 44.0), "Parar", Tone::Accent, Act::Stop);
+            ui.button(p, rect(x - bw / 2.0, by, bw, 44.0), tr!("Parar"), Tone::Accent, Act::Stop);
         }
     }
     fn found(&self) -> Vec<usize> {
         let q = plain(&self.search.string());
-        (0..CITIES.len()).filter(|i| !self.cities.contains(i) && plain(CITIES[*i].0).contains(&q)).collect()
+        (0..CITIES.len()).filter(|i| !self.cities.contains(i) && plain(lang::t(CITIES[*i].0)).contains(&q)).collect()
     }
     fn go(&mut self, d: &mut Desk<Self>, t: Tab) -> Result<()> {
         (self.tab, self.edit, self.adding, self.focus, self.typed) = (t, None, false, false, 0);
@@ -478,7 +480,7 @@ impl Clock {
     }
     fn begin(&mut self, d: &mut Desk<Self>, s: f64) -> Result<()> {
         if s < 1.0 {
-            d.say("Escolha quanto tempo");
+            d.say(tr!("Escolha quanto tempo"));
             return Ok(());
         }
         self.timers.insert(0, Timer { total: s, left: s, end: Some(unix() + s) });
@@ -584,14 +586,14 @@ impl Program for Clock {
         let pal = ui.pal;
         let (w, h) = ui.size;
         let add = match self.tab {
-            Tab::Clock if !self.adding => "Adicionar cidade",
-            Tab::Alarm if self.edit.is_none() => "Novo alarme (Ctrl+N)",
+            Tab::Clock if !self.adding => tr!("Adicionar cidade"),
+            Tab::Alarm if self.edit.is_none() => tr!("Novo alarme (Ctrl+N)"),
             _ => "",
         };
         if !add.is_empty() {
             ui.icon(p, rect(ui.bar.right() - 34.0, 11.0, 34.0, 34.0), '\u{E710}', false, add, Act::Add);
         }
-        let all: Vec<_> = TABS.iter().map(|t| (t.0, Act::Go(t.1))).collect();
+        let all: Vec<_> = TABS.iter().map(|t| (lang::t(t.0), Act::Go(t.1))).collect();
         ui.choice(p, rect(PAD, BAR, w - PAD * 2.0, 38.0), &all, TABS.iter().position(|t| t.1 == self.tab).unwrap_or(0));
         match self.tab {
             Tab::Clock => self.draw_clock(p, ui),
@@ -600,8 +602,8 @@ impl Program for Clock {
                 if self.alarms.is_empty() {
                     let y = h * 0.4;
                     p.icon('\u{EA8F}', rect(0.0, y - 30.0, w, 50.0), 34.0, pal.faint);
-                    p.text("Nenhum alarme", rect(0.0, y + 32.0, w, 26.0), style(15.0, 600, pal.text, Align::Center));
-                    ui.button(p, rect(w / 2.0 - 75.0, y + 74.0, 150.0, 38.0), "Criar alarme", Tone::Accent, Act::Add);
+                    p.text(tr!("Nenhum alarme"), rect(0.0, y + 32.0, w, 26.0), style(15.0, 600, pal.text, Align::Center));
+                    ui.button(p, rect(w / 2.0 - 75.0, y + 74.0, 150.0, 38.0), tr!("Criar alarme"), Tone::Accent, Act::Add);
                 }
             }
             Tab::Timer => {
@@ -615,7 +617,7 @@ impl Program for Clock {
                     ui.hit(r, Act::Quick(*m));
                 }
                 let r = rect(PAD, h - 54.0, w - PAD * 2.0, 44.0);
-                ui.button(p, r, "Iniciar", Tone::Accent, Act::Begin);
+                ui.button(p, r, tr!("Iniciar"), Tone::Accent, Act::Begin);
             }
             Tab::Watch => {
                 let (big, small) = watch(self.watched());
@@ -628,10 +630,10 @@ impl Program for Clock {
                 let zero = self.watched() == 0.0;
                 let y = BAR + 156.0;
                 if zero {
-                    ui.button(p, rect(w / 2.0 - 80.0, y, 160.0, 40.0), "Iniciar", Tone::Accent, Act::Run);
+                    ui.button(p, rect(w / 2.0 - 80.0, y, 160.0, 40.0), tr!("Iniciar"), Tone::Accent, Act::Run);
                 } else {
-                    ui.button(p, rect(w / 2.0 - 145.0, y, 140.0, 40.0), if on { "Volta" } else { "Zerar" }, Tone::Plain, if on { Act::Lap } else { Act::Zero });
-                    ui.button(p, rect(w / 2.0 + 5.0, y, 140.0, 40.0), if on { "Pausar" } else { "Continuar" }, Tone::Accent, Act::Run);
+                    ui.button(p, rect(w / 2.0 - 145.0, y, 140.0, 40.0), if on { tr!("Volta") } else { tr!("Zerar") }, Tone::Plain, if on { Act::Lap } else { Act::Zero });
+                    ui.button(p, rect(w / 2.0 + 5.0, y, 140.0, 40.0), if on { tr!("Pausar") } else { tr!("Continuar") }, Tone::Accent, Act::Run);
                 }
             }
         }
@@ -662,7 +664,7 @@ impl Program for Clock {
             Tab::Clock if self.adding => {
                 for (n, i) in self.found().into_iter().enumerate() {
                     let r = rect(0.0, n as f32 * 44.0, w, 42.0);
-                    p.text(CITIES[i].0, rect(14.0, r.y, w * 0.6, r.h), style(14.0, 500, pal.text, Align::Left));
+                    p.text(lang::t(CITIES[i].0), rect(14.0, r.y, w * 0.6, r.h), style(14.0, 500, pal.text, Align::Left));
                     if let Some((t, _)) = self.zones.at(i) {
                         p.text(&two(&t), rect(0.0, r.y, w - 16.0, r.h), style(14.0, 500, pal.dim, Align::Right));
                     }
@@ -676,11 +678,11 @@ impl Program for Clock {
                     ui.card(p, r);
                     let Some((t, by)) = self.zones.at(*i) else { continue };
                     let day = minute(&t) / 1440;
-                    let day = if day > here { ", amanhã" } else if day < here { ", ontem" } else { "" };
-                    p.text(CITIES[*i].0, rect(16.0, r.y + 8.0, w - 170.0, 22.0), style(14.5, 600, pal.text, Align::Left));
+                    let day = if day > here { tr!(", amanhã") } else if day < here { tr!(", ontem") } else { "" };
+                    p.text(lang::t(CITIES[*i].0), rect(16.0, r.y + 8.0, w - 170.0, 22.0), style(14.5, 600, pal.text, Align::Left));
                     p.text(&format!("{}{day}", ahead(by)), rect(16.0, r.y + 29.0, w - 170.0, 18.0), style(12.0, 450, pal.dim, Align::Left));
                     p.text(&two(&t), rect(w - 150.0, r.y, 104.0, r.h), style(24.0, 600, pal.text, Align::Right));
-                    ui.icon(p, rect(w - 40.0, r.y + 12.0, 32.0, 32.0), '\u{E711}', false, "Tirar", Act::Drop(n));
+                    ui.icon(p, rect(w - 40.0, r.y + 12.0, 32.0, 32.0), '\u{E711}', false, tr!("Tirar"), Act::Drop(n));
                 }
             }
             Tab::Alarm => {
@@ -695,7 +697,7 @@ impl Program for Clock {
                     let mut s = if a.name.trim().is_empty() { a.when() } else { format!("{}  ·  {}", a.name, a.when()) };
                     if a.on {
                         if let Some(t) = a.next(now) {
-                            s += &format!("  ·  em {}", away(t - now));
+                            s += &tr!("  ·  em {}", away(t - now));
                         }
                     }
                     p.text(&s, rect(18.0, r.y + 48.0, w - 36.0, 20.0), style(12.5, 450, small, Align::Left));
@@ -711,11 +713,11 @@ impl Program for Clock {
                     let on = t.end.is_some();
                     p.ring(38.0, r.cy(), 21.0, 5.0, (left / t.total) as f32, if on { pal.accent } else { pal.dim }, pal.track);
                     p.text(&span(left), rect(74.0, r.y + 8.0, w - 200.0, 32.0), style(24.0, 600, if on { pal.text } else { pal.dim }, Align::Left));
-                    p.text(&format!("de {}", span(t.total)), rect(74.0, r.y + 39.0, w - 200.0, 18.0), style(12.0, 450, pal.dim, Align::Left));
+                    p.text(&tr!("de {}", span(t.total)), rect(74.0, r.y + 39.0, w - 200.0, 18.0), style(12.0, 450, pal.dim, Align::Left));
                     let b = |n: f32| rect(w - 12.0 - 36.0 * n, r.cy() - 17.0, 34.0, 34.0);
-                    ui.icon(p, b(3.0), if on { '\u{E769}' } else { '\u{E768}' }, false, if on { "Pausar" } else { "Iniciar" }, Act::Toggle(i));
-                    ui.icon(p, b(2.0), '\u{E72C}', false, "Recomeçar", Act::Again(i));
-                    ui.icon(p, b(1.0), '\u{E711}', false, "Tirar", Act::Remove(i));
+                    ui.icon(p, b(3.0), if on { '\u{E769}' } else { '\u{E768}' }, false, if on { tr!("Pausar") } else { tr!("Iniciar") }, Act::Toggle(i));
+                    ui.icon(p, b(2.0), '\u{E72C}', false, tr!("Recomeçar"), Act::Again(i));
+                    ui.icon(p, b(1.0), '\u{E711}', false, tr!("Tirar"), Act::Remove(i));
                 }
             }
             Tab::Watch => {
@@ -731,8 +733,8 @@ impl Program for Clock {
                         p.fill(rect(14.0, y, w - 28.0, 1.0), 0.0, pal.line);
                     }
                     let c = if fast == Some(i) { pal.good } else if slow == Some(i) { pal.bad } else { pal.text };
-                    let f = |s: f64| { let (a, b) = watch(s); format!("{a},{b}") };
-                    p.text(&format!("Volta {}", i + 1), rect(14.0, y, 120.0, 36.0), style(13.5, 500, pal.dim, Align::Left));
+                    let f = |s: f64| { let (a, b) = watch(s); format!("{a}{}{b}", lang::comma()) };
+                    p.text(&tr!("Volta {}", i + 1), rect(14.0, y, 120.0, 36.0), style(13.5, 500, pal.dim, Align::Left));
                     p.text(&f(long(i)), rect(0.0, y, w * 0.62, 36.0), style(14.0, 600, c, Align::Right));
                     p.text(&f(self.laps[i]), rect(0.0, y, w - 16.0, 36.0), style(13.5, 450, pal.dim, Align::Right));
                 }
@@ -765,7 +767,7 @@ impl Program for Clock {
                 self.alarms[i].on ^= true;
                 if self.alarms[i].on {
                     if let Some(t) = self.alarms[i].next(minute(&local())) {
-                        d.say(format!("Toca em {}", away(t - minute(&local()))));
+                        d.say(tr!("Toca em {}", away(t - minute(&local()))));
                     }
                 }
                 self.changed(d)
@@ -785,7 +787,7 @@ impl Program for Clock {
                 let Some((at, mut a)) = self.edit.take() else { return Ok(()) };
                 (a.h, a.m, a.on, a.name) = (self.set[0], self.set[1], true, self.name.string().trim().to_string());
                 if let Some(t) = a.next(minute(&local())) {
-                    d.say(format!("Toca em {}", away(t - minute(&local()))));
+                    d.say(tr!("Toca em {}", away(t - minute(&local()))));
                 }
                 match at {
                     Some(i) => self.alarms[i] = a,
@@ -855,7 +857,7 @@ impl Program for Clock {
                 let name = self.ring.first().map(|r| r.title.clone()).unwrap_or_default();
                 self.snooze.push((minute(&local()) + 10, name));
                 self.hush(d)?;
-                d.say("Toca de novo em 10 min");
+                d.say(tr!("Toca de novo em 10 min"));
                 Ok(())
             }
         }
@@ -879,7 +881,7 @@ impl Program for Clock {
                 self.show(d)
             }
             Ev::Tray(true) => {
-                d.modal(|h| win::tray_menu(h, &["Abrir o relógio", "Sair e não tocar mais nada"]), |app, d, i| match i {
+                d.modal(|h| win::tray_menu(h, &[tr!("Abrir o relógio"), tr!("Sair e não tocar mais nada")]), |app, d, i| match i {
                     Some(0) => app.show(d),
                     Some(_) => {
                         // Desliga só por agora: na próxima vez que abrir, os alarmes continuam lá.

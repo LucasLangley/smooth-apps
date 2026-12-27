@@ -3,6 +3,7 @@
 #![windows_subsystem = "windows"]
 mod fit;
 
+use smooth_base::tr;
 use smooth_base::news::{self, Release, VERSION};
 use smooth_base::shell::{self, About, Desk, Program, Reply, Tone, Ui, BAR, PAD};
 use smooth_base::style;
@@ -131,20 +132,20 @@ impl Update {
         let mut names: Vec<&str> = open.iter().map(|o| o.0.as_str()).collect();
         names.sort();
         names.dedup();
-        let body = format!("Estão abertos: {}.\n\nQuem tiver algo sem salvar pergunta antes. O que estiver rodando no Terminal para.", names.join(", "));
-        d.ask("Fechar os programas Smooth?", body, vec![Reply { text: "Fechar e instalar", tone: Tone::Accent, act: Some(Act::Close) }, Reply { text: "Depois", tone: Tone::Plain, act: None }])
+        let body = tr!("Estão abertos: {}.\n\nQuem tiver algo sem salvar pergunta antes. O que estiver rodando no Terminal para.", names.join(", "));
+        d.ask(tr!("Fechar os programas Smooth?"), body, vec![Reply { text: tr!("Fechar e instalar"), tone: Tone::Accent, act: Some(Act::Close) }, Reply { text: tr!("Depois"), tone: Tone::Plain, act: None }])
     }
     fn heads(&self) -> (char, String, String) {
         let v = self.release.as_ref().map_or("", |r| &r.version);
         match &self.state {
-            State::Asking => ('\u{E895}', "Procurando…".into(), format!("Você tem a versão {VERSION}")),
-            State::Latest => ('\u{E73E}', "Tudo em dia".into(), format!("Você tem a versão {VERSION}, a mais nova")),
-            State::New => ('\u{E896}', format!("Versão {v}"), format!("Você tem a {VERSION}  ·  {} para baixar", smooth_base::files::size(self.release.as_ref().map_or(0, |r| r.size)))),
-            State::Coming(p) => ('\u{E896}', format!("Baixando a versão {v}"), format!("{:.0}%", p * 100.0)),
-            State::Ready(_) if self.closing => ('\u{E895}', "Esperando os programas fecharem".into(), "Se algum perguntou se quer salvar, responda lá".into()),
-            State::Ready(_) => ('\u{E73E}', format!("Versão {v} pronta"), "Conferida: é igual à publicada".into()),
-            State::Failed(e) => ('\u{E783}', "Não deu certo".into(), e.clone()),
-            State::Done => ('\u{E73E}', "Pronto!".into(), format!("Os programas Smooth agora são a versão {VERSION}")),
+            State::Asking => ('\u{E895}', tr!("Procurando…").into(), tr!("Você tem a versão {}", VERSION)),
+            State::Latest => ('\u{E73E}', tr!("Tudo em dia").into(), tr!("Você tem a versão {}, a mais nova", VERSION)),
+            State::New => ('\u{E896}', tr!("Versão {}", v), tr!("Você tem a {}  ·  {} para baixar", VERSION, smooth_base::files::size(self.release.as_ref().map_or(0, |r| r.size)))),
+            State::Coming(p) => ('\u{E896}', tr!("Baixando a versão {}", v), format!("{:.0}%", p * 100.0)),
+            State::Ready(_) if self.closing => ('\u{E895}', tr!("Esperando os programas fecharem").into(), tr!("Se algum perguntou se quer salvar, responda lá").into()),
+            State::Ready(_) => ('\u{E73E}', tr!("Versão {} pronta", v), tr!("Conferida: é igual à publicada").into()),
+            State::Failed(e) => ('\u{E783}', tr!("Não deu certo").into(), e.clone()),
+            State::Done => ('\u{E73E}', tr!("Pronto!").into(), tr!("Os programas Smooth agora são a versão {}", VERSION)),
         }
     }
     /// As notas só aparecem quando há o que instalar.
@@ -173,7 +174,7 @@ impl Update {
 }
 impl Program for Update {
     type Act = Act;
-    const ABOUT: About = About { class: "SmoothUpdate", name: "Atualizar", folder: "Smooth Update", icon: '\u{E895}', size: (480.0, 560.0), min: (400.0, 420.0) };
+    const ABOUT: About = About { class: "SmoothUpdate", name: "Atualizações", folder: "Smooth Update", icon: '\u{E895}', size: (480.0, 560.0), min: (400.0, 420.0) };
     fn new(d: &mut Desk<Self>) -> Result<Self> {
         let (tx, rx) = channel();
         let mut u = Update { state: State::Asking, release: None, tell: news::on(), tx, rx, stop: Arc::default(), closing: false, again: vec![] };
@@ -230,17 +231,17 @@ impl Program for Update {
             }
         }
         // Avisar quando sair outra.
-        p.text("Avisar quando sair uma versão nova", rect(PAD + 8.0, foot - 44.0, w - 90.0, 24.0), style(13.0, 450, pal.dim, Align::Left));
+        p.text(tr!("Avisar quando sair uma versão nova"), rect(PAD + 8.0, foot - 44.0, w - 90.0, 24.0), style(13.0, 450, pal.dim, Align::Left));
         ui.switch(p, w - PAD - 52.0, foot - 44.0, self.tell, Act::Tell);
         let r = rect(PAD, foot, w - PAD * 2.0, 40.0);
         match &self.state {
-            State::New => ui.button(p, r, "Baixar", Tone::Accent, Act::Get),
-            State::Coming(_) => ui.button(p, r, "Parar", Tone::Plain, Act::Stop),
-            State::Ready(_) if self.closing => ui.button(p, r, "Cancelar", Tone::Plain, Act::Wait),
-            State::Ready(_) => ui.button(p, r, "Instalar", Tone::Accent, Act::Put),
-            State::Done => ui.button(p, r, "Fechar", Tone::Accent, Act::Quit),
-            State::Asking => ui.button(p, r, "Fechar", Tone::Plain, Act::Quit),
-            State::Latest | State::Failed(_) => ui.button(p, r, "Procurar de novo", Tone::Plain, Act::Look),
+            State::New => ui.button(p, r, tr!("Baixar"), Tone::Accent, Act::Get),
+            State::Coming(_) => ui.button(p, r, tr!("Parar"), Tone::Plain, Act::Stop),
+            State::Ready(_) if self.closing => ui.button(p, r, tr!("Cancelar"), Tone::Plain, Act::Wait),
+            State::Ready(_) => ui.button(p, r, tr!("Instalar"), Tone::Accent, Act::Put),
+            State::Done => ui.button(p, r, tr!("Fechar"), Tone::Accent, Act::Quit),
+            State::Asking => ui.button(p, r, tr!("Fechar"), Tone::Plain, Act::Quit),
+            State::Latest | State::Failed(_) => ui.button(p, r, tr!("Procurar de novo"), Tone::Plain, Act::Look),
         }
     }
     fn body(&mut self, (w, h): (f32, f32)) -> Option<(Rect, f32)> {
@@ -301,7 +302,7 @@ impl Program for Update {
                             self.release = r.filter(|_| new);
                             if new { State::New } else { State::Latest }
                         }
-                        Msg::Told(Err(e)) => State::Failed(format!("Não consegui falar com o GitHub: {e}")),
+                        Msg::Told(Err(e)) => State::Failed(tr!("Não consegui falar com o GitHub: {}", e)),
                         // Restos de uma busca que a pessoa parou.
                         Msg::Part(_) | Msg::Here(_) if !matches!(self.state, State::Coming(_)) => continue,
                         Msg::Part(v) => State::Coming(v),

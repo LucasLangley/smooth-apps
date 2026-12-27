@@ -15,6 +15,7 @@ mod read;
 #[path = "../../pdf/src/sheet.rs"]
 mod sheet;
 
+use smooth_base::tr;
 use open::{Ask, Said, Thing};
 use smooth_base::art::{self, Picture, Studio};
 use smooth_base::files::{self, Entry};
@@ -173,8 +174,8 @@ impl Look {
                 sub.push(format!("{w} × {h}"));
                 self.photo = Some(m.bitmap());
             }
-            Thing::Pages(v) => sub.push(if v.len() == 1 { "1 página".into() } else { format!("{} páginas", v.len()) }),
-            Thing::List(_, n) => sub.push(if *n == 1 { "1 item".into() } else { format!("{n} itens") }),
+            Thing::Pages(v) => sub.push(if v.len() == 1 { tr!("1 página").into() } else { tr!("{} páginas", v.len()) }),
+            Thing::List(_, n) => sub.push(if *n == 1 { tr!("1 item").into() } else { tr!("{} itens", n) }),
             Thing::Film | Thing::Sound => self.play(d, &e, matches!(t, Thing::Film))?,
             Thing::Text(..) => {}
             Thing::Plain(..) => {
@@ -340,7 +341,7 @@ impl Program for Look {
         let pal = ui.pal;
         let r = self.stage(ui.size);
         if self.e.is_some() {
-            ui.icon(p, rect(ui.bar.right() - 34.0, 11.0, 34.0, 34.0), '\u{E8A7}', false, "Abrir (Enter)", Act::Open);
+            ui.icon(p, rect(ui.bar.right() - 34.0, 11.0, 34.0, 34.0), '\u{E8A7}', false, tr!("Abrir (Enter)"), Act::Open);
         }
         match &self.thing {
             Some(Thing::Photo(..)) => {
@@ -355,7 +356,7 @@ impl Program for Look {
                     p.icon('\u{EC4F}', rect(r.cx() - 48.0, r.y + 30.0, 96.0, 96.0), 38.0, pal.accent);
                 }
                 let b = self.bar(ui.size);
-                ui.icon(p, rect(PAD, b.y - 1.0, 36.0, 34.0), if on { '\u{E769}' } else { '\u{E768}' }, false, if on { "Pausar" } else { "Tocar" }, Act::Play);
+                ui.icon(p, rect(PAD, b.y - 1.0, 36.0, 34.0), if on { '\u{E769}' } else { '\u{E768}' }, false, if on { tr!("Pausar") } else { tr!("Tocar") }, Act::Play);
                 ui.slider(p, b, if all > 0.0 { (t / all) as f32 } else { 0.0 }, Act::Seek);
                 p.text(&format!("{} / {}", clock(t), clock(all)), rect(b.right() + 8.0, b.y, 102.0, b.h), style(12.0, 450, pal.dim, Align::Center));
             }
@@ -367,13 +368,13 @@ impl Program for Look {
                     None => p.icon('\u{E7C3}', b, 64.0, pal.faint),
                 }
                 let when = self.e.as_ref().map(|e| files::when(e.time)).unwrap_or_default();
-                p.text(&if why.is_empty() { format!("Modificado: {}", when.to_lowercase()) } else { why.clone() }, rect(r.x, b.bottom() + 14.0, r.w, 40.0), TextStyle { wrap: true, ..style(13.0, 450, pal.dim, Align::Center) });
+                p.text(&if why.is_empty() { tr!("Modificado: {}", when.to_lowercase()) } else { why.clone() }, rect(r.x, b.bottom() + 14.0, r.w, 40.0), TextStyle { wrap: true, ..style(13.0, 450, pal.dim, Align::Center) });
             }
             Some(_) => {
                 p.fill(r, 14.0, pal.card.alpha(pal.card.a * 0.62));
                 p.stroke(r, 14.0, 1.0, pal.line);
             }
-            None => p.text("Abrindo…", r, style(13.0, 450, pal.dim, Align::Center)),
+            None => p.text(tr!("Abrindo…"), r, style(13.0, 450, pal.dim, Align::Center)),
         }
     }
     fn body(&mut self, size: (f32, f32)) -> Option<(Rect, f32)> {
@@ -407,7 +408,7 @@ impl Program for Look {
                     p.text(l, rect(16.0, y(i), w - 32.0, LINE), style(13.0, 400, pal.text, Align::Left));
                 }
                 if *cut {
-                    p.text("O arquivo continua. Abra para ler o resto.", rect(16.0, y(v.len()) + 6.0, w - 32.0, LINE), style(12.5, 550, pal.dim, Align::Left));
+                    p.text(tr!("O arquivo continua. Abra para ler o resto."), rect(16.0, y(v.len()) + 6.0, w - 32.0, LINE), style(12.5, 550, pal.dim, Align::Left));
                 }
             }
             Some(Thing::List(v, n)) => {
@@ -420,7 +421,7 @@ impl Program for Look {
                     }
                 }
                 if *n > v.len() {
-                    p.text(&format!("e mais {}", n - v.len()), rect(44.0, y(v.len()), w - 60.0, ROW), style(12.5, 550, pal.dim, Align::Left));
+                    p.text(&tr!("e mais {}", n - v.len()), rect(44.0, y(v.len()), w - 60.0, ROW), style(12.5, 550, pal.dim, Align::Left));
                 }
             }
             _ => {}
@@ -484,7 +485,7 @@ impl Program for Look {
                         }
                         Said::Gone(i, p) if i == id => {
                             let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                            self.arrive(d, Entry { name, alias: None, path: p, dir: false, size: 0, time: 0, cloud: false, packed: true }, Thing::Plain("Não está mais aqui".into()))?;
+                            self.arrive(d, Entry { name, alias: None, path: p, dir: false, size: 0, time: 0, cloud: false, packed: true }, Thing::Plain(tr!("Não está mais aqui").into()))?;
                         }
                         _ => {}
                     }
@@ -497,7 +498,7 @@ impl Program for Look {
                 }
                 if self.film.is_some() && self.bad.swap(false, Ordering::SeqCst) {
                     self.hush();
-                    self.thing = Some(Thing::Plain("O Windows não sabe tocar este arquivo".into()));
+                    self.thing = Some(Thing::Plain(tr!("O Windows não sabe tocar este arquivo").into()));
                     if let Some(j) = self.e.as_ref().and_then(|e| art::job(e, (256.0 * d.k) as i32)) {
                         self.studio.want(vec![j]);
                     }

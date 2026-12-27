@@ -1,4 +1,5 @@
 //! Imprime pela janela de impressão do Windows.
+use smooth_base::tr;
 use crate::sheet::Sheets;
 use std::sync::Arc;
 use windows::core::*;
@@ -49,7 +50,7 @@ pub fn run(j: Job, data: Arc<Vec<u8>>, key: &str, spin: u8, name: &str) -> std::
         let dc = HDC(j.dc as _);
         let r = go(dc, &j, &data, key, spin, name, None);
         let _ = DeleteDC(dc);
-        r.map_err(|e| format!("Não foi possível imprimir: {}", e.message()))
+        r.map_err(|e| tr!("Não foi possível imprimir: {}", e.message()))
     }
 }
 unsafe fn go(dc: HDC, j: &Job, data: &[u8], key: &str, spin: u8, name: &str, file: Option<&str>) -> Result<()> {

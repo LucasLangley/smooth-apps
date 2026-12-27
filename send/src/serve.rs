@@ -1,5 +1,7 @@
 //! O servidor que o celular abre no navegador. Só atende a rede local, só quem leu o código, e só
 //! depois que a pessoa permite o aparelho no computador. Tudo o que chega é tratado como suspeito.
+use smooth_base::lang;
+use smooth_base::tr;
 use crate::net::near;
 use smooth_base::ops;
 use std::fs::File;
@@ -12,6 +14,18 @@ use std::time::{Duration, Instant};
 
 const PORT: u16 = 47810;
 const PAGE: &str = include_str!("page.html");
+/// A página na língua do computador: cada `[[texto]]` vira a tradução dele.
+fn page(nonce: &str) -> String {
+    let mut o = String::with_capacity(PAGE.len());
+    let mut rest = PAGE;
+    while let Some((a, b)) = rest.split_once("[[") {
+        let (s, b) = b.split_once("]]").unwrap_or((b, ""));
+        o.push_str(a);
+        o.push_str(lang::t(s));
+        rest = b;
+    }
+    (o + rest).replace("LOCALE", lang::locale()).replace("NONCE", nonce)
+}
 /// Conexões ao mesmo tempo, aparelhos esperando, tamanho de um texto e do pedido.
 const MOST: usize = 24;
 const WAITING: usize = 6;
@@ -89,7 +103,7 @@ impl Room {
 }
 /// 244 bits do gerador do Windows, em letras que cabem num endereço.
 fn secret() -> String {
-    let n = || windows::core::GUID::new().map(|g| g.to_u128()).expect("sem gerador de números");
+    let n = || windows::core::GUID::new().map(|g| g.to_u128()).expect(tr!("sem gerador de números"));
     format!("{:032x}", n() ^ n().rotate_left(61))
 }
 /// Compara sem parar na primeira diferença.
@@ -147,8 +161,8 @@ fn json(s: &str) -> String {
     o + "\""
 }
 fn device(agent: &str) -> &'static str {
-    let all = [("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Windows", "Computador"), ("Macintosh", "Mac"), ("Linux", "Linux")];
-    all.iter().find(|a| agent.contains(a.0)).map_or("Aparelho", |a| a.1)
+    let all = [("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android"), ("Windows", tr!("Computador")), ("Macintosh", "Mac"), ("Linux", "Linux")];
+    all.iter().find(|a| agent.contains(a.0)).map_or(tr!("Aparelho"), |a| a.1)
 }
 
 pub struct Server {
@@ -244,7 +258,7 @@ fn ask(s: &mut TcpStream) -> Result<Asked> {
         }
         // Um pedido a conta-gotas não segura o lugar dos outros.
         if b.len() > HEAD || began.elapsed() > Duration::from_secs(12) {
-            return Err(bad("pedido grande ou lento demais"));
+            return Err(bad(tr!("pedido grande ou lento demais")));
         }
         let mut c = [0; 4096];
         let n = s.read(&mut c)?;
@@ -296,7 +310,7 @@ impl Host {
             return self.page(s, a, ip);
         }
         if !a.path.starts_with("/a/") {
-            return plain(s, "404 Not Found", "Leia de novo o código que está na tela do computador.");
+            return plain(s, "404 Not Found", tr!("Leia de novo o código que está na tela do computador."));
         }
         let who = {
             let mut r = self.room();
@@ -335,7 +349,7 @@ impl Host {
                 r.guests.retain(|g| g.ok == Some(true) || g.seen.elapsed() < Duration::from_secs(120));
                 if r.guests.iter().filter(|g| g.ok != Some(true)).count() >= WAITING {
                     drop(r);
-                    return plain(s, "429 Too Many Requests", "Há aparelhos demais esperando.");
+                    return plain(s, "429 Too Many Requests", tr!("Há aparelhos demais esperando."));
                 }
                 let key = secret();
                 cookie = format!("Set-Cookie: smooth={key}; Path=/; HttpOnly; SameSite=Strict\r\n");
@@ -349,7 +363,7 @@ impl Host {
         }
         let nonce = secret();
         let more = format!("{cookie}Content-Security-Policy: default-src 'none'; style-src 'nonce-{nonce}'; script-src 'nonce-{nonce}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n");
-        reply(s, "200 OK", "text/html; charset=utf-8", &more, PAGE.replace("NONCE", &nonce).as_bytes())
+        reply(s, "200 OK", "text/html; charset=utf-8", &more, page(&nonce).as_bytes())
     }
     /// O que está à disposição do celular.
     fn state(&self) -> String {
@@ -368,9 +382,9 @@ impl Host {
         format!("{{\"ok\":1,\"items\":[{}]}}", v.join(","))
     }
     fn text(&self, s: &mut TcpStream, a: &Asked, who: &'static str) -> Result<()> {
-        let n: usize = a.head("content-length").parse().map_err(|_| bad("sem tamanho"))?;
+        let n: usize = a.head("content-length").parse().map_err(|_| bad(tr!("sem tamanho")))?;
         if n > TEXT {
-            return plain(s, "413 Content Too Large", "O texto é grande demais.");
+            return plain(s, "413 Content Too Large", tr!("O texto é grande demais."));
         }
         let mut b = a.rest.clone();
         b.truncate(n);
@@ -391,10 +405,10 @@ impl Host {
         let (stem, ext) = tidy(&name);
         let dir = self.room().folder.clone();
         if std::fs::create_dir_all(&dir).is_err() {
-            return plain(s, "500 Internal Server Error", "O computador não conseguiu abrir a pasta dos recebidos.");
+            return plain(s, "500 Internal Server Error", tr!("O computador não conseguiu abrir a pasta dos recebidos."));
         }
         if room_left(&dir).is_some_and(|n| n < size.saturating_add(200 << 20)) {
-            return plain(s, "507 Insufficient Storage", "Não cabe no disco do computador.");
+            return plain(s, "507 Insufficient Storage", tr!("Não cabe no disco do computador."));
         }
         let id = self.room().add(false, What::File { path: PathBuf::new(), name: format!("{stem}{ext}"), size }, Stage::Going(0), who);
         (self.bell)();
@@ -420,7 +434,7 @@ impl Host {
             Err(e) => {
                 let _ = std::fs::remove_file(&part);
                 if let Some(i) = g.item(id) {
-                    i.stage = Stage::Failed(if e.kind() == ErrorKind::StorageFull { "Faltou espaço no disco" } else { "Não chegou inteiro" });
+                    i.stage = Stage::Failed(if e.kind() == ErrorKind::StorageFull { tr!("Faltou espaço no disco") } else { tr!("Não chegou inteiro") });
                 }
                 Err(e)
             }
@@ -429,7 +443,7 @@ impl Host {
         (self.bell)();
         match r {
             Ok(()) => plain(s, "200 OK", "ok"),
-            Err(_) => plain(s, "500 Internal Server Error", "O arquivo não chegou inteiro."),
+            Err(_) => plain(s, "500 Internal Server Error", tr!("O arquivo não chegou inteiro.")),
         }
     }
     fn pour(&self, s: &mut TcpStream, a: &Asked, part: &Path, id: u32, size: u64) -> Result<()> {
@@ -468,9 +482,9 @@ impl Host {
             What::File { path, name, .. } => Some((path.clone(), name.clone())),
             _ => None,
         }) else {
-            return plain(s, "404 Not Found", "O computador já tirou este arquivo da lista.");
+            return plain(s, "404 Not Found", tr!("O computador já tirou este arquivo da lista."));
         };
-        let Ok(mut f) = File::open(&path) else { return plain(s, "410 Gone", "Este arquivo não está mais no computador.") };
+        let Ok(mut f) = File::open(&path) else { return plain(s, "410 Gone", tr!("Este arquivo não está mais no computador.")) };
         let size = f.metadata()?.len();
         // Um pedaço só, para continuar um download que parou.
         let part = a.head("range").strip_prefix("bytes=").and_then(|r| r.split_once('-')).and_then(|(x, y)| {

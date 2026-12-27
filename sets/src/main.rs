@@ -3,6 +3,8 @@
 mod links;
 mod sys;
 
+use smooth_base::lang::t;
+use smooth_base::tr;
 use links::{LINKS, OWN};
 use smooth_base::art::{Job, Key, Studio};
 use smooth_base::field::{Did, Field};
@@ -191,20 +193,20 @@ fn kept(s: &str) -> &'static str {
 const IDLES: [u32; 11] = [1, 3, 5, 10, 15, 20, 30, 60, 120, 300, 0];
 fn minutes(n: u32) -> String {
     match n {
-        0 => "Nunca".into(),
-        1 => "1 minuto".into(),
-        60 => "1 hora".into(),
-        n if n % 60 == 0 => format!("{} horas", n / 60),
-        n => format!("{n} minutos"),
+        0 => tr!("Nunca").into(),
+        1 => tr!("1 minuto").into(),
+        60 => tr!("1 hora").into(),
+        n if n % 60 == 0 => tr!("{} horas", n / 60),
+        n => tr!("{} minutos", n),
     }
 }
 fn speed(mbps: u64) -> String {
-    if mbps >= 1000 { format!("{} Gbps", format!("{:.1}", mbps as f64 / 1000.0).trim_end_matches(".0").replace('.', ",")) } else { format!("{mbps} Mbps") }
+    if mbps >= 1000 { format!("{} Gbps", format!("{:.1}", mbps as f64 / 1000.0).trim_end_matches(".0").replace('.', smooth_base::lang::comma())) } else { format!("{mbps} Mbps") }
 }
 fn uptime(s: u64) -> String {
     let (d, h, m) = (s / 86400, s / 3600 % 24, s / 60 % 60);
     let n = |n: u64, a: &str| if n == 1 { format!("1 {a}") } else { format!("{n} {a}s") };
-    if d > 0 { format!("{} e {}", n(d, "dia"), n(h, "hora")) } else if h > 0 { format!("{} e {}", n(h, "hora"), n(m, "minuto")) } else { n(m, "minuto") }
+    if d > 0 { tr!("{} e {}", n(d, tr!("dia")), n(h, tr!("hora"))) } else if h > 0 { tr!("{} e {}", n(h, tr!("hora")), n(m, tr!("minuto"))) } else { n(m, tr!("minuto")) }
 }
 
 /// Nas versões de teste, nomes inventados no lugar do que é da pessoa.
@@ -332,8 +334,8 @@ impl Sets {
     fn links(&self, v: &mut Vec<Piece>) {
         let mine: Vec<usize> = (0..LINKS.len()).filter(|i| LINKS[*i].page == self.page).collect();
         if !mine.is_empty() {
-            v.push(Piece::Head("Mais no Windows".into()));
-            v.extend(mine.into_iter().map(|i| line(LINKS[i].icon, LINKS[i].name, "", Ctl::Go(Act::Link(i)))));
+            v.push(Piece::Head(tr!("Mais no Windows").into()));
+            v.extend(mine.into_iter().map(|i| line(LINKS[i].icon, t(LINKS[i].name), "", Ctl::Go(Act::Link(i)))));
         }
     }
     fn flip(&self, icon: char, name: &str, sub: &str, f: Flag) -> Piece {
@@ -348,7 +350,7 @@ impl Sets {
         if a.size > 0 {
             s.push(files::size(a.size));
         }
-        Piece::Line(Line { icon: '\u{E71D}', art: a.icon.clone(), name: a.name.clone(), sub: s.join("  ·  "), ctl: Ctl::Button("Desinstalar", Act::Remove(i)) })
+        Piece::Line(Line { icon: '\u{E71D}', art: a.icon.clone(), name: a.name.clone(), sub: s.join("  ·  "), ctl: Ctl::Button(tr!("Desinstalar"), Act::Remove(i)) })
     }
     fn build(&mut self) {
         self.pieces = self.make();
@@ -364,31 +366,31 @@ impl Sets {
                 v.push(Piece::Screens);
                 for (i, m) in self.monitors.iter().enumerate() {
                     let n = self.monitors.len();
-                    v.push(Piece::Head(if n == 1 { m.name.clone() } else { format!("{}  {}{}", i + 1, m.name, if m.main { ", principal" } else { "" }) }));
-                    v.push(line('\u{E740}', "Resolução", "", Ctl::Pick(format!("{} × {}", m.r.2, m.r.3), Act::Drop(What::Size(i)))));
-                    v.push(line('\u{E72C}', "Frequência", "Quantas vezes por segundo a imagem se renova", Ctl::Pick(format!("{} Hz", m.hz), Act::Drop(What::Hertz(i)))));
+                    v.push(Piece::Head(if n == 1 { m.name.clone() } else { format!("{}  {}{}", i + 1, m.name, if m.main { tr!(", principal") } else { "" }) }));
+                    v.push(line('\u{E740}', tr!("Resolução"), "", Ctl::Pick(format!("{} × {}", m.r.2, m.r.3), Act::Drop(What::Size(i)))));
+                    v.push(line('\u{E72C}', tr!("Frequência"), tr!("Quantas vezes por segundo a imagem se renova"), Ctl::Pick(format!("{} Hz", m.hz), Act::Drop(What::Hertz(i)))));
                     if self.lights.get(i).copied().flatten().is_some() {
-                        v.push(self.slide('\u{E706}', "Brilho", "Direto no monitor", Dial::Light(i), percent));
+                        v.push(self.slide('\u{E706}', tr!("Brilho"), tr!("Direto no monitor"), Dial::Light(i), percent));
                     }
-                    v.push(line('\u{E8E9}', "Escala", "", Ctl::Text(format!("{}%", m.scale))));
+                    v.push(line('\u{E8E9}', tr!("Escala"), "", Ctl::Text(format!("{}%", m.scale))));
                 }
             }
             Page::Sound => {
                 for (mic, s, dial) in [(false, &self.out, Dial::Volume), (true, &self.mic, Dial::Mic)] {
-                    v.push(Piece::Head(if mic { "Entrada" } else { "Saída" }.into()));
+                    v.push(Piece::Head(if mic { tr!("Entrada") } else { tr!("Saída") }.into()));
                     let Some(dev) = s.all.get(s.at) else {
-                        v.push(Piece::Note(if mic { "Nenhum microfone ligado." } else { "Nenhuma caixa ou fone ligado." }.into()));
+                        v.push(Piece::Note(if mic { tr!("Nenhum microfone ligado.") } else { tr!("Nenhuma caixa ou fone ligado.") }.into()));
                         continue;
                     };
-                    v.push(line(if mic { '\u{E720}' } else { '\u{E7F5}' }, if mic { "Microfone" } else { "Aparelho" }, "", Ctl::Pick(dev.1.clone(), Act::Drop(if mic { What::In } else { What::Out }))));
-                    v.push(self.slide('\u{E767}', "Volume", "", dial, percent));
-                    v.push(line('\u{E74F}', if mic { "Microfone mudo" } else { "Sem som" }, "", Ctl::Switch(s.mute, Act::Mute(mic))));
+                    v.push(line(if mic { '\u{E720}' } else { '\u{E7F5}' }, if mic { tr!("Microfone") } else { tr!("Aparelho") }, "", Ctl::Pick(dev.1.clone(), Act::Drop(if mic { What::In } else { What::Out }))));
+                    v.push(self.slide('\u{E767}', tr!("Volume"), "", dial, percent));
+                    v.push(line('\u{E74F}', if mic { tr!("Microfone mudo") } else { tr!("Sem som") }, "", Ctl::Switch(s.mute, Act::Mute(mic))));
                 }
             }
             Page::Network => {
                 let r = self.radios;
                 if r.wifi.is_some() || r.blue.is_some() {
-                    v.push(Piece::Head("Sem fio".into()));
+                    v.push(Piece::Head(tr!("Sem fio").into()));
                     if let Some(on) = r.wifi {
                         v.push(line('\u{E701}', "Wi-Fi", "", Ctl::Switch(on, Act::Radio(false))));
                     }
@@ -397,114 +399,114 @@ impl Sets {
                     }
                 }
                 if self.nets.is_empty() {
-                    v.push(Piece::Note("Sem conexão com a internet.".into()));
+                    v.push(Piece::Note(tr!("Sem conexão com a internet.").into()));
                 }
                 for n in &self.nets {
                     v.push(Piece::Head(n.name.clone()));
-                    v.push(line(if n.wifi { '\u{E701}' } else { '\u{E839}' }, "Conectado", n.what.clone(), if n.mbps > 0 { Ctl::Text(speed(n.mbps)) } else { Ctl::None }));
-                    for (name, s) in [("Endereço IP", &n.ip), ("Roteador", &n.gate), ("DNS", &n.dns), ("Endereço físico (MAC)", &n.mac)] {
+                    v.push(line(if n.wifi { '\u{E701}' } else { '\u{E839}' }, tr!("Conectado"), n.what.clone(), if n.mbps > 0 { Ctl::Text(speed(n.mbps)) } else { Ctl::None }));
+                    for (name, s) in [(tr!("Endereço IP"), &n.ip), (tr!("Roteador"), &n.gate), ("DNS", &n.dns), (tr!("Endereço físico (MAC)"), &n.mac)] {
                         if !s.is_empty() {
                             v.push(line('\0', name, "", Ctl::Text(s.clone())));
                         }
                     }
                 }
                 if let Some(p) = self.paired.as_ref().filter(|p| !p.is_empty()) {
-                    v.push(Piece::Head("Aparelhos Bluetooth".into()));
-                    v.extend(p.iter().map(|(n, on)| line('\u{E702}', n.clone(), if *on { "Conectado" } else { "Pareado" }, Ctl::None)));
+                    v.push(Piece::Head(tr!("Aparelhos Bluetooth").into()));
+                    v.extend(p.iter().map(|(n, on)| line('\u{E702}', n.clone(), if *on { tr!("Conectado") } else { tr!("Pareado") }, Ctl::None)));
                 }
             }
             Page::Look => {
                 v.push(Piece::Modes);
-                v.push(self.flip('\u{E737}', "Barra e Iniciar escuros", "Separado do tema dos programas", Flag::SystemDark));
-                v.push(self.flip('\u{E81E}', "Transparência", "O efeito de vidro das janelas", Flag::Glass));
-                v.push(self.flip('\u{E805}', "Animações", "Desligar faz tudo aparecer de uma vez", Flag::Animations));
-                v.push(Piece::Head("Papel de parede".into()));
+                v.push(self.flip('\u{E737}', tr!("Barra e Iniciar escuros"), tr!("Separado do tema dos programas"), Flag::SystemDark));
+                v.push(self.flip('\u{E81E}', tr!("Transparência"), tr!("O efeito de vidro das janelas"), Flag::Glass));
+                v.push(self.flip('\u{E805}', tr!("Animações"), tr!("Desligar faz tudo aparecer de uma vez"), Flag::Animations));
+                v.push(Piece::Head(tr!("Papel de parede").into()));
                 v.push(Piece::Wall);
             }
             Page::Apps => match &self.apps {
-                None => v.push(Piece::Note("Lendo a lista…".into())),
+                None => v.push(Piece::Note(tr!("Lendo a lista…").into())),
                 Some(a) => {
-                    v.push(Piece::Head(format!("{} programas, {}", a.len(), files::size(a.iter().map(|a| a.size).sum()))));
+                    v.push(Piece::Head(tr!("{} programas, {}", a.len(), files::size(a.iter().map(|a| a.size).sum()))));
                     v.extend(a.iter().enumerate().map(|(i, a)| self.app(i, a)));
                 }
             },
             Page::Startup => {
                 let on = self.starts.iter().filter(|s| s.on).count();
                 v.push(Piece::Head(match on {
-                    0 => "Nenhum abre com o Windows".into(),
-                    1 => "1 abre com o Windows".into(),
-                    n => format!("{n} abrem com o Windows"),
+                    0 => tr!("Nenhum abre com o Windows").into(),
+                    1 => tr!("1 abre com o Windows").into(),
+                    n => tr!("{} abrem com o Windows", n),
                 }));
                 for (i, s) in self.starts.iter().enumerate() {
                     let exe = PathBuf::from(sys::split(&s.line).0);
-                    let sub = if s.admin { "Vale para todos os usuários".into() } else { exe.to_string_lossy().into_owned() };
+                    let sub = if s.admin { tr!("Vale para todos os usuários").into() } else { exe.to_string_lossy().into_owned() };
                     v.push(Piece::Line(Line { icon: '\u{E71D}', art: Some(exe).filter(|e| e.exists()), name: s.name.clone(), sub, ctl: Ctl::Switch(s.on, if s.admin { Act::Admin } else { Act::Start(i) }) }));
                 }
             }
             Page::Power => {
                 let bat = sys::battery();
                 if let Some((n, plug)) = bat {
-                    v.push(line('\u{E83F}', "Bateria", if plug { "Na tomada" } else { "Fora da tomada" }, Ctl::Meter(1.0 - n as f32 / 100.0, format!("{n}%"))));
+                    v.push(line('\u{E83F}', tr!("Bateria"), if plug { tr!("Na tomada") } else { tr!("Fora da tomada") }, Ctl::Meter(1.0 - n as f32 / 100.0, format!("{n}%"))));
                 }
-                for (battery, head) in [(false, "Na tomada"), (true, "Na bateria")] {
+                for (battery, head) in [(false, tr!("Na tomada")), (true, tr!("Na bateria"))] {
                     if battery && bat.is_none() {
                         continue;
                     }
-                    v.push(Piece::Head(if bat.is_none() { "Depois de um tempo parado".into() } else { head.into() }));
-                    for (sleep, icon, name) in [(false, '\u{E7F4}', "Desligar a tela"), (true, '\u{E708}', "Dormir")] {
+                    v.push(Piece::Head(if bat.is_none() { tr!("Depois de um tempo parado").into() } else { head.into() }));
+                    for (sleep, icon, name) in [(false, '\u{E7F4}', tr!("Desligar a tela")), (true, '\u{E708}', tr!("Dormir"))] {
                         if let Some(m) = self.idle(sleep, battery) {
                             v.push(line(icon, name, "", Ctl::Pick(minutes(m), Act::Drop(What::Idle(sleep, battery)))));
                         }
                     }
                 }
                 if let Some(p) = self.plans.0.get(self.plans.1) {
-                    v.push(Piece::Head("Desempenho".into()));
-                    v.push(line('\u{E9F5}', "Plano de energia", "", if self.plans.0.len() > 1 { Ctl::Pick(p.1.clone(), Act::Drop(What::Plan)) } else { Ctl::Text(p.1.clone()) }));
+                    v.push(Piece::Head(tr!("Desempenho").into()));
+                    v.push(line('\u{E9F5}', tr!("Plano de energia"), "", if self.plans.0.len() > 1 { Ctl::Pick(p.1.clone(), Act::Drop(What::Plan)) } else { Ctl::Text(p.1.clone()) }));
                 }
             }
             Page::Input => {
                 v.push(Piece::Head("Mouse".into()));
                 let n = |x: f32| format!("{x:.0}");
-                v.push(self.slide('\u{E962}', "Velocidade do ponteiro", "", Dial::Pointer, n));
-                v.push(self.flip('\u{E7C9}', "Precisão do ponteiro", "Anda mais quando a mão vai mais rápido", Flag::Precise));
-                v.push(self.slide('\u{E8CB}', "Rolagem", "Linhas a cada passo da roda", Dial::Wheel, n));
-                v.push(self.slide('\u{E8B0}', "Duplo clique", "Tempo máximo entre os dois cliques", Dial::Double, |x| format!("{:.1} s", x / 1000.0).replace('.', ",")));
-                v.push(self.flip('\u{E8AB}', "Trocar os botões", "Para usar com a mão esquerda", Flag::Swap));
-                v.push(Piece::Head("Teclado".into()));
-                v.push(self.slide('\u{E765}', "Espera para repetir", "Segurando uma tecla", Dial::Delay, |x| ["Curta", "Média", "Longa", "Maior"][(x.round() as usize).min(3)].into()));
-                v.push(self.slide('\u{E8EE}', "Velocidade da repetição", "", Dial::Repeat, |x| format!("{:.0}/s", 2.5 + x * 27.5 / 31.0)));
+                v.push(self.slide('\u{E962}', tr!("Velocidade do ponteiro"), "", Dial::Pointer, n));
+                v.push(self.flip('\u{E7C9}', tr!("Precisão do ponteiro"), tr!("Anda mais quando a mão vai mais rápido"), Flag::Precise));
+                v.push(self.slide('\u{E8CB}', tr!("Rolagem"), tr!("Linhas a cada passo da roda"), Dial::Wheel, n));
+                v.push(self.slide('\u{E8B0}', tr!("Duplo clique"), tr!("Tempo máximo entre os dois cliques"), Dial::Double, |x| format!("{:.1} s", x / 1000.0).replace('.', smooth_base::lang::comma())));
+                v.push(self.flip('\u{E8AB}', tr!("Trocar os botões"), tr!("Para usar com a mão esquerda"), Flag::Swap));
+                v.push(Piece::Head(tr!("Teclado").into()));
+                v.push(self.slide('\u{E765}', tr!("Espera para repetir"), tr!("Segurando uma tecla"), Dial::Delay, |x| [tr!("Curta"), tr!("Média"), tr!("Longa"), tr!("Maior")][(x.round() as usize).min(3)].into()));
+                v.push(self.slide('\u{E8EE}', tr!("Velocidade da repetição"), "", Dial::Repeat, |x| format!("{:.0}/s", 2.5 + x * 27.5 / 31.0)));
             }
             Page::Privacy => {
-                v.push(Piece::Head("Avisos".into()));
-                v.push(self.flip('\u{EA8F}', "Notificações", "De todos os programas", Flag::Toasts));
-                v.push(self.flip('\u{E734}', "Sugestões no menu Iniciar", "Propagandas de aplicativos", Flag::Suggestions));
-                v.push(Piece::Head("O que o Windows guarda".into()));
-                v.push(self.flip('\u{E77F}', "Histórico do que foi copiado", "Abre com Win+V", Flag::ClipHistory));
-                v.push(self.flip('\u{E81C}', "Programas mais usados", "O Iniciar lembra o que você abre", Flag::LaunchTracking));
-                v.push(self.flip('\u{E789}', "Anúncios personalizados", "Um número que identifica você para os anunciantes", Flag::AdId));
+                v.push(Piece::Head(tr!("Avisos").into()));
+                v.push(self.flip('\u{EA8F}', tr!("Notificações"), tr!("De todos os programas"), Flag::Toasts));
+                v.push(self.flip('\u{E734}', tr!("Sugestões no menu Iniciar"), tr!("Propagandas de aplicativos"), Flag::Suggestions));
+                v.push(Piece::Head(tr!("O que o Windows guarda").into()));
+                v.push(self.flip('\u{E77F}', tr!("Histórico do que foi copiado"), tr!("Abre com Win+V"), Flag::ClipHistory));
+                v.push(self.flip('\u{E81C}', tr!("Programas mais usados"), tr!("O Iniciar lembra o que você abre"), Flag::LaunchTracking));
+                v.push(self.flip('\u{E789}', tr!("Anúncios personalizados"), tr!("Um número que identifica você para os anunciantes"), Flag::AdId));
             }
             Page::System => {
                 let m = &self.machine;
                 v.push(Piece::Head(m.name.clone()));
-                v.push(line('\u{E950}', "Processador", "", Ctl::Text(m.cpu.trim().into())));
-                v.push(line('\u{E7F4}', "Placa de vídeo", "", Ctl::Text(m.gpu.join(", "))));
-                v.push(line('\u{E964}', "Memória", "", Ctl::Text(format!("{:.0} GB", m.ram as f64 / (1u64 << 30) as f64))));
+                v.push(line('\u{E950}', tr!("Processador"), "", Ctl::Text(m.cpu.trim().into())));
+                v.push(line('\u{E7F4}', tr!("Placa de vídeo"), "", Ctl::Text(m.gpu.join(", "))));
+                v.push(line('\u{E964}', tr!("Memória"), "", Ctl::Text(format!("{:.0} GB", m.ram as f64 / (1u64 << 30) as f64))));
                 if !m.board.is_empty() {
-                    v.push(line('\u{E9F5}', "Placa-mãe", "", Ctl::Text(m.board.clone())));
+                    v.push(line('\u{E9F5}', tr!("Placa-mãe"), "", Ctl::Text(m.board.clone())));
                 }
-                v.push(line('\u{E770}', "Windows", format!("Compilação {}", m.build), Ctl::Text(m.windows.clone())));
-                v.push(line('\u{E823}', "Ligado há", "", Ctl::Text(uptime(m.up))));
-                v.push(Piece::Head("Discos".into()));
+                v.push(line('\u{E770}', "Windows", tr!("Compilação {}", m.build), Ctl::Text(m.windows.clone())));
+                v.push(line('\u{E823}', tr!("Ligado há"), "", Ctl::Text(uptime(m.up))));
+                v.push(Piece::Head(tr!("Discos").into()));
                 for d in &self.drives {
                     if let Some((free, total)) = d.room {
-                        v.push(line(d.icon, d.name.clone(), format!("{} livres de {}", files::size(free), files::size(total)), Ctl::Meter(1.0 - free as f32 / total as f32, String::new())));
+                        v.push(line(d.icon, d.name.clone(), tr!("{} livres de {}", files::size(free), files::size(total)), Ctl::Meter(1.0 - free as f32 / total as f32, String::new())));
                     }
                 }
-                v.push(self.flip('\u{E74D}', "Limpar sozinho", "Apaga temporários quando falta espaço", Flag::StorageSense));
-                v.push(Piece::Head("Arquivos e jogos".into()));
-                v.push(self.flip('\u{E8A5}', "Mostrar a extensão dos arquivos", "Como .txt e .jpg, no Explorador", Flag::Extensions));
-                v.push(self.flip('\u{E7B3}', "Mostrar arquivos ocultos", "No Explorador", Flag::Hidden));
-                v.push(self.flip('\u{E7FC}', "Modo de jogo", "Dá preferência ao jogo aberto", Flag::GameMode));
+                v.push(self.flip('\u{E74D}', tr!("Limpar sozinho"), tr!("Apaga temporários quando falta espaço"), Flag::StorageSense));
+                v.push(Piece::Head(tr!("Arquivos e jogos").into()));
+                v.push(self.flip('\u{E8A5}', tr!("Mostrar a extensão dos arquivos"), tr!("Como .txt e .jpg, no Explorador"), Flag::Extensions));
+                v.push(self.flip('\u{E7B3}', tr!("Mostrar arquivos ocultos"), tr!("No Explorador"), Flag::Hidden));
+                v.push(self.flip('\u{E7FC}', tr!("Modo de jogo"), tr!("Dá preferência ao jogo aberto"), Flag::GameMode));
             }
         }
         self.links(&mut v);
@@ -518,26 +520,26 @@ impl Sets {
             let s = files::plain(s);
             words.iter().all(|w| s.contains(w))
         };
-        let title = |p: Page| PAGES.iter().find(|x| x.0 == p).map(|x| (x.1, x.2)).unwrap();
+        let title = |p: Page| PAGES.iter().find(|x| x.0 == p).map(|x| (x.1, t(x.2))).unwrap();
         let mut v = vec![];
         for (name, page, more) in OWN {
-            let t = title(*page);
-            if has(&format!("{name} {more} {}", t.1)) {
-                v.push(line(t.0, *name, t.1, Ctl::Go(Act::Page(*page))));
+            let (at, name, more) = (title(*page), t(name), t(more));
+            if has(&format!("{name} {more} {}", at.1)) {
+                v.push(line(at.0, name, at.1, Ctl::Go(Act::Page(*page))));
             }
         }
         for (i, l) in LINKS.iter().enumerate() {
-            if has(&format!("{} {} {}", l.name, l.words, title(l.page).1)) {
-                v.push(line(l.icon, l.name, "Abre a tela do Windows", Ctl::Go(Act::Link(i))));
+            if has(&format!("{} {} {}", t(l.name), t(l.words), title(l.page).1)) {
+                v.push(line(l.icon, t(l.name), tr!("Abre a tela do Windows"), Ctl::Go(Act::Link(i))));
             }
         }
         let apps: Vec<Piece> = self.apps.iter().flatten().enumerate().filter(|(_, a)| has(&a.name)).take(12).map(|(i, a)| self.app(i, a)).collect();
         if !apps.is_empty() {
-            v.push(Piece::Head("Programas instalados".into()));
+            v.push(Piece::Head(tr!("Programas instalados").into()));
             v.extend(apps);
         }
         if v.is_empty() {
-            v.push(Piece::Note("Nada com esse nome.".into()));
+            v.push(Piece::Note(tr!("Nada com esse nome.").into()));
         }
         v
     }
@@ -560,7 +562,7 @@ impl Sets {
     fn changed(&mut self, d: &mut Desk<Self>, r: Result<()>) {
         if let Err(e) = r {
             let m = e.message();
-            d.say(format!("O Windows não deixou mudar: {}", if m.is_empty() { "sem explicação".into() } else { m }));
+            d.say(tr!("O Windows não deixou mudar: {}", if m.is_empty() { tr!("sem explicação").into() } else { m }));
         }
         self.build();
         d.paint();
@@ -689,13 +691,14 @@ impl Program for Sets {
         let pal = ui.pal;
         let size = ui.size;
         let f = rect((ui.bar.right() - 264.0).max(ui.bar.x), ui.bar.y - 1.0, (ui.bar.w).min(264.0), 36.0);
-        self.from = ui.field(p, f, '\u{E721}', "Procurar um ajuste", &self.query, self.typing, Act::Search);
+        self.from = ui.field(p, f, '\u{E721}', tr!("Procurar um ajuste"), &self.query, self.typing, Act::Search);
         if !self.query.is_empty() {
-            ui.icon(p, rect(f.right() - 33.0, f.y + 3.0, 30.0, 30.0), '\u{E711}', false, "Limpar", Act::Clear);
+            ui.icon(p, rect(f.right() - 33.0, f.y + 3.0, 30.0, 30.0), '\u{E711}', false, tr!("Limpar"), Act::Clear);
         }
         let small = Self::side(size) < 60.0;
         let at = self.query.is_empty().then_some(self.page);
         for (i, (page, icon, name, _)) in PAGES.iter().enumerate() {
+            let name = t(name);
             let r = self.tab(i, size);
             let on = at == Some(*page);
             p.icon(*icon, rect(r.x + 4.0, r.y, 38.0, r.h), 16.0, if on { pal.accent } else { pal.text });
@@ -708,7 +711,8 @@ impl Program for Sets {
         }
         let x = PAD * 2.0 + Self::side(size) + 6.0;
         let (_, _, name, sub) = PAGES.iter().find(|p| p.0 == self.page).unwrap();
-        let (name, sub) = if self.query.is_empty() { (*name, *sub) } else { ("Resultados", "Enter abre o primeiro") };
+        let (name, sub) = (t(name), t(sub));
+        let (name, sub) = if self.query.is_empty() { (name, sub) } else { (tr!("Resultados"), tr!("Enter abre o primeiro")) };
         p.text(name, rect(x + 2.0, BAR, size.0 - x - 20.0, 30.0), style(22.0, 700, pal.text, Align::Left));
         p.text(sub, rect(x + 2.0, BAR + 29.0, size.0 - x - 20.0, 20.0), style(12.5, 450, pal.dim, Align::Left));
     }
@@ -755,7 +759,7 @@ impl Program for Sets {
                         None => p.fill(a, 14.0, pal.well),
                     }
                     p.stroke(a, 14.0, 1.0, pal.line);
-                    ui.button(p, rect(a.right() + 16.0, a.cy() - 18.0, 132.0, 36.0), "Trocar imagem", Tone::Accent, Act::Wall);
+                    ui.button(p, rect(a.right() + 16.0, a.cy() - 18.0, 132.0, 36.0), tr!("Trocar imagem"), Tone::Accent, Act::Wall);
                 }
             }
         }
@@ -811,20 +815,20 @@ impl Program for Sets {
             Act::Choose(w, i) => self.choose(d, w, i),
             Act::Link(i) => {
                 if sys::REAL && !files::open(Path::new(LINKS[i].uri)) {
-                    d.say("O Windows não abriu essa tela");
+                    d.say(tr!("O Windows não abriu essa tela"));
                 }
                 Ok(())
             }
             Act::Copy(i) => {
                 if let Some(Piece::Line(Line { ctl: Ctl::Text(s), .. })) = self.view().get(i) {
                     if ops::put_text(d.hwnd, s).is_ok() {
-                        d.say("Copiado");
+                        d.say(tr!("Copiado"));
                     }
                 }
                 Ok(())
             }
             Act::Wall => {
-                d.modal(|h| pick::open(h, &[("Imagens", "*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.heic")]), |me, d, v: Vec<PathBuf>| {
+                d.modal(|h| pick::open(h, &[(tr!("Imagens"), "*.jpg;*.jpeg;*.png;*.bmp;*.webp;*.heic")]), |me, d, v: Vec<PathBuf>| {
                     if let Some(p) = v.first() {
                         let r = sys::set_wallpaper(p);
                         me.changed(d, r);
@@ -836,12 +840,12 @@ impl Program for Sets {
             }
             Act::Remove(i) => {
                 let Some(a) = self.apps.as_ref().and_then(|a| a.get(i)) else { return Ok(()) };
-                let title = format!("Desinstalar {}?", a.name);
-                d.ask(title, "Vai abrir o desinstalador do próprio programa, que mostra o que fazer.", vec![Reply { text: "Desinstalar", tone: Tone::Red, act: Some(Act::RemoveNow(i)) }, Reply { text: "Cancelar", tone: Tone::Plain, act: None }])
+                let title = tr!("Desinstalar {}?", a.name);
+                d.ask(title, tr!("Vai abrir o desinstalador do próprio programa, que mostra o que fazer."), vec![Reply { text: tr!("Desinstalar"), tone: Tone::Red, act: Some(Act::RemoveNow(i)) }, Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None }])
             }
             Act::RemoveNow(i) => {
                 let Some(a) = self.apps.as_ref().and_then(|a| a.get(i)) else { return Ok(()) };
-                d.say(if sys::remove(d.hwnd, a) { "Abrindo o desinstalador…" } else { "O desinstalador não abriu" });
+                d.say(if sys::remove(d.hwnd, a) { tr!("Abrindo o desinstalador…") } else { tr!("O desinstalador não abriu") });
                 Ok(())
             }
             Act::Start(i) => {
@@ -854,14 +858,14 @@ impl Program for Sets {
                 Ok(())
             }
             Act::Admin => {
-                d.say("Esse vale para todos: mude em Inicialização no Windows");
+                d.say(tr!("Esse vale para todos: mude em Inicialização no Windows"));
                 Ok(())
             }
             Act::KeepMode => {
                 d.stop(BACK);
                 if let Some((dev, size, hz)) = self.trial.take() {
                     sys::set_mode(&dev, size, hz, true);
-                    d.say("Tela ajustada");
+                    d.say(tr!("Tela ajustada"));
                 }
                 Ok(())
             }
@@ -945,7 +949,7 @@ impl Program for Sets {
                         }
                         Got::Wall(i) => self.wall = i.map(|i| i.bitmap()),
                         Got::Failed(s) => {
-                            d.say(format!("O Windows não deixou mudar: {s}"));
+                            d.say(tr!("O Windows não deixou mudar: {}", s));
                             self.load(d);
                         }
                     }
@@ -1158,14 +1162,14 @@ impl Sets {
                 }
                 let dev = m.dev.clone();
                 if !sys::set_mode(&dev, to.0, to.1, false) {
-                    d.say("O monitor não aceitou esse tamanho");
+                    d.say(tr!("O monitor não aceitou esse tamanho"));
                     return Ok(());
                 }
                 self.trial = Some((dev, to.0, to.1));
                 self.load(d);
                 d.timer(BACK, 15_000);
                 // Enter volta: com a tela apagada, é a tecla que alguém apertaria.
-                return d.ask("Ficar com a tela assim?", "Sem resposta, volta como estava em 15 segundos.", vec![Reply { text: "Voltar", tone: Tone::Accent, act: Some(Act::UndoMode) }, Reply { text: "Manter", tone: Tone::Plain, act: Some(Act::KeepMode) }]);
+                return d.ask(tr!("Ficar com a tela assim?"), tr!("Sem resposta, volta como estava em 15 segundos."), vec![Reply { text: tr!("Voltar"), tone: Tone::Accent, act: Some(Act::UndoMode) }, Reply { text: tr!("Manter"), tone: Tone::Plain, act: Some(Act::KeepMode) }]);
             }
             What::Plan => {
                 let Some(p) = self.plans.0.get(i) else { return Ok(()) };
@@ -1240,7 +1244,7 @@ impl Sets {
             }
             Ctl::Text(s) => {
                 p.text(s, c, style(13.0, 450, pal.dim, Align::Right));
-                ui.push_tip(rect(c.x - 8.0, r.cy() - 15.0, c.w + 16.0, 30.0), Act::Copy(i), "Copiar");
+                ui.push_tip(rect(c.x - 8.0, r.cy() - 15.0, c.w + 16.0, 30.0), Act::Copy(i), tr!("Copiar"));
             }
             Ctl::Go(_) => p.icon('\u{E76C}', c, 10.0, pal.dim),
             Ctl::Meter(v, s) => {
@@ -1273,7 +1277,7 @@ impl Sets {
     fn modes(&self, p: &mut Painter, ui: &mut Ui<Act>, r: Rect) {
         let pal = ui.pal;
         let dark = self.on(Flag::AppsDark);
-        for (i, (name, on)) in [("Claro", !dark), ("Escuro", dark)].into_iter().enumerate() {
+        for (i, (name, on)) in [(tr!("Claro"), !dark), (tr!("Escuro"), dark)].into_iter().enumerate() {
             let a = rect(r.x + i as f32 * 178.0, r.y + 2.0, 166.0, 110.0);
             let (back, card, ink) = if i == 0 { (rgb(0xdfe3ea), Color::WHITE, rgb(0x2a2d34)) } else { (rgb(0x15171c), rgb(0x272a31), rgb(0xe8eaf0)) };
             p.fill(a, 14.0, back);
