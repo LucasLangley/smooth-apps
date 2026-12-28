@@ -372,14 +372,26 @@ impl Crew {
         let pal = ui.pal;
         let i = (f == REPLY) as usize;
         let s = self.fields[f].string();
-        let w = m.w - 24.0 - 14.0 - 48.0;
+        let w = m.w - 24.0 - 14.0 - 82.0;
         let rows = p.shared().kind("", 13.0, 450, true, 20.0).and_then(|k| p.shared().para(&k, &s, w, 0.0)).map_or(1, |l| l.rows + s.ends_with('\n') as usize);
-        self.say_h[i] = rows.clamp(1, 8) as f32 * 20.0 + 22.0;
+        // Os anexos ficam dentro da caixa, em cima do que se escreve.
+        let names: Vec<String> = self.clips(f).iter().map(|p| p.file_name().unwrap_or_default().to_string_lossy().into_owned()).collect();
+        let (mut spots, mut at) = (vec![], (0.0f32, 0.0f32));
+        for n in &names {
+            let q = (p.measure(n, 12.5, 550) + 74.0).min(240.0);
+            if at.0 > 0.0 && at.0 + q > m.w - 24.0 - 20.0 {
+                at = (0.0, at.1 + 36.0);
+            }
+            spots.push(rect(at.0, at.1, q, 30.0));
+            at.0 += q + 6.0;
+        }
+        let top = if names.is_empty() { 0.0 } else { at.1 + 38.0 };
+        self.say_h[i] = rows.clamp(1, 8) as f32 * 20.0 + 22.0 + top;
         let r = rect(m.x + 12.0, m.bottom() - self.say_h[i] - 30.0, m.w - 24.0, self.say_h[i]);
         let on = self.focus == f;
         p.fill(r, 14.0, pal.well);
         p.stroke(r, 14.0, if on { 1.4 } else { 1.0 }, if on { pal.accent.alpha(0.85) } else { pal.line });
-        let t = rect(r.x + 14.0, r.y + 11.0, w, r.h - 22.0);
+        let t = rect(r.x + 14.0, r.y + 11.0 + top, w, r.h - 22.0 - top);
         if s.is_empty() {
             let who = if room.direct { room.who.first().map_or(String::new(), |a| self.name(*a)) } else { self.title(room) };
             let hint = if f == REPLY { tr!("Responder no tópico").to_string() } else if room.direct { tr!("Mensagem para {}", who) } else { tr!("Mensagem em #{}, use @ para chamar alguém", who) };
@@ -389,9 +401,15 @@ impl Crew {
         if on {
             ui.caret = caret;
         }
-        ui.text(rect(r.x, r.y, r.w - 46.0, r.h), Act::Field(f));
+        ui.text(rect(r.x, r.y + top, r.w - 80.0, r.h - top), Act::Field(f));
+        for (n, (q, name)) in spots.iter().zip(&names).enumerate() {
+            let q = rect(r.x + 10.0 + q.x, r.y + 9.0 + q.y, q.w, q.h);
+            draw_file(p, &pal, rect(q.x, q.y, q.w, q.h), name);
+            ui.icon(p, rect(q.right() - 27.0, q.y + 3.0, 24.0, 24.0), '\u{E711}', false, tr!("Tirar"), Act::Unclip(f, n));
+        }
+        ui.icon(p, rect(r.right() - 72.0, r.bottom() - 36.0, 30.0, 30.0), '\u{E723}', false, tr!("Anexar arquivos (ou arraste e cole aqui)"), Act::Clip(f));
         let b = rect(r.right() - 38.0, r.bottom() - 36.0, 30.0, 30.0);
-        let ready = !s.trim().is_empty();
+        let ready = !s.trim().is_empty() || !names.is_empty();
         p.fill(b, 10.0, if ready { pal.accent } else { pal.track });
         p.icon('\u{E74A}', b, 13.0, if ready { pal.on_accent } else { pal.faint });
         ui.push_tip(b, Act::Send(f), tr!("Enviar (Enter)"));
@@ -449,7 +467,7 @@ impl Crew {
                 last = None;
             }
             let head = last.is_none_or(|l| l.from != m.from || m.at - l.at > 300) || m.from != ME || !m.by.is_empty();
-            let mut h = if m.text.is_empty() { 0.0 } else { page(m.id, &m.text) } + if head { 34.0 } else { 6.0 } + self.pics_h(&m.pics, tw);
+            let mut h = if m.text.is_empty() { 0.0 } else { page(m.id, &m.text) } + if head { 34.0 } else { 6.0 } + self.pics_h(&self.shown(m), tw) + others(m).count() as f32 * FILE;
             if !m.steps.is_empty() {
                 h += 26.0 + if self.open.contains(&m.id) { m.steps.iter().map(|s| step_h(p, s, tw)).sum::<f32>() + 4.0 } else { 0.0 };
             }
@@ -464,7 +482,7 @@ impl Crew {
             if !r.text.trim().is_empty() {
                 h += page(live(r.id), &r.text) + 6.0;
             }
-            h += self.pics_h(&r.pics, tw);
+            h += self.pics_h(&self.made(r), tw);
             if let Some(a) = r.asks.first() {
                 let e = paras.entry(r.id);
                 let made = match e {
@@ -487,13 +505,12 @@ impl Crew {
         self.tall[side as usize] = if self.rows[side as usize].is_empty() { 160.0 } else { y + 10.0 };
     }
     /// O tamanho em que uma imagem aparece, sem abrir ela inteira.
-    fn pic_size(&self, name: &str, w: f32) -> (f32, f32) {
-        let (a, b) = *self.sizes.borrow_mut().entry(name.into()).or_insert_with(|| {
+    fn pic_size(&self, p: &Path, w: f32) -> (f32, f32) {
+        let (a, b) = *self.sizes.borrow_mut().entry(p.into()).or_insert_with(|| {
             let mut h = [0u8; 24];
-            let p = store::pic(&self.dir, name);
-            let png = std::fs::File::open(&p).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut h)).is_ok() && h[1..4] == *b"PNG";
+            let png = std::fs::File::open(p).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut h)).is_ok() && h[1..4] == *b"PNG";
             let n = |i: usize| u32::from_be_bytes([h[i], h[i + 1], h[i + 2], h[i + 3]]).clamp(1, 1 << 16) as f32;
-            if png { (n(16), n(20)) } else { Image::load(&p).map_or((0.0, 0.0), |i| (i.w as f32, i.h as f32)) }
+            if png { (n(16), n(20)) } else { Image::load(p).map_or((0.0, 0.0), |i| (i.w as f32, i.h as f32)) }
         });
         if a * b == 0.0 {
             return (w.min(280.0), 44.0);
@@ -501,11 +518,14 @@ impl Crew {
         let k = (PIC / a.max(b)).min(w / a).min(1.0);
         ((a * k).max(24.0), (b * k).max(24.0))
     }
-    fn pics_h(&self, v: &[String], w: f32) -> f32 {
+    fn made(&self, r: &Run) -> Vec<PathBuf> {
+        r.pics.iter().map(|n| store::pic(&self.dir, n)).collect()
+    }
+    fn pics_h(&self, v: &[PathBuf], w: f32) -> f32 {
         v.iter().map(|n| self.pic_size(n, w).1 + 10.0).sum()
     }
     #[allow(clippy::too_many_arguments)]
-    fn draw_pics(&self, p: &Painter, ui: &mut Ui<Act>, id: u64, v: &[String], x: f32, mut y: f32, w: f32, view: Option<Rect>) {
+    fn draw_pics(&self, p: &Painter, ui: &mut Ui<Act>, id: u64, v: &[PathBuf], x: f32, mut y: f32, w: f32, view: Option<Rect>) {
         for (i, n) in v.iter().enumerate() {
             let (a, b) = self.pic_size(n, w);
             let r = rect(x, y + 6.0, a, b);
@@ -519,7 +539,7 @@ impl Crew {
                 all.clear();
             }
             let pic = all.entry(n.clone()).or_insert_with(|| {
-                let i = Image::load(&store::pic(&self.dir, n)).ok()?;
+                let i = Image::load(n).ok()?;
                 let (w, h) = ((a * p.scale).round() as u32, (b * p.scale).round() as u32);
                 Some(if w < i.w { i.resize(w.max(1), h.max(1)).ok()? } else { i }.bitmap())
             });
@@ -636,8 +656,17 @@ impl Crew {
             g.draw(p, &pal, q.x + ix, y, |r, c| if seen(view, r) { ui.round(r, 7.0, Act::Click(m.id, side, c)) });
             y += g.h;
         }
-        self.draw_pics(p, ui, m.id, &m.pics, q.x + ix, y, tw, view);
-        y += self.pics_h(&m.pics, tw);
+        let pics = self.shown(m);
+        self.draw_pics(p, ui, m.id, &pics, q.x + ix, y, tw, view);
+        y += self.pics_h(&pics, tw);
+        for (i, n) in others(m) {
+            let c = rect(q.x + ix, y + 6.0, (p.measure(n, 13.0, 550) + 58.0).min(tw), FILE - 8.0);
+            draw_file(p, &pal, c, n);
+            if seen(view, c) {
+                ui.round(c, 11.0, Act::OpenFile(m.id, i as u8));
+            }
+            y += FILE;
+        }
         let all = if side { 0 } else { self.msgs.iter().filter(|r| r.thread == m.id).count() };
         if all > 0 {
             let s = if all == 1 { tr!("1 resposta no tópico").to_string() } else { tr!("{} respostas no tópico", all) };
@@ -675,8 +704,9 @@ impl Crew {
             g.draw(p, &pal, x, y, |r, c| if seen(view, r) { ui.round(r, 7.0, Act::Click(live(l.id), side, c)) });
             y += g.h + 4.0;
         }
-        self.draw_pics(p, ui, live(l.id), &l.pics, x, y, tw, view);
-        y += self.pics_h(&l.pics, tw);
+        let pics = self.made(l);
+        self.draw_pics(p, ui, live(l.id), &pics, x, y, tw, view);
+        y += self.pics_h(&pics, tw);
         if let (Some(a), Some((_, long, para))) = (l.asks.first(), self.paras.get(&l.id)) {
             let cut = *long && !l.wide;
             let shown = if cut { LINES as f32 * 18.0 } else { para.height };
@@ -1078,6 +1108,26 @@ fn kind(k: &str) -> &str {
         "fato" => tr!("fato"),
         _ => tr!("nota"),
     }
+}
+/// A altura da linha de um arquivo numa mensagem.
+const FILE: f32 = 44.0;
+/// Os anexos que não são imagens, com o lugar deles na lista.
+fn others(m: &Msg) -> impl Iterator<Item = (usize, &String)> {
+    m.files.iter().enumerate().filter(|(_, n)| !store::is_pic(n))
+}
+fn draw_file(p: &mut Painter, pal: &Palette, r: Rect, name: &str) {
+    p.fill(r, 10.0, pal.track);
+    p.icon(if store::is_pic(name) { '\u{EB9F}' } else { '\u{E8A5}' }, rect(r.x + 8.0, r.y, 22.0, r.h), 13.0, pal.accent);
+    // O fim do nome diz o tipo, então é o meio que some.
+    let most = r.w - 44.0 - if r.h < 32.0 { 24.0 } else { 0.0 };
+    let mut s = name.to_string();
+    let v: Vec<char> = name.chars().collect();
+    let mut n = v.len();
+    while p.measure(&s, 12.5, 550) > most && n > 12 {
+        n -= 1;
+        s = v[..n - 9].iter().collect::<String>() + "…" + &v[v.len() - 8..].iter().collect::<String>();
+    }
+    p.text(&s, rect(r.x + 36.0, r.y, most + 4.0, r.h), style(12.5, 550, pal.text, Align::Left));
 }
 fn step_h(p: &Painter, s: &Step, w: f32) -> f32 {
     if s.kind == Kind::Say { p.height(&s.text, 12.5, 450, w - 26.0).ceil() + 6.0 } else { 22.0 }

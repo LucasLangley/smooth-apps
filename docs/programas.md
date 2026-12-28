@@ -256,6 +256,7 @@ Um cofre de senhas que fica só neste computador, cifrado com a sua senha mestra
 Uma equipe de agentes que usa o Claude Code e o Codex já instalados no seu computador, com as suas contas. Não tem servidor: o programa abre quem vai responder, e fecha quando a resposta termina.
 
 - **Agentes e canais**: cada agente tem nome, instruções, pasta, modelo e o que pode fazer. Num canal, `@nome` chama um deles, e um pode passar o trabalho ao outro.
+- **Anexos**: o clipe ao lado do campo escolhe arquivos, e dá para arrastar ou colar na conversa, até 12 por mensagem e 100 MB cada. Os agentes leem imagens, PDF, textos e documentos do Word, do Excel e do PowerPoint sem pedir permissão. O programa guarda uma cópia, e apagar a mensagem apaga a cópia; o seu arquivo fica como está.
 - **Permissões**: antes de mudar um arquivo, rodar um comando ou mexer num site, ele mostra o que vai fazer e espera. Dá para deixar um agente só ler, ou mudar a pasta dele sozinho.
 - **Navegador próprio**: cada agente tem o seu, separado do que você usa, sem janela e só aberto enquanto trabalha. O globo no alto da conversa o abre na tela, para você entrar nas contas que ele vai usar. Usa o Microsoft Edge ou, na falta dele, o Google Chrome.
 - **Memória e habilidades**: cada agente guarda sozinho o que serve para outro dia, e isso vale em todas as conversas dele. O livro no alto da conversa mostra tudo o que ele guardou, e você apaga o que quiser. Uma habilidade é o passo a passo de um trabalho que se repete.

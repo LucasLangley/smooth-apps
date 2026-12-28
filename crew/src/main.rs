@@ -6,6 +6,7 @@ mod draw;
 mod fake;
 mod json;
 mod mind;
+mod office;
 mod store;
 mod t3;
 mod team;
@@ -25,7 +26,7 @@ use smooth_compose::{Bitmap, Painter};
 use smooth_shapes::Rect;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Instant;
@@ -135,6 +136,10 @@ pub enum Act {
     Talk(usize),
     /// Abre a pasta de um agente no T3 Code.
     ToT3(u32),
+    /// Escolhe o que anexar, e tira um dos escolhidos.
+    Clip(usize),
+    Unclip(usize, usize),
+    OpenFile(u64, u8),
     Quiet,
     Mind(u32),
     DropNote(u64),
@@ -206,6 +211,8 @@ pub struct Crew {
     focus: usize,
     held: bool,
     drafts: HashMap<u32, String>,
+    /// O que vai junto da próxima mensagem de cada conversa e tópico.
+    clips: HashMap<(u32, u64), Vec<PathBuf>>,
     /// O que se edita: um agente, ou um canal.
     agent: Agent,
     place: Room,
@@ -223,8 +230,8 @@ pub struct Crew {
     t3: bool,
     opened: (Sender<bool>, Receiver<bool>),
     /// As imagens à vista, do tamanho em que aparecem.
-    pics: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
-    sizes: RefCell<HashMap<String, (f32, f32)>>,
+    pics: RefCell<HashMap<PathBuf, Option<Rc<Bitmap>>>>,
+    sizes: RefCell<HashMap<PathBuf, (f32, f32)>>,
     /// Onde cada uma está, no tópico ou fora dele.
     spots: RefCell<Vec<(bool, u64, u8, Rect)>>,
     pages: HashMap<(u64, bool), Page>,
@@ -251,6 +258,17 @@ pub struct Crew {
 fn trim(s: &str, n: usize) -> String {
     let s: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if s.chars().count() > n { s.chars().take(n).collect::<String>() + "…" } else { s }
+}
+/// Quantos anexos numa mensagem, e o tamanho de cada um.
+const CLIPS: usize = 12;
+const HEAVY: u64 = 100 << 20;
+const RUNS: [&str; 16] = ["exe", "com", "scr", "msi", "bat", "cmd", "ps1", "vbs", "js", "jse", "wsf", "hta", "reg", "lnk", "url", "jar"];
+/// A pasta passageira de uma imagem colada.
+const STUCK: &str = "smooth-crew-colada-";
+fn unstick(p: &Path) {
+    if let Some(d) = p.parent().filter(|d| d.file_name().is_some_and(|n| n.to_string_lossy().starts_with(STUCK))) {
+        let _ = std::fs::remove_dir_all(d);
+    }
 }
 impl Crew {
     fn name(&self, id: u32) -> String {
@@ -442,7 +460,7 @@ impl Crew {
         let who = if m.from == ME { String::new() } else { format!("{}: ", self.name(m.from)) };
         let shown = room == self.room && self.look == Look::Chat && self.active;
         if let Some(r) = self.book.room_mut(room) {
-            let said = if m.text.is_empty() && !m.pics.is_empty() { tr!("fez uma imagem").into() } else { m.text.replace(['*', '`', '#'], "") };
+            let said = if let (true, Some(n)) = (m.text.is_empty(), m.files.first()) { n.clone() } else if m.text.is_empty() && !m.pics.is_empty() { tr!("fez uma imagem").into() } else { m.text.replace(['*', '`', '#'], "") };
             r.last = trim(&format!("{}{said}", if r.direct { "" } else { &who }), 80);
             r.at = m.at;
             r.unread += (!shown && m.from != ME) as u32;
@@ -460,15 +478,81 @@ impl Crew {
     fn send(&mut self, d: &mut Desk<Self>, f: usize) {
         let text = self.fields[f].string().trim().to_string();
         let thread = if f == REPLY { self.thread.unwrap_or(0) } else { 0 };
-        if text.is_empty() || self.here().is_none() || self.broken {
+        let clips = self.clips(f).to_vec();
+        if text.is_empty() && clips.is_empty() || self.here().is_none() || self.broken {
             return;
         }
+        let (id, room) = (self.book.id(), self.room);
+        let (files, bad) = store::attach(&self.dir, room, id, &clips);
+        if let Some(p) = bad.first() {
+            // Nada é mandado pela metade: ela tira o que falhou ou tenta de novo.
+            let _ = std::fs::remove_dir_all(store::attached(&self.dir, room, id, ""));
+            return d.say(tr!("Não foi possível anexar “{}”", p.file_name().unwrap_or_default().to_string_lossy()));
+        }
+        clips.iter().for_each(|p| unstick(p));
+        self.clips.remove(&(room, thread));
         let to = self.targets(&text, thread);
         self.fields[f] = Field::default();
-        let (id, room) = (self.book.id(), self.room);
-        self.push(d, room, Msg { id, from: ME, at: store::now(), text, thread, ..Msg::default() });
+        self.push(d, room, Msg { id, from: ME, at: store::now(), text, thread, files, ..Msg::default() });
         self.queue(to.into_iter().map(|agent| Wait { agent, room, thread, hop: 0, quiet: 0 }));
         self.pump(d);
+    }
+    /// O que está para ir na próxima mensagem deste campo.
+    fn clips(&self, f: usize) -> &[PathBuf] {
+        let thread = if f == REPLY { self.thread.unwrap_or(0) } else { 0 };
+        self.clips.get(&(self.room, thread)).map_or(&[], |v| v)
+    }
+    fn clip(&mut self, d: &mut Desk<Self>, f: usize, new: Vec<PathBuf>) {
+        if self.here().is_none() || self.look != Look::Chat {
+            return;
+        }
+        let thread = if f == REPLY { self.thread.unwrap_or(0) } else { 0 };
+        let was = self.stuck(d);
+        let v = self.clips.entry((self.room, thread)).or_default();
+        let (mut why, bare) = (None, v.is_empty());
+        for p in new {
+            let m = std::fs::metadata(&p);
+            if m.as_ref().is_ok_and(|m| m.is_dir()) {
+                why = Some(tr!("Uma pasta não vai como anexo. Escolha os arquivos dela"));
+            } else if m.is_ok_and(|m| m.len() > HEAVY) {
+                why = Some(tr!("Cada anexo pode ter até 100 MB"));
+            } else if v.len() >= CLIPS {
+                why = Some(tr!("Uma mensagem leva até 12 anexos"));
+            } else if !v.contains(&p) {
+                v.push(p);
+            }
+        }
+        // A caixa cresce, e quem estava no fim da conversa continua no fim.
+        if bare && !v.is_empty() {
+            self.say_h[(f == REPLY) as usize] += 38.0;
+        }
+        if let Some(s) = why {
+            d.say(s);
+        }
+        self.focus = f;
+        self.follow(d, was);
+    }
+    /// O que foi copiado: arquivos, ou uma imagem, que vira um arquivo.
+    fn paste(&mut self, d: &mut Desk<Self>, f: usize) -> bool {
+        if let Some((v, _)) = ops::any_held().then(ops::held).flatten() {
+            self.clip(d, f, v);
+            return true;
+        }
+        let Some(i) = Image::paste() else { return false };
+        self.count += 1;
+        let dir = std::env::temp_dir().join(format!("{STUCK}{}-{}", std::process::id(), self.count));
+        let p = dir.join(format!("{}.png", tr!("Imagem colada")));
+        if std::fs::create_dir_all(&dir).is_ok() && i.save(&p).is_ok() {
+            self.clip(d, f, vec![p]);
+        } else {
+            d.say(tr!("Não foi possível colar a imagem"));
+        }
+        true
+    }
+    /// As imagens de uma mensagem: as que o agente fez e as que a pessoa mandou.
+    fn shown(&self, m: &Msg) -> Vec<PathBuf> {
+        let sent = m.files.iter().filter(|n| store::is_pic(n)).map(|n| store::attached(&self.dir, self.room, m.id, n));
+        m.pics.iter().map(|n| store::pic(&self.dir, n)).chain(sent).collect()
     }
     fn queue(&mut self, v: impl Iterator<Item = Wait>) {
         for w in v {
@@ -504,10 +588,15 @@ impl Crew {
             other = store::tail(&self.dir, w.room, TAIL).0;
             &other
         };
-        let (prompt, upto) = team::news(msgs, w.agent, w.thread, lane.seen, room.direct, |i| self.name(i));
+        let (prompt, upto) = team::news(msgs, w.agent, w.thread, lane.seen, room.direct, |i| self.name(i), |m| {
+            let at = |n: &String| store::attached(&self.dir, w.room, m.id, n).to_string_lossy().into_owned();
+            let text = |n: &String| Some(store::attached_text(&self.dir, w.room, m.id, n)).filter(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned());
+            team::files(&m.files.iter().map(|n| (at(n), text(n))).collect::<Vec<_>>())
+        });
         if prompt.is_empty() {
             return;
         }
+        let looks: Vec<PathBuf> = msgs.iter().flat_map(|m| m.files.iter().filter(|n| store::is_pic(n)).map(|n| store::attached(&self.dir, w.room, m.id, n))).filter(|p| prompt.contains(&*p.to_string_lossy())).collect();
         let prompt = if w.quiet > 0 { prompt + &team::hush() } else { prompt };
         self.count += 1;
         let id = self.count;
@@ -519,7 +608,8 @@ impl Crew {
             let web = web::args(&self.profile(agent.id), agent.web, agent.leave == Leave::Read);
             let system = team::system(&agent, &room, &self.team(&room)) + &mind::told(&mind::dir(&self.dir, agent.id));
             let mind = mind::args(&self.dir, agent.id);
-            match brain::start(brain::Job { agent, system, session: lane.session, prompt, web, mind }, move |o| {
+            let files = Some(store::room_files(&self.dir, w.room)).filter(|p| p.is_dir());
+            match brain::start(brain::Job { agent, system, session: lane.session, prompt, web, mind, files, looks }, move |o| {
                 let _ = tx.send((id, o));
                 bell();
             }) {
@@ -923,7 +1013,7 @@ impl Program for Crew {
         let book = Book::load(&dir);
         let mut s = Crew {
             broken: book.is_none(), book: book.unwrap_or_default(), dir, real, look: Look::Chat, room: 0, msgs: vec![], more: false, read: TAIL, thread: None, runs: vec![], waits: vec![], count: 0, always: HashSet::new(), tx, rx,
-            fields: Default::default(), left: [0.0; FIELDS], areas: Default::default(), focus: SAY, held: false, drafts: HashMap::new(), agent: Agent::default(), place: Room::default(), pages: HashMap::new(), types: None, paras: HashMap::new(),
+            fields: Default::default(), left: [0.0; FIELDS], areas: Default::default(), focus: SAY, held: false, drafts: HashMap::new(), clips: HashMap::new(), agent: Agent::default(), place: Room::default(), pages: HashMap::new(), types: None, paras: HashMap::new(),
             rows: Default::default(), tall: [0.0; 2], routine: Routine::default(), talks: vec![], space: d.saved("espaco").unwrap_or_default().to_string(), naming: Default::default(), mind: Default::default(), mind_h: Default::default(), t3: t3::here(), opened: channel(), pics: Default::default(), sizes: Default::default(), spots: Default::default(), open: HashSet::new(), slide: [0.0; 3], slack: [0.0; 3], say_h: [42.0; 2], high: 0.0, drawn: 0, over: None, active: true, called: None, tray: false, have: [Brain::Claude, Brain::Codex].map(|b| brain::exe(b).is_some()),
         };
         #[cfg(debug_assertions)]
@@ -941,6 +1031,11 @@ impl Program for Crew {
         if !s.book.spaces.contains(&s.space) {
             s.space.clear();
         }
+        // Uma imagem colada e nunca enviada não fica para trás.
+        std::thread::spawn(|| {
+            let old = std::fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten();
+            old.filter(|e| e.file_name().to_string_lossy().starts_with(STUCK)).for_each(|e| _ = std::fs::remove_dir_all(e.path()));
+        });
         s.room = room.or(s.book.rooms.first().map(|r| r.id)).unwrap_or(0);
         s.load();
         d.jump(1e9);
@@ -1310,6 +1405,24 @@ impl Program for Crew {
                     bell();
                 });
             }
+            Act::Clip(f) => {
+                let v = smooth_base::pick::open(d.hwnd, &[("Todos os arquivos", "*.*")]);
+                self.clip(d, f, v);
+            }
+            Act::Unclip(f, i) => {
+                let thread = if f == REPLY { self.thread.unwrap_or(0) } else { 0 };
+                if let Some(v) = self.clips.get_mut(&(self.room, thread)).filter(|v| i < v.len()) {
+                    unstick(&v.remove(i));
+                }
+            }
+            Act::OpenFile(id, i) => {
+                let p = self.msgs.iter().find(|m| m.id == id).and_then(|m| m.files.get(i as usize)).map(|n| store::attached(&self.dir, self.room, id, n));
+                if let Some(p) = p {
+                    // Um programa ou script anexado não roda com um clique: mostra onde está.
+                    let e = p.extension().map_or(String::new(), |e| e.to_string_lossy().to_lowercase());
+                    if RUNS.contains(&e.as_str()) { ops::reveal(&p) } else { ops::open_in("", &p) }
+                }
+            }
             Act::Quiet => self.routine.quiet = !self.routine.quiet,
             Act::Mind(id) => {
                 self.remind(id);
@@ -1391,7 +1504,7 @@ impl Program for Crew {
                 let Some(m) = self.msgs.iter().find(|m| m.id == id) else { return Ok(()) };
                 let at = d.mouse.unwrap_or_default();
                 let to = if m.thread > 0 { m.thread } else { id };
-                if !m.pics.is_empty() {
+                if !self.shown(m).is_empty() {
                     // Com o ponteiro em cima de uma delas, é dela que se fala.
                     let n = self.pic_at(d, id).unwrap_or(0);
                     return d.menu(at, &[row('\u{EB9F}', tr!("Copiar a imagem"), true, false, Act::CopyPic(id, n)), row('\u{E74E}', tr!("Salvar a imagem…"), true, false, Act::SavePic(id, n)), row('\u{E8B7}', tr!("Mostrar na pasta"), true, false, Act::ShowPic(id, n)), Row::Line, row('\u{E8C8}', tr!("Copiar o texto"), !m.text.is_empty(), false, Act::CopyMsg(id)), row('\u{E8BD}', tr!("Responder no tópico"), true, false, Act::Thread(to)), Row::Line, row('\u{E74D}', tr!("Apagar a mensagem…"), true, true, Act::DropMsg(id))]);
@@ -1486,8 +1599,12 @@ impl Program for Crew {
                 Ok(())
             }),
             Ev::Drop => {
-                win::dropped();
+                let v = win::dropped();
                 self.show(d);
+                if !v.is_empty() {
+                    let f = if self.thread.is_some() && self.focus == REPLY { REPLY } else { SAY };
+                    self.clip(d, f, v);
+                }
             }
             Ev::Leave | Ev::Move(..) => {
                 let new = self.under(d);
@@ -1579,6 +1696,10 @@ impl Crew {
             VK_RETURN => return self.act(d, Act::Save),
             VK_V if ctrl => {
                 let t = ops::text().unwrap_or_default().replace("\r\n", "\n");
+                // Uma célula de planilha vem como texto e como imagem: vale o texto.
+                if [SAY, REPLY].contains(&f) && (t.is_empty() || ops::any_held()) && self.paste(d, f) {
+                    return Ok(());
+                }
                 let t: String = if long { t.chars().filter(|c| matches!(c, '\n' | '\t') || !c.is_control()).take(50_000).collect() } else { t.chars().map(|c| if c.is_control() { ' ' } else { c }).take(200).collect::<String>().trim().into() };
                 self.fields[f].insert(&t);
                 self.areas[f].follow = true;
@@ -1603,7 +1724,7 @@ impl Crew {
         Ok(())
     }
     fn pic(&self, id: u64, n: u8) -> Option<PathBuf> {
-        self.msgs.iter().find(|m| m.id == id)?.pics.get(n as usize).map(|p| store::pic(&self.dir, p))
+        self.shown(self.msgs.iter().find(|m| m.id == id)?).into_iter().nth(n as usize)
     }
     fn pic_at(&self, d: &Desk<Self>, id: u64) -> Option<u8> {
         let (x, y) = d.mouse?;

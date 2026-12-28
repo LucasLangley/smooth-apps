@@ -148,6 +148,8 @@ pub struct Msg {
     pub secs: u32,
     /// Imagens feitas pelo agente, na pasta `imagens`.
     pub pics: Vec<String>,
+    /// Os arquivos que a pessoa mandou, na pasta desta mensagem em `anexos`.
+    pub files: Vec<String>,
     /// A rotina que mandou.
     pub by: String,
 }
@@ -268,6 +270,9 @@ impl Msg {
         if !self.pics.is_empty() {
             v.push(("imagens", J::List(self.pics.iter().map(|p| p.as_str().into()).collect())));
         }
+        if !self.files.is_empty() {
+            v.push(("anexos", J::List(self.files.iter().map(|p| p.as_str().into()).collect())));
+        }
         if !self.by.is_empty() {
             v.push(("rotina", self.by.as_str().into()));
         }
@@ -284,10 +289,57 @@ impl Msg {
             state: find(&STATES, j.get("fim")),
             secs: j.get("segundos").num() as u32,
             // Só o nome: um arquivo mexido não aponta para fora da pasta.
-            pics: j.get("imagens").list().iter().map(J::str).filter(|p| !p.contains(['/', '\\', ':'])).map(String::from).collect(),
+            pics: names(j.get("imagens")),
+            files: names(j.get("anexos")),
             by: j.get("rotina").str().into(),
         }
     }
+}
+fn names(j: &J) -> Vec<String> {
+    j.list().iter().map(J::str).filter(|p| !p.is_empty() && !p.contains(['/', '\\', ':']) && !p.starts_with("..")).map(String::from).collect()
+}
+/// Os anexos de uma conversa.
+pub fn room_files(dir: &Path, room: u32) -> PathBuf {
+    dir.join("anexos").join(room.to_string())
+}
+fn msg_files(dir: &Path, room: u32, id: u64) -> PathBuf {
+    room_files(dir, room).join(id.to_string())
+}
+pub fn attached(dir: &Path, room: u32, id: u64, name: &str) -> PathBuf {
+    msg_files(dir, room, id).join(name)
+}
+/// O texto que se tirou de um anexo, se ele é de Word, Excel ou PowerPoint.
+pub fn attached_text(dir: &Path, room: u32, id: u64, name: &str) -> PathBuf {
+    msg_files(dir, room, id).join(TEXTS).join(format!("{name}.txt"))
+}
+const TEXTS: &str = "texto";
+/// Copia os anexos de uma mensagem: os da pessoa podem mudar de lugar depois. Devolve os nomes
+/// e os que não deram certo.
+pub fn attach(dir: &Path, room: u32, id: u64, from: &[PathBuf]) -> (Vec<String>, Vec<PathBuf>) {
+    let (mut names, mut bad) = (vec![TEXTS.to_string()], vec![]);
+    let to = msg_files(dir, room, id);
+    for p in from {
+        let stem = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        let ext = p.extension().map_or(String::new(), |e| format!(".{}", e.to_string_lossy()));
+        let free = |n: &String| !names.iter().any(|x| x.to_lowercase() == n.to_lowercase());
+        let name = std::iter::once(format!("{stem}{ext}")).chain((2..).map(|i| format!("{stem} ({i}){ext}"))).find(free).unwrap_or_default();
+        if !p.is_file() || std::fs::create_dir_all(&to).is_err() || std::fs::copy(p, to.join(&name)).is_err() {
+            bad.push(p.clone());
+            continue;
+        }
+        if let Some(t) = crate::office::text(&to.join(&name)) {
+            let t_file = attached_text(dir, room, id, &name);
+            let _ = std::fs::create_dir_all(to.join(TEXTS)).and_then(|_| std::fs::write(t_file, t));
+        }
+        names.push(name);
+    }
+    names.remove(0);
+    (names, bad)
+}
+/// Se é uma imagem que se mostra na conversa.
+pub fn is_pic(name: &str) -> bool {
+    let e = name.rsplit_once('.').map_or(String::new(), |x| x.1.to_lowercase());
+    ["png", "jpg", "jpeg", "webp", "gif", "bmp"].contains(&e.as_str())
 }
 fn file(dir: &Path, room: u32) -> PathBuf {
     dir.join("conversas").join(format!("{room}.jsonl"))
@@ -367,8 +419,9 @@ fn base64(s: &str) -> Option<Vec<u8>> {
     }
     (!out.is_empty()).then_some(out)
 }
-fn lose(dir: &Path, v: &[Msg]) {
+fn lose(dir: &Path, room: u32, v: &[Msg]) {
     v.iter().flat_map(|m| &m.pics).for_each(|p| std::mem::drop(std::fs::remove_file(pic(dir, p))));
+    v.iter().filter(|m| !m.files.is_empty()).for_each(|m| std::mem::drop(std::fs::remove_dir_all(msg_files(dir, room, m.id))));
 }
 /// Tira uma mensagem e as respostas dela.
 pub fn drop(dir: &Path, room: u32, id: u64) -> bool {
@@ -377,12 +430,13 @@ pub fn drop(dir: &Path, room: u32, id: u64) -> bool {
     let s: String = v.iter().map(|m| m.json().write() + "\n").collect();
     let ok = swap(&file(dir, room), s.as_bytes());
     if ok {
-        lose(dir, &gone);
+        lose(dir, room, &gone);
     }
     ok
 }
 pub fn forget(dir: &Path, room: u32) {
-    lose(dir, &tail(dir, room, u64::MAX).0);
+    lose(dir, room, &tail(dir, room, u64::MAX).0);
+    let _ = std::fs::remove_dir_all(room_files(dir, room));
     let _ = std::fs::remove_file(file(dir, room));
 }
 /// Segundos desde 1970.
@@ -393,6 +447,22 @@ pub fn now() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn anexos_ficam_com_a_mensagem() {
+        let d = dir("anexos");
+        let (a, b) = (d.join("a"), d.join("b"));
+        for p in [&a, &b] {
+            std::fs::create_dir_all(p).unwrap();
+            std::fs::write(p.join("Lista.txt"), p.to_string_lossy().as_bytes()).unwrap();
+        }
+        let (v, bad) = attach(&d, 3, 7, &[a.join("Lista.txt"), b.join("Lista.txt"), d.join("nada.pdf"), a.clone()]);
+        assert_eq!((v.clone(), bad.len()), (vec!["Lista.txt".to_string(), "Lista (2).txt".into()], 2), "nem o que sumiu nem uma pasta");
+        assert!(add(&d, 3, &Msg { id: 7, files: v.clone(), ..Msg::default() }));
+        assert_eq!(tail(&d, 3, 1 << 20).0[0].files, v);
+        assert_eq!(names(&J::List(["..\\x", "..", "C:a", "a/b", "ok.txt"].map(J::from).to_vec())), ["ok.txt"]);
+        assert!(drop(&d, 3, 7) && !attached(&d, 3, 7, "Lista.txt").exists() && a.join("Lista.txt").exists(), "o original fica");
+        let _ = std::fs::remove_dir_all(&d);
+    }
     fn dir(n: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("smooth-crew-{n}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);

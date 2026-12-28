@@ -32,7 +32,7 @@ pub fn talk() -> Vec<Msg> {
     vec![
         m(1, ME, 64 * 24, "Bom dia, equipe. Hoje a prioridade é o carrinho."),
         Msg { secs: 4, ..m(2, 3, 64 * 24 - 1, "Bom dia! Já deixo os textos dos botões prontos.") },
-        m(3, ME, 31, "@Nina o total do carrinho fica errado quando a pessoa tira um item. Dá uma olhada?"),
+        Msg { files: vec!["Pedidos com erro.xlsx".into(), "Regras de frete.pdf".into()], ..m(3, ME, 31, "@Nina o total do carrinho fica errado quando a pessoa tira um item. Dá uma olhada?") },
         Msg { secs: 48, steps: vec![s(Kind::Read, "src/carrinho.js"), s(Kind::Read, "src/total.js"), s(Kind::Edit, "src/carrinho.js"), s(Kind::Run, "npm test")], ..m(4, 1, 30, "Achei: o total só era refeito ao **somar** um item, nunca ao tirar. Agora a conta sai sempre da lista:\n\n```js\nconst total = itens.reduce((s, i) => s + i.preco * i.qtd, 0);\n```\n\n- `src/carrinho.js` mudou em 3 linhas\n- os 24 testes passaram\n\n@Téo pode revisar antes de eu fechar?") },
         Msg { secs: 21, steps: vec![s(Kind::Read, "src/carrinho.js")], ..m(5, 2, 29, "Revisei. Está certo, e o desconto continua valendo. Só falta um teste para o carrinho vazio.") },
         m(6, ME, 28, "Boa. Faz esse teste no tópico?"),
