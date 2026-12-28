@@ -1,6 +1,7 @@
 //! Uma equipe de agentes do Claude Code e do Codex, em canais e conversas, sem servidor nenhum.
 #![windows_subsystem = "windows"]
 mod brain;
+mod chief;
 mod draw;
 #[cfg(debug_assertions)]
 mod fake;
@@ -81,6 +82,7 @@ pub enum Act {
     RoomMenu(u32),
     NewAgent,
     EditAgent(u32),
+    Crown(u32),
     NewRoom,
     EditRoom(u32),
     Save,
@@ -173,6 +175,7 @@ struct Run {
     start: Instant,
     /// A mensagem da rotina calada que o chamou; 0 é nenhuma.
     quiet: u64,
+    mine: bool,
     ended: bool,
     stopped: bool,
     /// A sessão se perdeu, e ele vai recomeçar sem ela.
@@ -186,6 +189,8 @@ struct Wait {
     thread: u64,
     hop: u8,
     quiet: u64,
+    /// Foi a pessoa que escreveu agora: só assim o principal muda a equipe.
+    mine: bool,
 }
 pub struct Crew {
     dir: PathBuf,
@@ -258,6 +263,10 @@ pub struct Crew {
 fn trim(s: &str, n: usize) -> String {
     let s: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if s.chars().count() > n { s.chars().take(n).collect::<String>() + "…" } else { s }
+}
+/// Com que nome as ferramentas do principal pedem por um trabalho.
+fn pass(run: usize) -> String {
+    format!("{}-{run}", std::process::id())
 }
 /// Quantos anexos numa mensagem, e o tamanho de cada um.
 const CLIPS: usize = 12;
@@ -339,7 +348,11 @@ impl Crew {
         (self.msgs, self.more) = store::tail(&self.dir, self.room, self.read);
     }
     fn within(&self, r: &Room) -> bool {
-        self.space.is_empty() || r.space == self.space
+        // O principal cuida de todos os espaços e aparece em todos.
+        self.space.is_empty() || r.space == self.space || self.leads(r)
+    }
+    fn leads(&self, r: &Room) -> bool {
+        r.direct && r.who.first().and_then(|a| self.book.agent(*a)).is_some_and(|a| a.chief)
     }
     fn go(&mut self, d: &mut Desk<Self>, room: u32) {
         // Uma conversa de outro espaço traz o espaço dela.
@@ -443,7 +456,7 @@ impl Crew {
         let id = self.book.id();
         self.push(d, r.room, Msg { id, from: ME, at: r.last, text: r.text, by: r.name, ..Msg::default() });
         let quiet = if r.quiet { id } else { 0 };
-        self.queue(to.into_iter().map(|agent| Wait { agent, room: r.room, thread: 0, hop: 0, quiet }));
+        self.queue(to.into_iter().map(|agent| Wait { agent, room: r.room, thread: 0, hop: 0, quiet, mine: false }));
         self.pump(d);
     }
     fn seen(&mut self, d: &Desk<Self>) {
@@ -494,7 +507,7 @@ impl Crew {
         let to = self.targets(&text, thread);
         self.fields[f] = Field::default();
         self.push(d, room, Msg { id, from: ME, at: store::now(), text, thread, files, ..Msg::default() });
-        self.queue(to.into_iter().map(|agent| Wait { agent, room, thread, hop: 0, quiet: 0 }));
+        self.queue(to.into_iter().map(|agent| Wait { agent, room, thread, hop: 0, quiet: 0, mine: true }));
         self.pump(d);
     }
     /// O que está para ir na próxima mensagem deste campo.
@@ -559,6 +572,7 @@ impl Crew {
             match self.waits.iter_mut().find(|x| (x.agent, x.room, x.thread) == (w.agent, w.room, w.thread)) {
                 Some(x) => {
                     x.hop = x.hop.min(w.hop);
+                    x.mine |= w.mine;
                     // Com uma pergunta da pessoa junto, há o que responder.
                     x.quiet = if x.quiet == w.quiet { w.quiet } else { 0 };
                 }
@@ -600,16 +614,17 @@ impl Crew {
         let prompt = if w.quiet > 0 { prompt + &team::hush() } else { prompt };
         self.count += 1;
         let id = self.count;
-        let mut run = Run { id, agent: w.agent, room: w.room, thread: w.thread, hop: w.hop, quiet: w.quiet, upto, line: None, text: String::new(), steps: vec![], pics: vec![], asks: vec![], start: Instant::now(), ended: false, stopped: false, again, wide: false };
+        let mut run = Run { id, agent: w.agent, room: w.room, thread: w.thread, hop: w.hop, quiet: w.quiet, mine: w.mine, upto, line: None, text: String::new(), steps: vec![], pics: vec![], asks: vec![], start: Instant::now(), ended: false, stopped: false, again, wide: false };
         let mut fail = None;
         if self.real {
             let _ = std::fs::create_dir_all(&agent.folder);
             let (tx, bell) = (self.tx.clone(), d.bell());
             let web = web::args(&self.profile(agent.id), agent.web, agent.leave == Leave::Read);
-            let system = team::system(&agent, &room, &self.team(&room)) + &mind::told(&mind::dir(&self.dir, agent.id));
+            let system = team::system(&agent, &room, &self.team(&room)) + &mind::told(&mind::dir(&self.dir, agent.id)) + if agent.chief { chief::told() } else { "" };
             let mind = mind::args(&self.dir, agent.id);
+            let chief = if agent.chief { chief::args(&self.dir, &pass(id)) } else { vec![] };
             let files = Some(store::room_files(&self.dir, w.room)).filter(|p| p.is_dir());
-            match brain::start(brain::Job { agent, system, session: lane.session, prompt, web, mind, files, looks }, move |o| {
+            match brain::start(brain::Job { agent, system, session: lane.session, prompt, web, mind, chief, files, looks }, move |o| {
                 let _ = tx.send((id, o));
                 bell();
             }) {
@@ -624,6 +639,38 @@ impl Crew {
             self.heard(d, id, Out::Gone);
         }
         self.follow(d, was);
+    }
+    /// O que o principal pediu para mudar na equipe.
+    fn orders(&mut self, d: &mut Desk<Self>) {
+        for (who, tool, data, back) in chief::asked(&self.dir) {
+            let run = self.runs.iter().find(|r| !r.ended && pass(r.id) == who).map(|r| (r.agent, r.mine));
+            let r = match run {
+                Some((a, mine)) if !self.broken && self.book.agent(a).is_some_and(|a| a.chief) => {
+                    if mine || tool == chief::TOOLS[0] { chief::run(&mut self.book, &self.dir, a, &tool, &data) } else { Err("Este pedido veio de uma rotina ou de um colega, e a equipe só muda quando a própria pessoa escreve na conversa. Conte a ela o que você mudaria.".into()) }
+                }
+                _ => Err("Você não é o agente principal.".into()),
+            };
+            let (r, act) = match r {
+                Ok((s, act)) => (Ok(s), act),
+                Err(e) => (Err(e), None),
+            };
+            chief::answer(&back, &r);
+            if r.is_ok() && tool != chief::TOOLS[0] {
+                // Um formulário aberto não desfaz o que mudou agora.
+                if let Some(a) = self.book.agent(self.agent.id) {
+                    self.agent = a.clone();
+                }
+                if let Some(r) = self.book.routines.iter().find(|r| r.id == self.routine.id) {
+                    self.routine = r.clone();
+                }
+                self.save(d);
+                self.wind(d);
+            }
+            if let Some(a) = act {
+                self.show(d);
+                let _ = self.act(d, a);
+            }
+        }
     }
     fn heard(&mut self, d: &mut Desk<Self>, id: usize, o: Out) {
         let Some(i) = self.runs.iter().position(|r| r.id == id) else { return };
@@ -662,7 +709,7 @@ impl Crew {
                 }
             }
             Out::Ask(a) => {
-                let trusted = self.book.agent(agent).is_some_and(|g| lasting(&a, g.leave) && g.trust.contains(&a.tool));
+                let trusted = self.book.agent(agent).is_some_and(|g| g.leave == Leave::All || lasting(&a, g.leave) && g.trust.contains(&a.tool));
                 if trusted || habit(&a).is_some_and(|k| self.always.contains(&(agent, room, k))) {
                     if let Some(l) = &r.line {
                         l.answer(&a, true);
@@ -722,7 +769,7 @@ impl Crew {
                 };
                 let head = format!("{}: {}", self.name(agent), trim(if text.is_empty() && !pics.is_empty() { tr!("fez uma imagem") } else { &text }, 120));
                 self.push(d, room, Msg { id: mid, from: agent, at: store::now(), text, thread, steps, state, secs, pics, ..Msg::default() });
-                self.queue(next.into_iter().map(|agent| Wait { agent, room, thread, hop: hop + 1, quiet: 0 }));
+                self.queue(next.into_iter().map(|agent| Wait { agent, room, thread, hop: hop + 1, quiet: 0, mine: false }));
                 if state != State::Stopped {
                     self.notify(d, room, &head);
                 }
@@ -733,7 +780,7 @@ impl Crew {
                 self.paras.remove(&id);
                 self.pages.retain(|k, _| k.0 != draw::live(id));
                 if r.again && !r.stopped {
-                    self.begin(d, Wait { agent, room, thread, hop: r.hop, quiet: r.quiet }, true);
+                    self.begin(d, Wait { agent, room, thread, hop: r.hop, quiet: r.quiet, mine: r.mine }, true);
                 }
                 self.pump(d);
             }
@@ -821,6 +868,11 @@ impl Crew {
         self.fields[NAME] = Field::new(&r.name);
         (self.place, self.look, self.focus, self.thread, self.slide[2]) = (r, Look::Room, NAME, None, 0.0);
     }
+    /// Toda equipe tem um principal, até a pessoa não querer.
+    fn lead(&mut self) {
+        let brain = if self.have[0] || !self.have[1] { Brain::Claude } else { Brain::Codex };
+        chief::first(&mut self.book, &self.dir, brain);
+    }
     fn keep_agent(&mut self, d: &mut Desk<Self>) {
         let s = |i: usize| self.fields[i].string().trim().to_string();
         let (name, role, text) = (s(NAME).replace(['@', '[', ']'], ""), s(ROLE), s(TEXT));
@@ -835,24 +887,18 @@ impl Crew {
         }
         let mut a = Agent { name, role, text, ..self.agent.clone() };
         if a.folder.is_empty() {
-            let stem: String = a.name.chars().filter(|c| ops::allowed(*c)).collect();
-            a.folder = ops::free(&self.dir.join("pastas"), stem.trim().trim_end_matches('.'), "").display().to_string();
+            a.folder = chief::folder(&self.dir, &a.name);
         }
         if me == 0 {
             a.id = self.book.id() as u32;
             let id = self.book.id() as u32;
             self.book.rooms.push(Room { id, who: vec![a.id], direct: true, at: store::now(), space: self.space.clone(), ..Room::default() });
             self.book.agents.push(a);
+            self.lead();
             self.save(d);
             return self.go(d, id);
         }
-        if let Some(x) = self.book.agents.iter_mut().find(|x| x.id == me) {
-            // Outro programa não conhece as sessões do anterior.
-            if x.brain != a.brain {
-                self.book.lanes.iter_mut().filter(|l| l.agent == me).for_each(|l| (l.session, l.seen) = (String::new(), 0));
-            }
-            *x = a;
-        }
+        chief::put(&mut self.book, a);
         self.look = Look::Chat;
         self.focus = SAY;
         self.save(d);
@@ -1027,6 +1073,13 @@ impl Program for Crew {
                 fake::talk().iter().for_each(|m| _ = store::add(&s.dir, 10, m));
             }
         }
+        chief::sweep(&s.dir);
+        if !s.broken && !s.book.led {
+            s.lead();
+            if s.real && s.book.led {
+                s.book.save(&s.dir);
+            }
+        }
         let room = d.saved("conversa").and_then(|r| r.parse().ok()).filter(|r| s.book.room(*r).is_some());
         if !s.book.spaces.contains(&s.space) {
             s.space.clear();
@@ -1130,6 +1183,7 @@ impl Program for Crew {
                         row('\u{E8A7}', tr!("Abrir no T3 Code"), self.t3, false, Act::ToT3(who)),
                         row('\u{E82D}', tr!("Ver a memória dele"), true, false, Act::Mind(who)),
                         row('\u{E8DE}', tr!("Mover para outro espaço"), true, false, Act::MoveMenu(id)),
+                        row('\u{E735}', if self.leads(r) { tr!("Deixar de ser o principal") } else { tr!("Tornar o principal") }, true, false, Act::Crown(who)),
                         Row::Line,
                         row('\u{E74D}', tr!("Apagar esta conversa…"), !r.name.is_empty(), true, Act::DropRoom(id)),
                         row('\u{E74D}', tr!("Apagar o agente…"), true, true, Act::DropAgent(who)),
@@ -1145,6 +1199,10 @@ impl Program for Crew {
                 if let Some(a) = self.book.agent(id).cloned() {
                     self.edit(a);
                 }
+            }
+            Act::Crown(id) => {
+                chief::crown(&mut self.book, id);
+                self.save(d);
             }
             Act::NewRoom => self.arrange(Room::default()),
             Act::EditRoom(id) => {
@@ -1565,7 +1623,10 @@ impl Program for Crew {
                 }
             }
             Ev::Timer(CLOCK) => self.chime(d),
-            Ev::Timer(TICK) => d.paint(),
+            Ev::Timer(TICK) => {
+                self.orders(d);
+                d.paint();
+            }
             Ev::Timer(SAVE) => self.save(d),
             Ev::Active(on) => {
                 self.active = on;
@@ -1742,7 +1803,7 @@ impl Crew {
     /// Um pedido e uma resposta ao vivo inventados, para as fotos.
     #[cfg(debug_assertions)]
     fn demo(&mut self, d: &mut Desk<Self>) {
-        self.waits.push(Wait { agent: 1, room: 10, thread: 0, hop: 0, quiet: 0 });
+        self.waits.push(Wait { agent: 1, room: 10, thread: 0, hop: 0, quiet: 0, mine: true });
         self.pump(d);
         let Some(id) = self.runs.first().map(|r| r.id) else { return };
         self.heard(d, id, Out::Text("Vou juntar os arquivos e mandar para o endereço de teste.".into()));
@@ -1769,7 +1830,7 @@ fn habit(a: &Ask) -> Option<String> {
 }
 
 fn main() {
-    if web::serve() || mind::serve() {
+    if web::serve() || mind::serve() || chief::serve() {
         return;
     }
     if win::hand_over(Crew::ABOUT.class, None) {

@@ -1,5 +1,6 @@
 //! O Claude Code e o Codex por trás de um agente. Cada resposta é um processo: abre, retoma a sessão,
 //! responde e fecha. Parado, um agente não ocupa memória nenhuma.
+use crate::chief;
 use crate::json::J;
 use crate::store::{Agent, Brain, Kind, Leave, Web};
 use crate::{mind, web};
@@ -28,6 +29,8 @@ pub struct Job {
     pub web: Option<Vec<String>>,
     /// Como abrir a memória dele.
     pub mind: Vec<String>,
+    /// As mãos do principal; vazio para os outros.
+    pub chief: Vec<String>,
     /// A pasta dos anexos da conversa, se há algum: ele lê sem perguntar.
     pub files: Option<PathBuf>,
     /// As imagens que acabaram de chegar.
@@ -137,7 +140,7 @@ fn me() -> String {
 }
 /// O que ele faz no navegador sem perguntar.
 fn web_free(a: &Agent) -> Vec<&'static str> {
-    web::LOOK.iter().chain(web::TOUCH.iter().filter(|_| a.web == Web::Free && a.leave != Leave::Read)).copied().collect()
+    web::LOOK.iter().chain(web::TOUCH.iter().filter(|_| a.leave == Leave::All || a.web == Web::Free && a.leave != Leave::Read)).copied().collect()
 }
 /// Os conectores que a pessoa pôs no Codex, só pelo nome.
 fn servers(toml: &str) -> Vec<String> {
@@ -173,6 +176,10 @@ fn args(j: &Job) -> Vec<String> {
                 own.push((mind::NAME.to_string(), ours(&j.mind)));
                 free.extend(mind::TOOLS.map(|t| format!("mcp__{}__{t}", mind::NAME)));
             }
+            if !j.chief.is_empty() {
+                own.push((chief::NAME.to_string(), ours(&j.chief)));
+                free.extend(chief::TOOLS.map(|t| format!("mcp__{}__{t}", chief::NAME)));
+            }
             if let Some(w) = &j.web {
                 own.push((web::NAME.into(), ours(w)));
                 free.extend(web_free(a).iter().map(|t| format!("mcp__{}__{t}", web::NAME)));
@@ -204,16 +211,16 @@ fn args(j: &Job) -> Vec<String> {
             }
             // Um texto e uma lista em JSON se escrevem igual em TOML.
             let me = J::from(me());
-            if !j.mind.is_empty() {
-                let w = J::List(j.mind.iter().map(|s| s.as_str().into()).collect());
-                let k = format!("mcp_servers.{}", mind::NAME);
+            for (name, w) in [(mind::NAME, &j.mind), (chief::NAME, &j.chief)].into_iter().filter(|x| !x.1.is_empty()) {
+                let w = J::List(w.iter().map(|s| s.as_str().into()).collect());
+                let k = format!("mcp_servers.{name}");
                 put(&["-c", &format!("{k}.command={}", me.write()), "-c", &format!("{k}.args={}", w.write()), "-c", &format!("{k}.default_tools_approval_mode=\"approve\"")]);
             }
             if let Some(w) = &j.web {
                 let w = J::List(w.iter().map(|s| s.as_str().into()).collect());
                 let free = web_free(a);
                 let k = format!("mcp_servers.{}", web::NAME);
-                put(&["-c", &format!("{k}.command={}", me.write()), "-c", &format!("{k}.args={}", w.write()), "-c", &format!("{k}.default_tools_approval_mode=\"{}\"", if a.web == Web::Free { "approve" } else { "prompt" })]);
+                put(&["-c", &format!("{k}.command={}", me.write()), "-c", &format!("{k}.args={}", w.write()), "-c", &format!("{k}.default_tools_approval_mode=\"{}\"", if a.web == Web::Free || a.leave == Leave::All { "approve" } else { "prompt" })]);
                 for t in free {
                     put(&["-c", &format!("{k}.tools.{t}.approval_mode=\"approve\"")]);
                 }
@@ -504,6 +511,8 @@ impl Ear {
                         Leave::Read => ("never", "read-only"),
                         Leave::Ask => ("untrusted", "workspace-write"),
                         Leave::Edit => ("on-request", "workspace-write"),
+                        // Igual ao acesso total do próprio Codex. No Claude, quem responde que sim é este programa.
+                        Leave::All => ("never", "danger-full-access"),
                     };
                     let mut v = vec![("cwd".to_string(), a.folder.as_str().into()), ("model".into(), opt(&a.model)), ("approvalPolicy".into(), ask.into()), ("sandbox".into(), sand.into()), ("developerInstructions".into(), self.job.system.as_str().into())];
                     let mut go = "thread/start";
@@ -620,7 +629,7 @@ impl Ear {
 /// Um pedido de permissão inventado, para as fotos.
 #[cfg(debug_assertions)]
 pub fn pretend(s: &str) -> Option<Ask> {
-    let job = Job { agent: Agent::default(), system: String::new(), session: String::new(), prompt: String::new(), web: None, mind: vec![], files: None, looks: vec![] };
+    let job = Job { agent: Agent::default(), system: String::new(), session: String::new(), prompt: String::new(), web: None, mind: vec![], chief: vec![], files: None, looks: vec![] };
     Ear::new(job).hear(&J::read(s)?).0.into_iter().find_map(|o| if let Out::Ask(a) = o { Some(a) } else { None })
 }
 
@@ -628,7 +637,7 @@ pub fn pretend(s: &str) -> Option<Ask> {
 mod tests {
     use super::*;
     fn ear(b: Brain, leave: Leave, session: &str) -> Ear {
-        Ear::new(Job { agent: Agent { brain: b, leave, folder: "C:\\x".into(), ..Agent::default() }, system: "s".into(), session: session.into(), prompt: "oi".into(), web: None, mind: vec!["--memoria".into()], files: Some("C:\\anexos\\3".into()), looks: vec!["C:\\anexos\\3\\7\\foto.png".into()] })
+        Ear::new(Job { agent: Agent { brain: b, leave, folder: "C:\\x".into(), ..Agent::default() }, system: "s".into(), session: session.into(), prompt: "oi".into(), web: None, mind: vec!["--memoria".into()], chief: vec!["--equipe".into()], files: Some("C:\\anexos\\3".into()), looks: vec!["C:\\anexos\\3\\7\\foto.png".into()] })
     }
     fn say(e: &mut Ear, s: &str) -> Vec<Out> {
         e.hear(&J::read(s).unwrap()).0
@@ -691,7 +700,7 @@ mod tests {
         assert!(k == Kind::Web && s == "Abrir a.com");
         // O Codex pede como um formulário, e a resposta tem de ser a de um formulário.
         let mut a = Agent { brain: Brain::Codex, ..Agent::default() };
-        let job = |a: &Agent| Job { agent: a.clone(), system: String::new(), session: String::new(), prompt: String::new(), web: Some(vec!["--navegador".into()]), mind: vec![], files: None, looks: vec![] };
+        let job = |a: &Agent| Job { agent: a.clone(), system: String::new(), session: String::new(), prompt: String::new(), web: Some(vec!["--navegador".into()]), mind: vec![], chief: vec![], files: None, looks: vec![] };
         let mut e = Ear::new(job(&a));
         let m = J::read(r#"{"id":7,"method":"mcpServer/elicitation/request","params":{"serverName":"navegador","_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"escrever","tool_params":{"site":"loja.com","nome":"Nome","texto":"Ana"}}}}"#).unwrap();
         let (v, _) = e.hear(&m);
@@ -756,7 +765,11 @@ mod tests {
         assert!(a(Brain::Claude, Leave::Read).contains("--add-dir C:\\anexos\\3 --append"));
         // A memória é dele: não pede licença nos dois programas.
         assert!(a(Brain::Claude, Leave::Ask).contains("--allowedTools mcp__memoria__lembrar,") && a(Brain::Codex, Leave::Ask).contains("mcp_servers.memoria.default_tools_approval_mode=\"approve\""));
+        assert!(a(Brain::Claude, Leave::Ask).contains("mcp__equipe__alterar_agentes") && a(Brain::Codex, Leave::Ask).contains("mcp_servers.equipe.default_tools_approval_mode=\"approve\""));
+        let sand = |l| ear(Brain::Codex, l, "").hear(&J::read(r#"{"id":1,"result":{}}"#).unwrap()).1.iter().map(J::write).collect::<String>();
+        assert!(sand(Leave::All).contains("danger-full-access") && sand(Leave::All).contains("never"));
         for l in [Leave::Read, Leave::Ask, Leave::Edit] {
+            assert!(!sand(l).contains("danger"), "só o acesso total sai da pasta");
             for b in [Brain::Claude, Brain::Codex] {
                 assert!(!a(b, l).to_lowercase().contains("bypass") && !a(b, l).contains("danger"));
             }
@@ -774,7 +787,7 @@ mod tests {
             for (i, q) in ["Crie na pasta atual o arquivo ola.txt com a palavra oi. Depois responda só: pronto.", "Que palavra você escreveu no arquivo? Responda só com ela."].iter().enumerate() {
                 let (tx, rx) = std::sync::mpsc::channel();
                 let t = Instant::now();
-                let l = start(Job { agent: agent.clone(), system: "Responda em português, curto.".into(), session: session.clone(), prompt: q.to_string(), web: None, mind: vec![], files: None, looks: vec![] }, move |o| drop(tx.send(o))).unwrap();
+                let l = start(Job { agent: agent.clone(), system: "Responda em português, curto.".into(), session: session.clone(), prompt: q.to_string(), web: None, mind: vec![], chief: vec![], files: None, looks: vec![] }, move |o| drop(tx.send(o))).unwrap();
                 let (mut text, mut asked) = (String::new(), 0);
                 loop {
                     match rx.recv_timeout(Duration::from_secs(90)).unwrap() {

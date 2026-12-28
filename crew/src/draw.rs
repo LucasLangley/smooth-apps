@@ -84,10 +84,13 @@ pub fn brain_name(b: Brain) -> &'static str {
     if b == Brain::Claude { "Claude Code" } else { "Codex" }
 }
 fn model(a: &Agent) -> String {
-    match MODELS.iter().find(|m| m.0 == a.model && !m.0.is_empty()) {
-        Some(m) => format!("{} · {}", brain_name(a.brain), m.1),
+    let s = match MODELS.iter().find(|m| !m.0.is_empty() && a.brain == Brain::Claude && a.model.contains(m.0)) {
+        // "claude-opus-5-6" aparece como Opus 5.6.
+        Some(m) => format!("{} · {} {}", brain_name(a.brain), m.1, a.model.split(m.0).nth(1).unwrap_or("").trim_matches('-').replace('-', ".")).trim_end().into(),
         None => brain_name(a.brain).into(),
-    }
+    };
+    // Quem age sem perguntar aparece assim em toda conversa.
+    if a.leave == Leave::All { format!("{s} · {}", tr!("Acesso total")) } else { s }
 }
 const MODELS: [(&str, &str); 5] = [("", "Padrão"), ("fable", "Fable"), ("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")];
 /// Só o que está à vista se clica: no tópico, o que rolou para fora não conta.
@@ -824,10 +827,11 @@ impl Crew {
         let g = &self.agent;
         let y = end - 78.0;
         Self::label(p, &pal, a, y, w, tr!("Navegador próprio"));
-        ui.choice(p, rect(a, y + 20.0, w, 36.0), &[(tr!("Sem"), Act::Web(Web::Off)), (tr!("Perguntar"), Act::Web(Web::Ask)), (tr!("Usar sozinho"), Act::Web(Web::Free))], g.web as usize);
+        ui.choice(p, rect(a, y + 20.0, w, 36.0), &[(tr!("Sem"), Act::Web(Web::Off)), (tr!("Perguntar"), Act::Web(Web::Ask)), (tr!("Usar sozinho"), Act::Web(Web::Free))], if g.leave == Leave::All && g.web != Web::Off { Web::Free } else { g.web } as usize);
         let s = match g.web {
             Web::Off => tr!("Não abre páginas."),
             _ if g.leave == Leave::Read => tr!("Só abre e lê páginas, como o resto."),
+            _ if g.leave == Leave::All => tr!("Usa sem perguntar, como o resto."),
             Web::Ask => tr!("Pergunta antes de clicar ou escrever."),
             Web::Free => tr!("Clica sem perguntar. Bom para rotinas."),
         };
@@ -841,7 +845,7 @@ impl Crew {
         Self::label(p, &pal, b, y, w, tr!("Modelo"));
         if g.brain == Brain::Claude {
             let v: Vec<(&str, Act)> = MODELS.iter().map(|(k, s)| (if k.is_empty() { tr!("Padrão") } else { *s }, Act::Model(k))).collect();
-            ui.choice(p, rect(b, y + 20.0, w, 36.0), &v, MODELS.iter().position(|x| x.0 == g.model).unwrap_or(0));
+            ui.choice(p, rect(b, y + 20.0, w, 36.0), &v, MODELS.iter().rposition(|x| g.model.contains(x.0)).unwrap_or(0));
         } else {
             p.text(tr!("O que estiver escolhido no Codex"), rect(b + 3.0, y + 20.0, w, 36.0), style(13.0, 450, pal.text, Align::Left));
         }
@@ -851,13 +855,14 @@ impl Crew {
         ui.choice(p, rect(b, y + 20.0, w, 36.0), &[(tr!("Padrão"), Act::Effort("")), (tr!("Pouco"), Act::Effort("low")), (tr!("Médio"), Act::Effort("medium")), (tr!("Muito"), Act::Effort("high"))], all.iter().position(|x| *x == g.effort).unwrap_or(0));
         y += 66.0;
         Self::label(p, &pal, b, y, w, tr!("O que ele pode fazer"));
-        ui.choice(p, rect(b, y + 20.0, w, 36.0), &[(tr!("Só ler"), Act::Leave(Leave::Read)), (tr!("Perguntar"), Act::Leave(Leave::Ask)), (tr!("Editar"), Act::Leave(Leave::Edit))], g.leave as usize);
+        ui.choice(p, rect(b, y + 20.0, w, 36.0), &[(tr!("Só ler"), Act::Leave(Leave::Read)), (tr!("Perguntar"), Act::Leave(Leave::Ask)), (tr!("Editar"), Act::Leave(Leave::Edit)), (tr!("Acesso total"), Act::Leave(Leave::All))], g.leave as usize);
         let s = match g.leave {
             Leave::Read => tr!("Lê a pasta e conversa. Não muda nada."),
             Leave::Ask => tr!("Pergunta antes de mudar ou rodar algo."),
             Leave::Edit => tr!("Muda a pasta sozinho; o resto, pergunta."),
+            Leave::All => tr!("Faz tudo sem perguntar, até apagar e publicar."),
         };
-        p.text(s, rect(b + 3.0, y + 59.0, w, 18.0), style(11.5, 450, pal.dim, Align::Left));
+        p.text(s, rect(b + 3.0, y + 59.0, w, 18.0), style(11.5, 450, if g.leave == Leave::All { pal.warn } else { pal.dim }, Align::Left));
         y += 86.0;
         Self::label(p, &pal, b, y, w, tr!("Pasta em que trabalha"));
         let f = rect(b, y + 20.0, w, 36.0);

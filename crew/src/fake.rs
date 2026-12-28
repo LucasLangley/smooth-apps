@@ -5,6 +5,7 @@ pub fn book() -> Book {
     let a = |id, name: &str, role: &str, brain, model: &str, leave| Agent { id, name: name.into(), role: role.into(), brain, model: model.into(), leave, folder: "C:\\Projetos\\padaria".into(), text: "Prefira mudanças pequenas. Antes de mudar uma tela, diga em uma linha o que vai mudar.".into(), ..Agent::default() };
     let r = |id, name: &str, who: &[u32], direct, last: &str, unread| Room { id, name: name.into(), who: who.to_vec(), direct, last: last.into(), at: now() - 60, unread, space: if id == 11 || id == 15 { "Compras" } else { "Loja" }.into(), ..Room::default() };
     Book {
+        led: false,
         next: 900,
         agents: vec![a(1, "Nina", "cuida do site", Brain::Claude, "opus", Leave::Ask), a(2, "Téo", "revisa o código", Brain::Codex, "", Leave::Read), a(3, "Lia", "escreve os textos", Brain::Claude, "sonnet", Leave::Edit), a(4, "Rui", "pesquisa preços", Brain::Claude, "haiku", Leave::Read)],
         rooms: vec![r(10, "site-da-padaria", &[1, 2, 3], false, "Nina: Troquei o carrinho…", 0), r(11, "lançamento", &[3, 4], false, "Lia: Três ideias de título", 2), r(12, "", &[1], true, "Pode deixar.", 0), r(13, "", &[2], true, "Li tudo, está certo.", 0), r(14, "", &[3], true, "", 0), r(15, "", &[4], true, "Separei cinco fornecedores.", 1)],

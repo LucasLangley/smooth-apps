@@ -23,6 +23,8 @@ pub enum Leave {
     Ask,
     /// Muda arquivos da pasta sozinho; o resto pergunta.
     Edit,
+    /// Faz tudo sem perguntar. Só quem a pessoa escolheu.
+    All,
 }
 /// O navegador que é só dele.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -51,6 +53,8 @@ pub struct Agent {
     pub web: Web,
     /// As ferramentas dos conectores que ele usa sem perguntar, uma por uma.
     pub trust: Vec<String>,
+    /// O principal: muda a equipe quando a pessoa pede.
+    pub chief: bool,
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Room {
@@ -105,6 +109,8 @@ pub struct Book {
     pub lanes: Vec<Lane>,
     pub routines: Vec<Routine>,
     pub spaces: Vec<String>,
+    /// Já se criou o principal; se a pessoa o apagar, ele não volta.
+    pub led: bool,
     pub next: u64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -155,7 +161,7 @@ pub struct Msg {
 }
 
 const BRAINS: [(Brain, &str); 2] = [(Brain::Claude, "claude"), (Brain::Codex, "codex")];
-const LEAVES: [(Leave, &str); 3] = [(Leave::Read, "ler"), (Leave::Ask, "perguntar"), (Leave::Edit, "editar")];
+const LEAVES: [(Leave, &str); 4] = [(Leave::Read, "ler"), (Leave::Ask, "perguntar"), (Leave::Edit, "editar"), (Leave::All, "tudo")];
 const WEBS: [(Web, &str); 3] = [(Web::Ask, "perguntar"), (Web::Off, "nao"), (Web::Free, "sozinho")];
 const KINDS: [(Kind, &str); 8] = [(Kind::Say, "fala"), (Kind::Read, "leu"), (Kind::Edit, "mudou"), (Kind::Run, "rodou"), (Kind::Web, "web"), (Kind::Pic, "imagem"), (Kind::Mind, "memoria"), (Kind::Other, "outro")];
 const STATES: [(State, &str); 3] = [(State::Good, ""), (State::Failed, "falhou"), (State::Stopped, "parou")];
@@ -183,12 +189,12 @@ impl Agent {
             ("id", n(self.id)), ("nome", self.name.as_str().into()), ("papel", self.role.as_str().into()), ("texto", self.text.as_str().into()),
             ("programa", name(&BRAINS, self.brain)), ("modelo", self.model.as_str().into()), ("esforco", self.effort.as_str().into()),
             ("pode", name(&LEAVES, self.leave)), ("pasta", self.folder.as_str().into()), ("tudo", self.full.into()), ("navegador", name(&WEBS, self.web)),
-            ("livres", J::List(self.trust.iter().map(|t| t.as_str().into()).collect())),
+            ("livres", J::List(self.trust.iter().map(|t| t.as_str().into()).collect())), ("principal", self.chief.into()),
         ])
     }
     fn read(j: &J) -> Agent {
         let s = |k| j.get(k).str().to_string();
-        Agent { id: j.get("id").num() as u32, name: s("nome"), role: s("papel"), text: s("texto"), brain: find(&BRAINS, j.get("programa")), model: s("modelo"), effort: s("esforco"), leave: find(&LEAVES, j.get("pode")), folder: s("pasta"), full: j.get("tudo").yes(), web: find(&WEBS, j.get("navegador")), trust: j.get("livres").list().iter().map(|t| t.str().to_string()).filter(|t| !t.is_empty()).collect() }
+        Agent { id: j.get("id").num() as u32, name: s("nome"), role: s("papel"), text: s("texto"), brain: find(&BRAINS, j.get("programa")), model: s("modelo"), effort: s("esforco"), leave: find(&LEAVES, j.get("pode")), folder: s("pasta"), full: j.get("tudo").yes(), web: find(&WEBS, j.get("navegador")), trust: j.get("livres").list().iter().map(|t| t.str().to_string()).filter(|t| !t.is_empty()).collect(), chief: j.get("principal").yes() }
     }
 }
 impl Book {
@@ -226,13 +232,14 @@ impl Book {
                 ("hora", J::List(r.at.iter().map(|t| n(*t)).collect())), ("cada", n(r.every)), ("ligada", r.on.into()), ("ultima", J::Num(r.last as f64)), ("calada", r.quiet.into()), ("semnada", J::Num(r.calm as f64)),
             ])
         });
-        J::map([("proximo", n(self.next)), ("agentes", J::List(self.agents.iter().map(Agent::json).collect())), ("conversas", J::List(rooms.collect())), ("sessoes", J::List(lanes.collect())), ("rotinas", J::List(routines.collect())), ("espacos", J::List(self.spaces.iter().map(|s| s.as_str().into()).collect()))])
+        J::map([("proximo", n(self.next)), ("teve_principal", self.led.into()), ("agentes", J::List(self.agents.iter().map(Agent::json).collect())), ("conversas", J::List(rooms.collect())), ("sessoes", J::List(lanes.collect())), ("rotinas", J::List(routines.collect())), ("espacos", J::List(self.spaces.iter().map(|s| s.as_str().into()).collect()))])
     }
     fn read(j: &J) -> Book {
         let u = |j: &J, k: &str| j.get(k).num() as u32;
         let s = |j: &J, k: &str| j.get(k).str().to_string();
         Book {
             next: j.get("proximo").num() as u64,
+            led: j.get("teve_principal").yes(),
             agents: j.get("agentes").list().iter().map(Agent::read).collect(),
             rooms: j.get("conversas").list().iter().map(|r| Room { id: u(r, "id"), name: s(r, "nome"), who: r.get("quem").list().iter().map(|w| w.num() as u32).collect(), direct: r.get("direta").yes(), last: s(r, "ultima"), at: r.get("quando").num() as i64, unread: u(r, "novas"), link: s(r, "t3"), synced: s(r, "t3ate"), space: s(r, "espaco") }).collect(),
             lanes: j.get("sessoes").list().iter().map(|l| Lane { agent: u(l, "agente"), room: u(l, "conversa"), thread: l.get("topico").num() as u64, session: s(l, "sessao"), seen: l.get("leu").num() as u64 }).collect(),
