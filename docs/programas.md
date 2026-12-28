@@ -259,6 +259,7 @@ Uma equipe de agentes que usa o Claude Code e o Codex já instalados no seu comp
 - **Permissões**: antes de mudar um arquivo, rodar um comando ou mexer num site, ele mostra o que vai fazer e espera. Dá para deixar um agente só ler, ou mudar a pasta dele sozinho.
 - **Navegador próprio**: cada agente tem o seu, separado do que você usa, sem janela e só aberto enquanto trabalha. O globo no alto da conversa o abre na tela, para você entrar nas contas que ele vai usar. Usa o Microsoft Edge ou, na falta dele, o Google Chrome.
 - **Rotinas**: um pedido que se repete numa hora marcada ou de tempos em tempos. Só rodam com o programa aberto, e ele pode abrir escondido com o Windows. Para uma rotina mexer em sites sem ninguém olhando, escolha "Usar sozinho" no navegador do agente.
+- **Conectores (MCP)**: com "Usar as suas regras e conectores" ligado, o agente usa os que você já tem no Claude Code ou no Codex. Cada ferramenta pede licença, e "Permitir sempre esta ferramenta" libera só ela, só para aquele agente. Para voltar atrás, edite o agente e clique em "Rever".
 - **Imagens** que o Codex cria e as fotos das páginas aparecem na conversa.
 - **T3 Code**: traz uma conversa de lá e continua com a mesma memória, e abre a pasta do agente lá. Só lê os dados do T3 Code, nunca escreve neles.
 - As conversas ficam só no seu computador, em `%LOCALAPPDATA%\Smooth Crew`. O que você pede vai para a Anthropic ou a OpenAI, como nos programas delas.

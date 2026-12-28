@@ -678,9 +678,10 @@ impl Crew {
             }
             // Quem aprova sem ter visto o fim não sabe o que aprovou.
             let mut bx = r.x + 12.0;
-            let edit = habit(a).is_some();
+            let lasts = self.book.agent(l.agent).is_some_and(|g| lasting(a, g.leave));
+            let edit = lasts || habit(a).is_some();
             let narrow = r.w < 400.0;
-            for (s, tone, say) in [(tr!("Permitir"), Tone::Accent, Say::Yes), (if narrow { tr!("Sempre aqui") } else { tr!("Permitir sempre aqui") }, Tone::Plain, Say::Always), (tr!("Negar"), Tone::Plain, Say::No)] {
+            for (s, tone, say) in [(tr!("Permitir"), Tone::Accent, Say::Yes), (match (lasts, narrow) { (true, false) => tr!("Permitir sempre esta ferramenta"), (true, true) => tr!("Sempre esta"), (_, true) => tr!("Sempre aqui"), _ => tr!("Permitir sempre aqui") }, Tone::Plain, Say::Always), (tr!("Negar"), Tone::Plain, Say::No)] {
                 if say == Say::Always && !edit {
                     continue;
                 }
@@ -807,7 +808,18 @@ impl Crew {
         y += 66.0;
         ui.switch(p, b, y + 4.0, g.full, Act::Full);
         p.text(tr!("Usar as suas regras e conectores"), rect(b + 56.0, y - 2.0, w - 56.0, 19.0), style(13.0, 550, pal.text, Align::Left));
-        p.text(tr!("Sabe mais, mas gasta mais memória"), rect(b + 56.0, y + 17.0, w - 56.0, 17.0), style(11.5, 450, pal.dim, Align::Left));
+        let c = rect(b + 56.0, y + 17.0, w - 56.0, 17.0);
+        if g.full && !g.trust.is_empty() {
+            let n = g.trust.len();
+            let s = if n == 1 { tr!("1 ferramenta sem perguntar").to_string() } else { tr!("{} ferramentas sem perguntar", n) };
+            let t = p.measure(&s, 11.5, 450) + 8.0;
+            p.text(&s, c, style(11.5, 450, pal.dim, Align::Left));
+            let c = rect(c.x + t, c.y - 3.0, p.measure(tr!("Rever"), 11.5, 600) + 16.0, 23.0);
+            p.text(tr!("Rever"), c, style(11.5, 600, pal.accent, Align::Center));
+            ui.round(c, 8.0, Act::Trusted);
+        } else {
+            p.text(tr!("Sabe mais, mas gasta mais memória"), c, style(11.5, 450, pal.dim, Align::Left));
+        }
 
         self.draw_end(p, ui, m, new, if new { tr!("Criar agente") } else { tr!("Guardar") }, Act::DropAgent(self.agent.id));
     }

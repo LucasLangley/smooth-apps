@@ -90,6 +90,9 @@ pub enum Act {
     Folder,
     OpenFolder(u32),
     Full,
+    /// As ferramentas que ele usa sem perguntar, e tirar uma delas (ou todas).
+    Trusted,
+    Distrust(Option<usize>),
     Web(Web),
     Browser(u32),
     Member(u32),
@@ -523,7 +526,8 @@ impl Crew {
                 }
             }
             Out::Ask(a) => {
-                if habit(&a).is_some_and(|k| self.always.contains(&(agent, room, k))) {
+                let trusted = self.book.agent(agent).is_some_and(|g| lasting(&a, g.leave) && g.trust.contains(&a.tool));
+                if trusted || habit(&a).is_some_and(|k| self.always.contains(&(agent, room, k))) {
                     if let Some(l) = &r.line {
                         l.answer(&a, true);
                     }
@@ -975,6 +979,18 @@ impl Program for Crew {
             Act::Leave(l) => self.agent.leave = l,
             Act::Web(w) => self.agent.web = w,
             Act::Full => self.agent.full = !self.agent.full,
+            Act::Trusted => {
+                // As últimas liberadas; as outras saem com a opção de baixo.
+                let mut v: Vec<Row<Act>> = self.agent.trust.iter().enumerate().rev().take(14).map(|(i, t)| Row::Item(Item { icon: '\u{E711}', text: brain::plain(t).leak(), keys: "", on: true, red: false, act: Act::Distrust(Some(i)) })).collect();
+                v.extend([Row::Line, Row::Item(Item { icon: '\u{E7BA}', text: tr!("Voltar a perguntar em todas"), keys: "", on: true, red: true, act: Act::Distrust(None) })]);
+                return d.menu(d.mouse.unwrap_or_default(), &v);
+            }
+            Act::Distrust(None) => self.agent.trust.clear(),
+            Act::Distrust(Some(i)) => {
+                if i < self.agent.trust.len() {
+                    self.agent.trust.remove(i);
+                }
+            }
             Act::Folder => d.modal(pick::dir, |app, d, f| {
                 if let Some(f) = f {
                     app.agent.folder = f.display().to_string();
@@ -1015,6 +1031,11 @@ impl Program for Crew {
                     r.wide = false;
                     if say == Say::Always {
                         self.always.extend(habit(&a).map(|k| (r.agent, r.room, k)));
+                        // A de um conector fica guardada no agente: uma rotina precisa dela amanhã.
+                        if let Some(g) = self.book.agents.iter_mut().find(|g| g.id == r.agent).filter(|g| lasting(&a, g.leave) && !g.trust.contains(&a.tool)) {
+                            g.trust.push(a.tool.clone());
+                            d.timer(SAVE, 400);
+                        }
                     }
                     failed = r.line.as_ref().is_some_and(|l| !l.answer(&a, say != Say::No));
                 }
@@ -1408,6 +1429,10 @@ impl Crew {
     }
 }
 
+/// Se dá para liberar de vez a ferramenta deste pedido. Quem só lê pergunta sempre.
+fn lasting(a: &Ask, leave: Leave) -> bool {
+    a.kind == Kind::Other && a.tool.starts_with(brain::MCP) && leave != Leave::Read
+}
 /// O que "permitir sempre aqui" cobre: os arquivos, ou o navegador num site.
 fn habit(a: &Ask) -> Option<String> {
     match a.kind {

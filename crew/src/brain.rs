@@ -290,6 +290,16 @@ fn short(s: &str, n: usize) -> String {
     let s = s.trim();
     if s.chars().count() > n { s.chars().take(n).collect::<String>() + "…" } else { s.into() }
 }
+/// Assim começa o nome de uma ferramenta de conector: `mcp__servidor__ferramenta`.
+pub const MCP: &str = "mcp__";
+/// O nome dela como a pessoa lê.
+pub fn plain(key: &str) -> String {
+    key.strip_prefix(MCP).unwrap_or(key).replacen("__", " · ", 1)
+}
+/// Uma ferramenta e tudo o que vai para ela, se vai alguma coisa.
+fn whole(name: String, i: &J) -> String {
+    if matches!(i, J::Null) || matches!(i, J::Map(v) if v.is_empty()) { name } else { format!("{name}\n\n{}", i.write()) }
+}
 /// O que uma ferramenta do Claude vai fazer: de que tipo é, e o que mostrar por inteiro.
 fn tool(name: &str, i: &J) -> (Kind, String) {
     let s = |k: &str| i.get(k).str().to_string();
@@ -305,7 +315,7 @@ fn tool(name: &str, i: &J) -> (Kind, String) {
         "Bash" | "PowerShell" => (Kind::Run, s("command")),
         "WebFetch" => (Kind::Web, s("url")),
         "WebSearch" => (Kind::Web, s("query")),
-        _ => (Kind::Other, if matches!(i, J::Map(v) if !v.is_empty()) { format!("{name}\n\n{}", i.write()) } else { name.into() }),
+        _ => (Kind::Other, whole(plain(name), i)),
     }
 }
 /// O que ele faz no navegador, dito como a pessoa diria. O resto do texto é o que ele vai escrever.
@@ -486,7 +496,7 @@ impl Ear {
                 Some((Kind::Edit, v.iter().map(|c| format!("{}\n\n{}", c.get("path").str(), c.get("diff").str().trim_end())).collect::<Vec<_>>().join("\n\n")))
             }
             "mcpToolCall" if i.get("server").str() == web::NAME => Some((Kind::Web, browse(i.get("tool").str(), i.get("arguments")))),
-            "mcpToolCall" => Some((Kind::Other, format!("{} · {}\n\n{}", i.get("server").str(), i.get("tool").str(), i.get("arguments").write()))),
+            "mcpToolCall" => Some((Kind::Other, whole(format!("{} · {}", i.get("server").str(), i.get("tool").str()), i.get("arguments")))),
             "webSearch" => Some((Kind::Web, i.get("query").str().into())),
             "imageGeneration" => Some((Kind::Pic, i.get("revisedPrompt").str().into())),
             _ => None,
@@ -541,11 +551,13 @@ impl Ear {
                 let (server, i) = (p.get("serverName").str(), p.at("_meta.tool_params"));
                 let t = p.at("_meta.tool_name").str();
                 let known = self.asked.clone();
+                // Só se libera para sempre uma ferramenta que o próprio pedido diz qual é.
+                let key = if t.is_empty() { String::new() } else { format!("{MCP}{server}__{t}") };
                 let ours = server == web::NAME;
                 // O que se mostra é o que vai rodar: sem os dados do pedido, vale o passo que o abriu.
                 let (t, i) = if t.is_empty() || matches!(i, J::Null) { (known.0.as_str(), &known.1) } else { (t, i) };
-                let detail = if ours { browse(t, i) } else { format!("{server} · {t}\n\n{}", i.write()) };
-                vec![Out::Ask(Ask { key: m.get("id").clone(), raw: "formulario".into(), kind: if ours { Kind::Web } else { Kind::Other }, tool: if ours { label(server, i) } else { server.into() }, detail, why: String::new() })]
+                let detail = if ours { browse(t, i) } else { whole(format!("{server} · {t}"), i) };
+                vec![Out::Ask(Ask { key: m.get("id").clone(), raw: "formulario".into(), kind: if ours { Kind::Web } else { Kind::Other }, tool: if ours { label(server, i) } else { key }, detail, why: String::new() })]
             }
             "mcpServer/elicitation/request" => return (vec![], vec![J::map([("id", m.get("id").clone()), ("result", form("decline"))])]),
             "error" if mine && !p.get("willRetry").yes() => vec![Out::End(Err(p.at("error.message").str().into()))],
@@ -646,6 +658,15 @@ mod tests {
         assert_eq!((q.detail.as_str(), q.tool.as_str()), ("Escrever em \"Nome\" · loja.com\n\nAna", "navegador:loja.com"));
         assert_eq!(reply(Brain::Codex, q, true).at("result.action").str(), "accept");
         assert_eq!(reply(Brain::Codex, q, false).at("result.action").str(), "decline");
+        // A de um conector tem o mesmo nome nos dois programas, e sem nome não há o que liberar.
+        let m = |t: &str| J::read(&format!(r#"{{"id":9,"method":"mcpServer/elicitation/request","params":{{"serverName":"loja","_meta":{{"codex_approval_kind":"mcp_tool_call"{t}}}}}}}"#)).unwrap();
+        for (t, key) in [(r#","tool_name":"ver_pedidos","tool_params":{"dia":1}"#, "mcp__loja__ver_pedidos"), ("", "")] {
+            let (v, _) = e.hear(&m(t));
+            let [Out::Ask(q)] = v.as_slice() else { panic!() };
+            assert!(q.kind == Kind::Other && q.tool == key);
+        }
+        let q = pretend(r#"{"type":"control_request","request_id":"r","request":{"subtype":"can_use_tool","tool_name":"mcp__loja__ver_pedidos","input":{"dia":1}}}"#).unwrap();
+        assert!(q.kind == Kind::Other && q.tool == "mcp__loja__ver_pedidos" && q.detail == "loja · ver_pedidos\n\n{\"dia\":1}");
         // Um formulário de verdade se recusa sozinho.
         let (v, r) = e.hear(&J::read(r#"{"id":8,"method":"mcpServer/elicitation/request","params":{"serverName":"x","mode":"url","url":"https://a.b"}}"#).unwrap());
         assert!(v.is_empty() && r[0].at("result.action").str() == "decline");

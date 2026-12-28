@@ -49,6 +49,8 @@ pub struct Agent {
     /// Com as regras e os conectores da pessoa: sabe mais e gasta mais memória.
     pub full: bool,
     pub web: Web,
+    /// As ferramentas dos conectores que ele usa sem perguntar, uma por uma.
+    pub trust: Vec<String>,
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Room {
@@ -162,11 +164,12 @@ impl Agent {
             ("id", n(self.id)), ("nome", self.name.as_str().into()), ("papel", self.role.as_str().into()), ("texto", self.text.as_str().into()),
             ("programa", name(&BRAINS, self.brain)), ("modelo", self.model.as_str().into()), ("esforco", self.effort.as_str().into()),
             ("pode", name(&LEAVES, self.leave)), ("pasta", self.folder.as_str().into()), ("tudo", self.full.into()), ("navegador", name(&WEBS, self.web)),
+            ("livres", J::List(self.trust.iter().map(|t| t.as_str().into()).collect())),
         ])
     }
     fn read(j: &J) -> Agent {
         let s = |k| j.get(k).str().to_string();
-        Agent { id: j.get("id").num() as u32, name: s("nome"), role: s("papel"), text: s("texto"), brain: find(&BRAINS, j.get("programa")), model: s("modelo"), effort: s("esforco"), leave: find(&LEAVES, j.get("pode")), folder: s("pasta"), full: j.get("tudo").yes(), web: find(&WEBS, j.get("navegador")) }
+        Agent { id: j.get("id").num() as u32, name: s("nome"), role: s("papel"), text: s("texto"), brain: find(&BRAINS, j.get("programa")), model: s("modelo"), effort: s("esforco"), leave: find(&LEAVES, j.get("pode")), folder: s("pasta"), full: j.get("tudo").yes(), web: find(&WEBS, j.get("navegador")), trust: j.get("livres").list().iter().map(|t| t.str().to_string()).filter(|t| !t.is_empty()).collect() }
     }
 }
 impl Book {
@@ -382,7 +385,7 @@ mod tests {
         let d = dir("equipe");
         assert_eq!(Book::load(&d), Some(Book::default()));
         let mut b = Book { next: 9, ..Book::default() };
-        b.agents.push(Agent { id: 1, name: "Nina \"N\"".into(), text: "uma\nduas".into(), brain: Brain::Codex, leave: Leave::Edit, full: true, web: Web::Free, ..Agent::default() });
+        b.agents.push(Agent { id: 1, name: "Nina \"N\"".into(), text: "uma\nduas".into(), brain: Brain::Codex, leave: Leave::Edit, full: true, web: Web::Free, trust: vec!["mcp__loja__ver_pedidos".into()], ..Agent::default() });
         b.rooms.push(Room { id: 2, name: "site".into(), who: vec![1], at: 1_800_000_000, unread: 3, link: "t".into(), synced: "2026".into(), ..Room::default() });
         b.routines.push(Routine { id: 5, name: "manhã".into(), room: 2, text: "resuma".into(), days: 0b111110, at: 540, every: 0, on: true, last: 1_800_000_000 });
         b.lane(1, 2, 0).session = "abc".into();
