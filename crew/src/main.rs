@@ -1,12 +1,14 @@
 //! Uma equipe de agentes do Claude Code e do Codex, em canais e conversas, sem servidor nenhum.
 #![windows_subsystem = "windows"]
 mod brain;
+mod chart;
 mod chief;
 mod draw;
 #[cfg(debug_assertions)]
 mod fake;
 mod json;
 mod mind;
+mod model;
 mod office;
 mod store;
 mod t3;
@@ -93,6 +95,9 @@ pub enum Act {
     DropRoomNow(u32),
     Brain(Brain),
     Model(&'static str),
+    /// As versões do modelo, e uma delas; `None` é sempre a mais nova.
+    Versions,
+    Version(Option<usize>),
     Effort(&'static str),
     Leave(Leave),
     Folder,
@@ -109,6 +114,8 @@ pub enum Act {
     Stop(usize),
     Answer(usize, Say),
     Wide(usize),
+    /// O navegador de quem trabalha, maior ou menor.
+    Zoom(usize),
     Steps(u64),
     Thread(u64),
     CloseThread,
@@ -181,6 +188,10 @@ struct Run {
     /// A sessão se perdeu, e ele vai recomeçar sem ela.
     again: bool,
     wide: bool,
+    /// O que ele vê no navegador, e a foto no tamanho em que aparece.
+    view: Option<web::View>,
+    lens: RefCell<Option<(u32, Rc<Bitmap>)>>,
+    big: bool,
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Wait {
@@ -191,6 +202,20 @@ struct Wait {
     quiet: u64,
     /// Foi a pessoa que escreveu agora: só assim o principal muda a equipe.
     mine: bool,
+}
+/// Uma mensagem do principal a um colega, e o que ele respondeu.
+struct Owed {
+    run: usize,
+    agent: u32,
+    room: u32,
+    msg: u64,
+    said: Option<String>,
+}
+/// O principal esperando por respostas: onde pôr o que vier, e até quando.
+struct Hold {
+    run: usize,
+    back: PathBuf,
+    until: Instant,
 }
 pub struct Crew {
     dir: PathBuf,
@@ -206,6 +231,8 @@ pub struct Crew {
     thread: Option<u64>,
     runs: Vec<Run>,
     waits: Vec<Wait>,
+    owed: Vec<Owed>,
+    holds: Vec<Hold>,
     count: usize,
     always: HashSet<(u32, u32, String)>,
     tx: Sender<(usize, Out)>,
@@ -263,6 +290,10 @@ pub struct Crew {
 fn trim(s: &str, n: usize) -> String {
     let s: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
     if s.chars().count() > n { s.chars().take(n).collect::<String>() + "…" } else { s }
+}
+/// O texto como está, até um tamanho.
+fn long(s: &str, n: usize) -> String {
+    if s.chars().count() > n { s.chars().take(n).collect::<String>() + "… (continua na conversa)" } else { s.into() }
 }
 /// Com que nome as ferramentas do principal pedem por um trabalho.
 fn pass(run: usize) -> String {
@@ -412,7 +443,7 @@ impl Crew {
             let base = if base.is_empty() { draw::brain_name(t.brain).to_string() } else { base };
             let all: Vec<String> = [base.clone(), format!("{base} {}", if t.brain == Brain::Claude { "Claude" } else { "Codex" })].into_iter().chain((2..99).map(|n| format!("{base} {n}"))).collect();
             let name = all.into_iter().find(|n| !self.book.agents.iter().any(|a| files::plain(&a.name) == files::plain(n))).unwrap_or(base);
-            let model = if t.brain == Brain::Claude { ["fable", "opus", "sonnet", "haiku"].into_iter().find(|m| t.model.contains(m)).unwrap_or("") } else { "" };
+            let model = if t.brain == Brain::Claude { model::family(&t.model).unwrap_or("") } else { "" };
             let id = self.book.id() as u32;
             // Com as regras do projeto, como lá.
             self.book.agents.push(Agent { id, name, brain: t.brain, model: model.into(), folder: t.folder.clone(), full: true, ..Agent::default() });
@@ -580,15 +611,33 @@ impl Crew {
             }
         }
     }
+    /// Pega as páginas novas de quem trabalha na conversa aberta.
+    fn peek(&mut self, d: &mut Desk<Self>) {
+        if self.look != Look::Chat || self.tray {
+            return;
+        }
+        let was = self.stuck(d);
+        let mut any = false;
+        for r in self.runs.iter_mut().filter(|r| r.room == self.room && !r.ended) {
+            if let Some(v) = web::peek(&web::view(&self.dir, &pass(r.id)), r.view.as_ref()) {
+                any |= r.view.is_none();
+                (r.view, r.lens) = (Some(v), Default::default());
+            }
+        }
+        if any {
+            self.follow(d, was);
+        }
+    }
     /// Põe para trabalhar quem está na fila, um por conversa de cada agente.
     fn pump(&mut self, d: &mut Desk<Self>) {
-        while self.runs.iter().filter(|r| r.asks.is_empty()).count() < MOST {
+        // Quem só espera, pela pessoa ou por um colega, não ocupa lugar.
+        while self.runs.iter().filter(|r| r.asks.is_empty() && !self.holds.iter().any(|h| h.run == r.id)).count() < MOST {
             let busy = |w: &Wait| self.runs.iter().any(|r| (r.agent, r.room, r.thread) == (w.agent, w.room, w.thread));
             let Some(i) = self.waits.iter().position(|w| !busy(w)) else { break };
             let w = self.waits.remove(i);
             self.begin(d, w, false);
         }
-        if self.runs.is_empty() { d.stop(TICK) } else { d.timer(TICK, 1000) }
+        if self.runs.is_empty() { d.stop(TICK) } else { d.timer(TICK, 500) }
         self.status(d);
         d.paint();
     }
@@ -614,15 +663,15 @@ impl Crew {
         let prompt = if w.quiet > 0 { prompt + &team::hush() } else { prompt };
         self.count += 1;
         let id = self.count;
-        let mut run = Run { id, agent: w.agent, room: w.room, thread: w.thread, hop: w.hop, quiet: w.quiet, mine: w.mine, upto, line: None, text: String::new(), steps: vec![], pics: vec![], asks: vec![], start: Instant::now(), ended: false, stopped: false, again, wide: false };
+        let mut run = Run { id, agent: w.agent, room: w.room, thread: w.thread, hop: w.hop, quiet: w.quiet, mine: w.mine, upto, line: None, text: String::new(), steps: vec![], pics: vec![], asks: vec![], start: Instant::now(), ended: false, stopped: false, again, wide: false, view: None, lens: Default::default(), big: false };
         let mut fail = None;
         if self.real {
             let _ = std::fs::create_dir_all(&agent.folder);
             let (tx, bell) = (self.tx.clone(), d.bell());
-            let web = web::args(&self.profile(agent.id), agent.web, agent.leave == Leave::Read);
-            let system = team::system(&agent, &room, &self.team(&room)) + &mind::told(&mind::dir(&self.dir, agent.id)) + if agent.chief { chief::told() } else { "" };
+            let web = web::args(&self.profile(agent.id), &web::view(&self.dir, &pass(id)), agent.web, agent.leave == Leave::Read);
+            let system = team::system(&agent, &room, &self.team(&room)) + &mind::told(&mind::dir(&self.dir, agent.id)) + &self.ties(&agent, &room);
             let mind = mind::args(&self.dir, agent.id);
-            let chief = if agent.chief { chief::args(&self.dir, &pass(id)) } else { vec![] };
+            let chief = if agent.chief || self.book.agents.len() > 1 { chief::args(&self.dir, &pass(id), agent.chief) } else { vec![] };
             let files = Some(store::room_files(&self.dir, w.room)).filter(|p| p.is_dir());
             match brain::start(brain::Job { agent, system, session: lane.session, prompt, web, mind, chief, files, looks }, move |o| {
                 let _ = tx.send((id, o));
@@ -643,9 +692,14 @@ impl Crew {
     /// O que o principal pediu para mudar na equipe.
     fn orders(&mut self, d: &mut Desk<Self>) {
         for (who, tool, data, back) in chief::asked(&self.dir) {
-            let run = self.runs.iter().find(|r| !r.ended && pass(r.id) == who).map(|r| (r.agent, r.mine));
+            let run = self.runs.iter().find(|r| !r.ended && pass(r.id) == who).map(|r| (r.id, r.agent, r.mine, r.hop));
             let r = match run {
-                Some((a, mine)) if !self.broken && self.book.agent(a).is_some_and(|a| a.chief) => {
+                // O principal alcança todos, então só anda pelo que a pessoa escreveu, agora ou numa rotina.
+                Some((id, a, mine, hop)) if !self.broken && if self.book.agent(a).is_some_and(|a| a.chief) { (mine || hop == 0) && chief::TALK.contains(&tool.as_str()) } else { chief::EVERY.contains(&tool.as_str()) } => match self.relay(d, (id, a, hop), &tool, &data, &back) {
+                    Some(r) => r.map(|s| (s, None)),
+                    None => continue,
+                },
+                Some((_, a, mine, _)) if !self.broken && self.book.agent(a).is_some_and(|a| a.chief) => {
                     if mine || tool == chief::TOOLS[0] { chief::run(&mut self.book, &self.dir, a, &tool, &data) } else { Err("Este pedido veio de uma rotina ou de um colega, e a equipe só muda quando a própria pessoa escreve na conversa. Conte a ela o que você mudaria.".into()) }
                 }
                 _ => Err("Você não é o agente principal.".into()),
@@ -655,7 +709,7 @@ impl Crew {
                 Err(e) => (Err(e), None),
             };
             chief::answer(&back, &r);
-            if r.is_ok() && tool != chief::TOOLS[0] {
+            if r.is_ok() && tool != chief::TOOLS[0] && !chief::TALK.contains(&tool.as_str()) {
                 // Um formulário aberto não desfaz o que mudou agora.
                 if let Some(a) = self.book.agent(self.agent.id) {
                     self.agent = a.clone();
@@ -671,6 +725,103 @@ impl Crew {
                 let _ = self.act(d, a);
             }
         }
+    }
+    /// O que um agente sabe sobre a equipe: que cuida dela, ou com quem pode falar.
+    fn ties(&self, a: &Agent, room: &Room) -> String {
+        if a.chief { chief::told().into() } else { chief::known(&self.book, a.id, room.direct) }
+    }
+    /// Quem está esperando por um agente, direto ou por meio de outro. Escrever a um deles seria
+    /// esperar por quem espera.
+    fn waiting(&self, me: u32) -> HashSet<u32> {
+        let mut all = HashSet::from([me]);
+        loop {
+            let n = all.len();
+            let up: Vec<u32> = self.owed.iter().filter(|o| o.said.is_none() && all.contains(&o.agent)).filter_map(|o| self.runs.iter().find(|r| r.id == o.run)).map(|r| r.agent).collect();
+            all.extend(up);
+            if all.len() == n {
+                return all;
+            }
+        }
+    }
+    /// Um agente fala com um colega, na conversa dele. `None` quando a resposta vem depois.
+    fn relay(&mut self, d: &mut Desk<Self>, (run, me, hop): (usize, u32, u8), tool: &str, j: &json::J, back: &Path) -> Option<std::result::Result<String, String>> {
+        if tool == "ver_conversa" {
+            return Some(self.recent(j));
+        }
+        let send = tool == "mandar_mensagem";
+        if send {
+            let text = j.get("texto").str().trim().to_string();
+            let mates: Vec<Agent> = chief::mates(&self.book, me).into_iter().cloned().collect();
+            let who = match chief::named(j.get("agentes"), &mates, |a| (a.id, &a.name)) {
+                Ok(v) => v,
+                Err(_) => return Some(Err(format!("Só dá para escrever a estes: {}.", mates.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")))),
+            };
+            if !self.book.agent(me).is_some_and(|a| a.chief) && (who.len() > chief::FEW || hop >= chief::DEEP) {
+                return Some(Err(if hop >= chief::DEEP { "Este pedido já passou por colegas demais: responda com o que você sabe.".into() } else { format!("Escreva a no máximo {} de cada vez.", chief::FEW) }));
+            }
+            let busy = self.waiting(me);
+            if let Some(a) = mates.iter().find(|a| who.contains(&a.id) && busy.contains(&a.id)) {
+                return Some(Err(format!("{} está esperando a sua resposta: termine e responda, sem escrever a ele.", a.name)));
+            }
+            if text.is_empty() {
+                return Some(Err("Diga o que escrever.".into()));
+            }
+            let wait = !chief::has(j, "esperar") || j.get("esperar").yes();
+            for agent in who {
+                let (room, msg) = (chief::direct(&mut self.book, agent), self.book.id());
+                self.push(d, room, Msg { id: msg, from: me, at: store::now(), text: text.clone(), ..Msg::default() });
+                if wait {
+                    self.owed.push(Owed { run, agent, room, msg, said: None });
+                }
+                self.queue(std::iter::once(Wait { agent, room, thread: 0, hop: hop + 1, quiet: 0, mine: false }));
+            }
+            if !wait {
+                self.pump(d);
+                return Some(Ok("Mandada. A resposta fica na conversa de cada um.".into()));
+            }
+        } else if !self.owed.iter().any(|o| o.run == run) {
+            return Some(Err("Não há resposta a esperar.".into()));
+        }
+        self.holds.push(Hold { run, back: back.into(), until: Instant::now() + chief::PATIENCE });
+        self.pump(d);
+        self.deliver();
+        None
+    }
+    /// Entrega ao principal o que os colegas responderam, quando todos responderam ou o tempo acabou.
+    fn deliver(&mut self) {
+        let here = |id: usize| self.runs.iter().any(|r| r.id == id && !r.ended);
+        self.holds.retain(|h| here(h.run));
+        self.owed.retain(|o| here(o.run));
+        for o in self.owed.iter_mut().filter(|o| o.said.is_none()) {
+            let on = self.waits.iter().any(|w| (w.agent, w.room, w.thread) == (o.agent, o.room, 0)) || self.runs.iter().any(|r| (r.agent, r.room, r.thread) == (o.agent, o.room, 0) && (!r.ended || r.again));
+            if !on {
+                o.said = Some("(não respondeu: a mensagem saiu da fila)".into());
+            }
+        }
+        for h in std::mem::take(&mut self.holds) {
+            let mine = || self.owed.iter().filter(|o| o.run == h.run);
+            if mine().any(|o| o.said.is_none()) && Instant::now() < h.until {
+                self.holds.push(h);
+                continue;
+            }
+            let v: Vec<String> = mine().map(|o| {
+                let n = self.name(o.agent);
+                match &o.said {
+                    Some(s) => format!("{n} respondeu:\n{s}"),
+                    None if self.runs.iter().any(|r| (r.agent, r.room) == (o.agent, o.room) && !r.asks.is_empty()) => format!("{n}: parado, esperando a permissão da pessoa na conversa dele."),
+                    None => format!("{n}: ainda trabalhando. Use esperar_resposta para continuar esperando."),
+                }
+            }).collect();
+            chief::answer(&h.back, &Ok(v.join("\n\n")));
+            self.owed.retain(|o| o.run != h.run || o.said.is_none());
+        }
+    }
+    fn recent(&self, j: &json::J) -> std::result::Result<String, String> {
+        let room = chief::spot(&self.book, j.get("conversa").str()).ok_or("Não há agente nem canal com esse nome.")?;
+        let n = if chief::has(j, "quantas") { (j.get("quantas").num() as usize).clamp(1, 30) } else { 10 };
+        let v = store::tail(&self.dir, room, TAIL).0;
+        let v: Vec<String> = v.iter().rev().take(n).map(|m| format!("[{}, {}]: {}", if m.from == ME { "a pessoa".into() } else { self.name(m.from) }, format!("{} {}", when::date(m.at, store::now()), when::clock(m.at)), long(&m.text, 2000))).collect();
+        Ok(if v.is_empty() { "Ainda não há mensagens.".into() } else { v.into_iter().rev().collect::<Vec<_>>().join("\n\n") })
     }
     fn heard(&mut self, d: &mut Desk<Self>, id: usize, o: Out) {
         let Some(i) = self.runs.iter().position(|r| r.id == id) else { return };
@@ -688,6 +839,12 @@ impl Crew {
             Out::Session(s) => {
                 self.book.lane(agent, room, thread).session = s;
                 self.later(d);
+            }
+            Out::Model(m) => {
+                if let Some(a) = self.book.agents.iter_mut().find(|a| a.id == agent && a.used != m) {
+                    a.used = m;
+                    self.later(d);
+                }
             }
             Out::Text(s) => {
                 r.text += &s;
@@ -767,10 +924,21 @@ impl Crew {
                     Some(r) if !r.direct && state == State::Good && hop + 1 < team::HOPS => team::called(&text, &self.team(r), false).into_iter().filter(|a| *a != agent).collect(),
                     _ => vec![],
                 };
+                let mut told = false;
+                for o in self.owed.iter_mut().filter(|o| o.said.is_none() && thread == 0 && (o.agent, o.room) == (agent, room) && o.msg <= upto) {
+                    let s = pics.iter().fold(long(&text, 12_000), |s, n| format!("{s}\n(imagem: {})", store::pic(&self.dir, n).display()));
+                    o.said = Some(match state {
+                        State::Good => s,
+                        State::Stopped => format!("(a pessoa parou o trabalho dele) {s}"),
+                        State::Failed => format!("(deu erro) {s}"),
+                    });
+                    told = true;
+                }
                 let head = format!("{}: {}", self.name(agent), trim(if text.is_empty() && !pics.is_empty() { tr!("fez uma imagem") } else { &text }, 120));
                 self.push(d, room, Msg { id: mid, from: agent, at: store::now(), text, thread, steps, state, secs, pics, ..Msg::default() });
                 self.queue(next.into_iter().map(|agent| Wait { agent, room, thread, hop: hop + 1, quiet: 0, mine: false }));
-                if state != State::Stopped {
+                // O que vai para o principal, é ele quem conta.
+                if state != State::Stopped && !told {
                     self.notify(d, room, &head);
                 }
             }
@@ -779,12 +947,14 @@ impl Crew {
                 let r = self.runs.remove(i);
                 self.paras.remove(&id);
                 self.pages.retain(|k, _| k.0 != draw::live(id));
+                let _ = std::fs::remove_file(web::view(&self.dir, &pass(id)));
                 if r.again && !r.stopped {
                     self.begin(d, Wait { agent, room, thread, hop: r.hop, quiet: r.quiet, mine: r.mine }, true);
                 }
                 self.pump(d);
             }
         }
+        self.deliver();
         self.status(d);
         self.follow(d, was);
     }
@@ -837,6 +1007,10 @@ impl Crew {
             win::tray(d.hwnd, None);
         }
         d.paint();
+    }
+    /// As versões de uma família, com as que os agentes já usaram.
+    fn versions(&self, family: &str) -> Vec<String> {
+        model::versions(family, self.book.agents.iter().map(|a| a.used.as_str()))
     }
     fn stop(&mut self, id: usize) {
         if let Some(r) = self.runs.iter_mut().find(|r| r.id == id) {
@@ -1058,7 +1232,7 @@ impl Program for Crew {
         let real = cfg!(not(debug_assertions)) || std::env::var_os("SMOOTH_CREW_REAL").is_some();
         let book = Book::load(&dir);
         let mut s = Crew {
-            broken: book.is_none(), book: book.unwrap_or_default(), dir, real, look: Look::Chat, room: 0, msgs: vec![], more: false, read: TAIL, thread: None, runs: vec![], waits: vec![], count: 0, always: HashSet::new(), tx, rx,
+            broken: book.is_none(), book: book.unwrap_or_default(), dir, real, look: Look::Chat, room: 0, msgs: vec![], more: false, read: TAIL, thread: None, runs: vec![], waits: vec![], owed: vec![], holds: vec![], count: 0, always: HashSet::new(), tx, rx,
             fields: Default::default(), left: [0.0; FIELDS], areas: Default::default(), focus: SAY, held: false, drafts: HashMap::new(), clips: HashMap::new(), agent: Agent::default(), place: Room::default(), pages: HashMap::new(), types: None, paras: HashMap::new(),
             rows: Default::default(), tall: [0.0; 2], routine: Routine::default(), talks: vec![], space: d.saved("espaco").unwrap_or_default().to_string(), naming: Default::default(), mind: Default::default(), mind_h: Default::default(), t3: t3::here(), opened: channel(), pics: Default::default(), sizes: Default::default(), spots: Default::default(), open: HashSet::new(), slide: [0.0; 3], slack: [0.0; 3], say_h: [42.0; 2], high: 0.0, drawn: 0, over: None, active: true, called: None, tray: false, have: [Brain::Claude, Brain::Codex].map(|b| brain::exe(b).is_some()),
         };
@@ -1074,6 +1248,7 @@ impl Program for Crew {
             }
         }
         chief::sweep(&s.dir);
+        web::sweep(&s.dir);
         if !s.broken && !s.book.led {
             s.lead();
             if s.real && s.book.led {
@@ -1255,7 +1430,24 @@ impl Program for Crew {
                     (self.agent.brain, self.agent.model) = (b, String::new());
                 }
             }
-            Act::Model(m) => self.agent.model = m.into(),
+            Act::Model(m) => {
+                // Tocar na família em que já está não perde a versão escolhida.
+                if m.is_empty() || model::family(&self.agent.model) != Some(m) {
+                    self.agent.model = m.into();
+                }
+            }
+            Act::Versions => {
+                let Some(f) = model::family(&self.agent.model) else { return Ok(()) };
+                let now = model::version(&self.agent.model);
+                let row = |s: String, on: bool, act| Row::Item(Item { icon: if on { '\u{E73E}' } else { ' ' }, text: s.leak(), keys: "", on: true, red: false, act });
+                let mut v = vec![row(tr!("Sempre a mais nova").into(), now.is_empty(), Act::Version(None)), Row::Line];
+                v.extend(self.versions(f).into_iter().enumerate().map(|(i, s)| row(model::name(&model::full(f, &s), ""), s == now, Act::Version(Some(i)))));
+                return d.menu(d.mouse.unwrap_or_default(), &v);
+            }
+            Act::Version(i) => {
+                let Some(f) = model::family(&self.agent.model) else { return Ok(()) };
+                self.agent.model = i.and_then(|i| self.versions(f).get(i).map(|v| model::full(f, v))).unwrap_or(f.into());
+            }
             Act::Effort(e) => self.agent.effort = e.into(),
             Act::Leave(l) => self.agent.leave = l,
             Act::Web(w) => self.agent.web = w,
@@ -1285,7 +1477,7 @@ impl Program for Crew {
                 } else if self.real && !web::show(&self.profile(id)) {
                     d.say(tr!("O navegador não abriu"));
                 } else {
-                    d.say(tr!("Entre nas contas que ele vai usar e feche a janela"));
+                    d.say(tr!("Faça o que ele precisa e feche a janela para ele continuar"));
                 }
             }
             Act::OpenFolder(id) => {
@@ -1326,6 +1518,7 @@ impl Program for Crew {
                 }
                 self.status(d);
             }
+            Act::Zoom(id) => self.runs.iter_mut().filter(|r| r.id == id).for_each(|r| r.big = !r.big),
             Act::Wide(id) => self.runs.iter_mut().filter(|r| r.id == id).for_each(|r| r.wide = !r.wide),
             Act::Steps(id) => {
                 if !self.open.remove(&id) {
@@ -1625,6 +1818,8 @@ impl Program for Crew {
             Ev::Timer(CLOCK) => self.chime(d),
             Ev::Timer(TICK) => {
                 self.orders(d);
+                self.deliver();
+                self.peek(d);
                 d.paint();
             }
             Ev::Timer(SAVE) => self.save(d),

@@ -40,6 +40,8 @@ pub fn talk() -> Vec<Msg> {
         Msg { thread: 5, ..m(7, ME, 27, "Nina, é o caso de tirar o último item.") },
         Msg { thread: 5, secs: 19, steps: vec![s(Kind::Edit, "testes/carrinho.test.js")], ..m(8, 1, 26, "Feito: com o carrinho vazio o total dá `0` e o botão de pagar some.") },
         m(10, ME, 14, "@Téo faz uma imagem para a capa do site, com um pão saindo do forno"),
+        m(12, ME, 20, "@Nina como foi a noite do site? Mostra numa tabela"),
+        Msg { secs: 52, steps: vec![s(Kind::Run, "npm run resumo")], ..m(13, 1, 19, "Noite tranquila. Só o carrinho merece uma olhada:\n\n| Área | 27/12 | Pedidos | Situação |\n|---|---|---|---|\n| `carrinho` | 24 chamadas, todas certas; média de 1,5 s e máximo de 2,7 s | 41 | **olhar** |\n| Outras páginas | cardápio 8, encomendas 2, contato 1; todas certas | 11 | ok |\n| Entrar na conta | 34 cadastros (14 Google, 10 Apple, 5 por e-mail, 5 sem conta); 1 código por e-mail recusado | 34 | ok |\n| Banco | 104 MB de 500 MB | 1.284 | ok |\n\nOs cadastros dos últimos dias:\n\n```grafico\ntipo: colunas\ntítulo: Cadastros por dia\nséries: Google; Apple; E-mail\nseg: 14; 10; 5\nter: 9; 12; 4\nqua: 17; 11; 6\nqui: 21; 13; 3\nsex: 26; 15; 7\n```\n\n```grafico\ntipo: linha\ntítulo: Vendas da semana\nunidade: R$\nseg: 820\nter: 640\nqua: 910\nqui: 1180\nsex: 1540\nsáb: 2210\ndom: 1890\n```\n\n```grafico\ntipo: barras\ntítulo: O que mais saiu\nPão francês: 312\nBolo de cenoura: 96\nSonho de creme: 74\nTorta de frango: 41\n```") },
         Msg { secs: 38, pics: vec!["capa.png".into()], steps: vec![s(Kind::Pic, "um pão saindo do forno, luz quente")], ..m(11, 2, 13, "Pronta. Deixei espaço à esquerda para o título.") },
         m(9, ME, 1, "@Nina publica a versão de teste para eu ver no celular"),
     ]

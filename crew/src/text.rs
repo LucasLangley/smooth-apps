@@ -1,8 +1,10 @@
 //! O que os agentes escrevem, em Markdown, virando parágrafos, listas e blocos de código.
+use crate::chart::Chart;
+use smooth_base::files::plain;
 use smooth_base::style;
 use smooth_compose::painter::{Para, Type};
 use smooth_compose::{Align, Painter};
-use smooth_shapes::color::Palette;
+use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -14,6 +16,9 @@ pub enum Kind {
     Quote,
     Code,
     Rule,
+    /// As linhas, a primeira com os nomes das colunas, e quais colunas vão à direita.
+    Table(Vec<Vec<Block>>, Vec<bool>),
+    Chart(Chart),
 }
 /// Os lugares são em unidades de UTF-16, como o Windows conta.
 #[derive(Clone, Debug, PartialEq)]
@@ -87,12 +92,48 @@ fn bullet(s: &str) -> Option<(String, &str)> {
     let r = s[n..].strip_prefix(". ").or(s[n..].strip_prefix(") "))?;
     (1..4).contains(&n).then(|| (format!("{}.", &s[..n]), r))
 }
-/// Uma tabela, com as colunas alinhadas por espaços.
-fn table(rows: &[&str]) -> String {
-    let cells = |r: &str| r.trim().trim_matches('|').split('|').map(|c| c.trim().replace("**", "").replace('`', "")).collect::<Vec<_>>();
-    let v: Vec<Vec<String>> = rows.iter().map(|r| cells(r)).filter(|r| !r.iter().all(|c| c.chars().all(|c| matches!(c, '-' | ':')))).collect();
-    let wide: Vec<usize> = (0..v.iter().map(Vec::len).max().unwrap_or(0)).map(|i| v.iter().filter_map(|r| r.get(i)).map(|c| c.chars().count()).max().unwrap_or(0)).collect();
-    v.iter().map(|r| r.iter().zip(&wide).map(|(c, w)| format!("{c:<w$}")).collect::<Vec<_>>().join("   ").trim_end().to_string()).collect::<Vec<_>>().join("\n")
+/// As células de uma linha de tabela. Uma barra dentro de código, ou com `\\` antes, é texto.
+fn cells(r: &str) -> Vec<String> {
+    let r = r.trim();
+    let r = r.strip_prefix('|').unwrap_or(r);
+    let (mut v, mut now, mut code, mut esc) = (vec![], String::new(), false, false);
+    for c in r.chars() {
+        match c {
+            '|' if esc => {
+                now.pop();
+                now.push('|');
+            }
+            '|' if !code => v.push(std::mem::take(&mut now).trim().to_string()),
+            _ => {
+                code ^= c == '`';
+                now.push(c);
+            }
+        }
+        esc = c == '\\';
+    }
+    if !now.trim().is_empty() {
+        v.push(now.trim().into());
+    }
+    v
+}
+/// Uma tabela: o título, as linhas e que colunas vão à direita. O texto dela é o que se cola numa planilha.
+fn table(rows: &[&str]) -> Block {
+    let rule = |r: &Vec<String>| !r.is_empty() && r.iter().all(|c| c.contains('-') && c.chars().all(|c| matches!(c, '-' | ':')));
+    let all: Vec<Vec<String>> = rows.iter().map(|r| cells(r)).collect();
+    let marks = all.iter().find(|r| rule(r)).cloned().unwrap_or_default();
+    let v: Vec<Vec<Block>> = all.iter().filter(|r| !rule(r)).map(|r| r.iter().map(|c| block(Kind::Text, &c.replace("<br>", "\n"))).collect()).collect();
+    let n = v.iter().map(Vec::len).max().unwrap_or(0);
+    // Uma coluna só de números se lê pela direita.
+    let right = (0..n).map(|i| match marks.get(i) {
+        Some(m) if m.ends_with(':') => !m.starts_with(':'),
+        Some(m) if m.starts_with(':') => false,
+        _ => {
+            let mut c = v.iter().skip(1).filter_map(|r| r.get(i)).map(|b| b.text.as_str()).filter(|s| !matches!(*s, "" | "-" | "—")).peekable();
+            c.peek().is_some() && c.all(|s| crate::chart::number(s).is_some())
+        }
+    }).collect();
+    let text = v.iter().map(|r| r.iter().map(|b| b.text.replace('\n', " ")).collect::<Vec<_>>().join("\t")).collect::<Vec<_>>().join("\n");
+    Block { text, ..block(Kind::Table(v, right), "") }
 }
 pub fn parse(s: &str) -> Vec<Block> {
     let mut out: Vec<Block> = vec![];
@@ -109,11 +150,17 @@ pub fn parse(s: &str) -> Vec<Block> {
         if let Some(f) = ["```", "~~~"].into_iter().find(|f| t.starts_with(f)) {
             // Um bloco que ainda está sendo escrito vai até o fim.
             let n = all[i..].iter().position(|l| l.trim() == f).unwrap_or(all.len() - i);
-            out.push(Block { text: all[i..i + n].join("\n").replace('\t', "    "), ..block(Kind::Code, "") });
+            let s = all[i..i + n].join("\n");
+            // Só depois de fechado: pela metade, um gráfico mudaria de forma a cada palavra.
+            let chart = (i + n < all.len() && ["grafico", "chart"].contains(&plain(t.trim_start_matches(f)).trim())).then(|| Chart::read(&s)).flatten();
+            out.push(match chart {
+                Some(c) => Block { text: c.sheet(), ..block(Kind::Chart(c), "") },
+                None => Block { text: s.replace('\t', "    "), ..block(Kind::Code, "") },
+            });
             i = (i + n + 1).min(all.len());
-        } else if t.starts_with('|') && all.get(i).is_some_and(|l| l.trim().starts_with('|')) {
+        } else if t.starts_with('|') && cells(t).len() <= WIDEST && all.get(i).is_some_and(|l| l.trim().starts_with('|')) {
             let n = all[i..].iter().take_while(|l| l.trim().starts_with('|')).count();
-            out.push(Block { text: table(&all[i - 1..i + n]), ..block(Kind::Code, "") });
+            out.push(table(&all[i - 1..i + n]));
             i += n;
         } else if t.len() >= 3 && ["-", "*", "_"].iter().any(|c| t.replace(' ', "").replace(c, "").is_empty()) {
             out.push(block(Kind::Rule, ""));
@@ -150,13 +197,16 @@ pub fn parse(s: &str) -> Vec<Block> {
 pub struct Types {
     pub text: Type,
     head: Type,
+    /// Numa tabela: o título de uma coluna, e uma célula.
+    top: Type,
+    cell: Type,
     pub code: Type,
 }
 impl Types {
     pub fn new(p: &Painter) -> Option<Types> {
         let s = p.shared();
         let mono = ["Cascadia Mono", "Consolas"].into_iter().find(|f| s.has_family(f)).unwrap_or("Courier New");
-        Some(Types { text: s.kind("", 13.5, 450, true, 21.0).ok()?, head: s.kind("", 15.5, 700, true, 24.0).ok()?, code: s.kind(mono, 12.5, 400, true, 18.0).ok()? })
+        Some(Types { text: s.kind("", 13.5, 450, true, 21.0).ok()?, head: s.kind("", 15.5, 700, true, 24.0).ok()?, top: s.kind("", 12.0, 650, true, 18.0).ok()?, cell: s.kind("", 13.0, 450, true, 19.0).ok()?, code: s.kind(mono, 12.5, 400, true, 18.0).ok()? })
     }
 }
 struct Laid {
@@ -164,19 +214,108 @@ struct Laid {
     para: Para,
     x: f32,
     y: f32,
+    grid: Grid,
+}
+/// Onde ficam as células de uma tabela.
+#[derive(Default)]
+struct Grid {
+    /// A linha e a coluna de cada uma, o texto e o lugar.
+    cells: Vec<(usize, usize, Para, f32, f32)>,
+    /// Onde cada linha acaba.
+    ends: Vec<f32>,
+    w: f32,
+}
+/// A folga dos lados e de cima de uma célula.
+const CELL: (f32, f32) = (12.0, 6.0);
+impl Grid {
+    fn new(p: &Painter, t: &Types, rows: &[Vec<Block>], right: &[bool], w: f32) -> Grid {
+        let para = |r: usize, b: &Block, w: f32| {
+            let mut q = p.shared().para(if r == 0 { &t.top } else { &t.cell }, &b.text, w, 0.0).ok()?;
+            q.heavy(&b.bold);
+            Some(q)
+        };
+        let across = |b: &Block, q: &Para| if b.bold.is_empty() { q.width } else { q.boxes(0, units(&b.text)).iter().map(|q| q.right()).fold(0.0, f32::max) };
+        let each = |f: &mut dyn FnMut(usize, usize, &Block)| rows.iter().enumerate().for_each(|(i, r)| r.iter().enumerate().for_each(|(j, b)| f(i, j, b)));
+        let mut wide = vec![0.0f32; right.len()];
+        each(&mut |i, j, b| {
+            if let Some(q) = para(i, b, 1e4) {
+                wide[j] = wide[j].max(across(b, &q).ceil() + 1.0);
+            }
+        });
+        // O lugar do botão de copiar, no canto.
+        let copy = 26.0;
+        let room = w - wide.len() as f32 * CELL.0 * 2.0 - copy;
+        if wide.iter().sum::<f32>() > room {
+            // As estreitas ficam como são; as largas dividem o que sobra.
+            let (mut left, mut open) = (room, (0..wide.len()).collect::<Vec<_>>());
+            loop {
+                let fair = left / open.len().max(1) as f32;
+                let n = open.len();
+                open.retain(|i| {
+                    let fits = wide[*i] <= fair;
+                    left -= if fits { wide[*i] } else { 0.0 };
+                    !fits
+                });
+                if open.len() == n || open.is_empty() {
+                    break;
+                }
+            }
+            // E, entre elas, quem tem mais a dizer leva mais.
+            let all: f32 = open.iter().map(|i| wide[*i].sqrt()).sum();
+            open.iter().for_each(|i| wide[*i] = (left * wide[*i].sqrt() / all).max(30.0));
+        }
+        let (mut g, mut y) = (Grid { w: wide.iter().map(|w| w + CELL.0 * 2.0).sum::<f32>() + copy, ..Grid::default() }, 0.0);
+        for (i, r) in rows.iter().enumerate() {
+            let (mut x, mut h) = (0.0, 18.0f32);
+            for (j, b) in r.iter().enumerate() {
+                if let Some(q) = para(i, b, wide[j]) {
+                    h = h.max(q.height);
+                    let gap = if right[j] { (wide[j] - across(b, &q)).max(0.0) } else { 0.0 };
+                    g.cells.push((i, j, q, x + CELL.0 + gap, y + CELL.1));
+                }
+                x += wide[j] + CELL.0 * 2.0;
+            }
+            y += h + CELL.1 * 2.0;
+            g.ends.push(y);
+        }
+        g
+    }
 }
 /// Um texto já quebrado em linhas para uma largura.
 pub struct Page {
     v: Vec<Laid>,
     pub w: f32,
+    /// Até onde o texto vai de verdade: o balão abraça isto.
+    pub wide: f32,
     pub h: f32,
     /// O tamanho do texto de que saiu: um que cresce se refaz.
     pub of: usize,
 }
 const HEAD: f32 = 26.0;
+/// Num clique, a linha, a coluna e o link de uma tabela vão num número só.
+const WIDEST: usize = 64;
+const LINKS: usize = 1000;
+/// Um texto corrido, com o código marcado e os links em outra cor.
+fn run(p: &mut Painter, pal: &Palette, b: &Block, q: &Para, (x, y): (f32, f32), ink: Color, mut link: impl FnMut(Rect, usize)) {
+    for (from, to) in &b.code {
+        for r in q.boxes(*from, *to) {
+            p.fill(rect(x + r.x - 3.0, y + r.y + 2.0, r.w + 6.0, r.h.min(21.0) - 3.0), 5.0, pal.track);
+        }
+    }
+    p.para(q, x, y, ink);
+    for (n, (from, to, _)) in b.links.iter().enumerate().take(LINKS) {
+        let v = q.boxes(*from, *to);
+        p.para_in(q, x, y, &v, pal.accent);
+        for r in v {
+            let r = rect(x + r.x, y + r.y, r.w, r.h);
+            p.fill(rect(r.x, r.bottom() - 3.0, r.w, 1.0), 0.0, pal.accent.alpha(0.5));
+            link(r, n);
+        }
+    }
+}
 impl Page {
     pub fn new(p: &Painter, t: &Types, s: &str, w: f32) -> Page {
-        let (mut v, mut y): (Vec<Laid>, f32) = (vec![], 0.0);
+        let (mut v, mut y, mut wide): (Vec<Laid>, f32, f32) = (vec![], 0.0, 0.0);
         for b in parse(s) {
             let (kind, x, pad) = match &b.kind {
                 Kind::Head => (&t.head, 0.0, 0.0),
@@ -185,7 +324,14 @@ impl Page {
                 Kind::Code => (&t.code, 12.0, HEAD + 10.0),
                 _ => (&t.text, 0.0, 0.0),
             };
-            let Ok(mut para) = p.shared().para(kind, &b.text, w - x - if b.kind == Kind::Code { 12.0 } else { 0.0 }, 0.0) else { continue };
+            let grid = if let Kind::Table(rows, right) = &b.kind { Grid::new(p, t, rows, right, w) } else { Grid::default() };
+            let drawn = match &b.kind {
+                Kind::Table(..) => Some((grid.ends.last().copied().unwrap_or(0.0), grid.w)),
+                Kind::Chart(c) => Some((c.height(), w.min(560.0))),
+                _ => None,
+            };
+            let text = if drawn.is_some() { "" } else { &b.text };
+            let Ok(mut para) = p.shared().para(kind, text, w - x - if b.kind == Kind::Code { 12.0 } else { 0.0 }, 0.0) else { continue };
             if !b.bold.is_empty() {
                 para.heavy(&b.bold);
             }
@@ -197,28 +343,36 @@ impl Page {
                     _ => 9.0,
                 };
             }
-            let h = if b.kind == Kind::Rule { 9.0 } else { para.height + pad };
-            v.push(Laid { b, para, x, y });
+            let h = drawn.map_or(if b.kind == Kind::Rule { 9.0 } else { para.height + pad }, |d| d.0);
+            // O negrito alarga as letras depois da medida.
+            let own = if b.bold.is_empty() { para.width } else { para.boxes(0, units(&b.text)).iter().map(|q| q.right()).fold(0.0, f32::max) };
+            wide = wide.max(drawn.map_or(0.0, |d| d.1)).max(x + own + if b.kind == Kind::Code { 12.0 + 24.0 * (para.rows == 1) as u8 as f32 } else { 0.0 });
+            v.push(Laid { b, para, x, y, grid });
             y += h;
         }
-        Page { v, w, h: y, of: s.len() }
+        Page { v, w, wide: (wide + 1.0).ceil().min(w), h: y, of: s.len() }
     }
     /// `click` recebe onde se pode clicar: um link, ou copiar um bloco de código.
     pub fn draw(&self, p: &mut Painter, pal: &Palette, x: f32, y: f32, mut click: impl FnMut(Rect, Click)) {
         for (i, l) in self.v.iter().enumerate() {
             let (lx, ly) = (x + l.x, y + l.y);
-            if !p.sees(rect(x, ly, self.w, l.para.height + HEAD + 12.0)) {
+            let tall = match &l.b.kind {
+                Kind::Table(..) => l.grid.ends.last().copied().unwrap_or(0.0),
+                Kind::Chart(c) => c.height(),
+                _ => l.para.height + HEAD + 12.0,
+            };
+            if !p.sees(rect(x, ly, self.w, tall)) {
                 continue;
             }
             match &l.b.kind {
                 Kind::Rule => {
-                    p.fill(rect(x, ly + 4.0, self.w, 1.0), 0.0, pal.line);
+                    p.fill(rect(x, ly + 4.0, self.wide, 1.0), 0.0, pal.line);
                     continue;
                 }
                 Kind::Item(m, _) => p.text(m, rect(lx - 24.0, ly, 19.0, 21.0), style(if m.len() > 2 && m.ends_with('.') { 12.0 } else { 13.0 }, 600, pal.dim, Align::Right)),
                 Kind::Quote => p.fill(rect(x + 2.0, ly + 2.0, 3.0, l.para.height - 4.0), 1.5, pal.accent.alpha(0.55)),
                 Kind::Code => {
-                    let r = rect(x, ly, self.w, l.para.height + HEAD + 10.0);
+                    let r = rect(x, ly, self.wide, l.para.height + HEAD + 10.0);
                     p.fill(r, 11.0, pal.well);
                     p.stroke(r, 11.0, 1.0, pal.line);
                     let c = rect(r.right() - 30.0, r.y + 3.0, 24.0, 22.0);
@@ -227,23 +381,39 @@ impl Page {
                     p.para(&l.para, lx, ly + HEAD, pal.text);
                     continue;
                 }
+                Kind::Table(rows, _) => {
+                    let g = &l.grid;
+                    let r = rect(x, ly, g.w, tall);
+                    p.fill(r, 11.0, pal.well);
+                    p.stroke(r, 11.0, 1.0, pal.line);
+                    for (n, y) in g.ends.iter().enumerate().take(g.ends.len() - 1) {
+                        p.fill(rect(x + 1.0, ly + y, g.w - 2.0, 1.0), 0.0, if n == 0 { pal.faint.alpha(pal.faint.a * 0.7) } else { pal.line });
+                    }
+                    for (i0, j, q, cx, cy) in &g.cells {
+                        let at = (x + cx, ly + cy);
+                        if p.sees(rect(at.0, at.1, self.w, q.height)) {
+                            run(p, pal, &rows[*i0][*j], q, at, if *i0 == 0 { pal.dim } else { pal.text }, |r, n| click(r, Click::Link(i, i0 * WIDEST * LINKS + j * LINKS + n)));
+                        }
+                    }
+                    let c = rect(r.right() - 29.0, r.y + 4.0, 24.0, 22.0);
+                    p.icon('\u{E8C8}', c, 11.5, pal.dim);
+                    click(c, Click::Copy(i));
+                    continue;
+                }
+                Kind::Chart(c) => {
+                    let r = rect(x, ly, self.w.min(560.0), tall);
+                    p.fill(r, 11.0, pal.well);
+                    p.stroke(r, 11.0, 1.0, pal.line);
+                    c.draw(p, pal, r);
+                    let c = rect(r.right() - 31.0, r.y + 6.0, 24.0, 22.0);
+                    p.icon('\u{E8C8}', c, 11.5, pal.dim);
+                    click(c, Click::Copy(i));
+                    continue;
+                }
                 _ => {}
             }
-            for (a, b) in &l.b.code {
-                for q in l.para.boxes(*a, *b) {
-                    p.fill(rect(lx + q.x - 3.0, ly + q.y + 2.0, q.w + 6.0, 18.0), 5.0, pal.track);
-                }
-            }
-            p.para(&l.para, lx, ly, if l.b.kind == Kind::Quote { pal.dim } else { pal.text });
-            for (n, (a, b, _)) in l.b.links.iter().enumerate() {
-                let v = l.para.boxes(*a, *b);
-                p.para_in(&l.para, lx, ly, &v, pal.accent);
-                for q in v {
-                    let r = rect(lx + q.x, ly + q.y, q.w, q.h);
-                    p.fill(rect(r.x, r.y + 18.0, r.w, 1.0), 0.0, pal.accent.alpha(0.5));
-                    click(r, Click::Link(i, n));
-                }
-            }
+            let ink = if l.b.kind == Kind::Quote { pal.dim } else { pal.text };
+            run(p, pal, &l.b, &l.para, (lx, ly), ink, |r, n| click(r, Click::Link(i, n)));
         }
     }
     /// O que há num clique: o texto do bloco, ou o que o link mostra e aonde leva.
@@ -251,8 +421,11 @@ impl Page {
         self.v.get(i).map(|l| l.b.text.as_str())
     }
     pub fn link(&self, i: usize, n: usize) -> Option<(String, &str)> {
-        let b = &self.v.get(i)?.b;
-        let (from, to, url) = b.links.get(n)?;
+        let mut b = &self.v.get(i)?.b;
+        if let Kind::Table(rows, _) = &b.kind {
+            b = rows.get(n / (WIDEST * LINKS))?.get(n / LINKS % WIDEST)?;
+        }
+        let (from, to, url) = b.links.get(n % LINKS)?;
         Some((String::from_utf16_lossy(&b.text.encode_utf16().skip(*from).take(to - from).collect::<Vec<_>>()), url))
     }
 }
@@ -277,7 +450,12 @@ mod tests {
         // Ainda sendo escrito.
         assert_eq!(kinds("```\nlet a"), [(Kind::Code, "let a".to_string())]);
         assert_eq!(kinds("```"), [(Kind::Code, String::new())]);
-        assert_eq!(kinds("| a | bb |\n|---|:--|\n| ccc | d |"), [(Kind::Code, "a     bb\nccc   d".to_string())]);
+        let v = parse("| Área | **27/12** | Total |\n|---|:--|---|\n| `a|b` | [x](https://a.b) c\\|d | R$ 1.200,50 |\n| só uma |\nfim");
+        let Kind::Table(rows, right) = &v[0].kind else { panic!("{v:?}") };
+        assert_eq!((v.len(), rows.len(), right.as_slice(), v[0].text.as_str()), (2, 3, &[false, false, true][..], "Área\t27/12\tTotal\na|b\tx c|d\tR$ 1.200,50\nsó uma"));
+        assert_eq!((rows[0][1].bold.len(), rows[1][1].links.len(), rows[1][0].code.len()), (1, 1, 1));
+        let g = |end: &str| parse(&format!("```gráfico\ntipo: barras\na: 1\nb: 2{end}")).remove(0).kind;
+        assert!(matches!(g("\n```"), Kind::Chart(_)) && g("") == Kind::Code && g(" x\n```") == Kind::Code, "inteiro, ainda escrevendo e torto");
     }
     #[test]
     fn dentro_da_frase() {

@@ -55,6 +55,8 @@ pub struct Agent {
     pub trust: Vec<String>,
     /// O principal: muda a equipe quando a pessoa pede.
     pub chief: bool,
+    /// O modelo que o programa disse ter usado da última vez, com a versão.
+    pub used: String,
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Room {
@@ -189,12 +191,12 @@ impl Agent {
             ("id", n(self.id)), ("nome", self.name.as_str().into()), ("papel", self.role.as_str().into()), ("texto", self.text.as_str().into()),
             ("programa", name(&BRAINS, self.brain)), ("modelo", self.model.as_str().into()), ("esforco", self.effort.as_str().into()),
             ("pode", name(&LEAVES, self.leave)), ("pasta", self.folder.as_str().into()), ("tudo", self.full.into()), ("navegador", name(&WEBS, self.web)),
-            ("livres", J::List(self.trust.iter().map(|t| t.as_str().into()).collect())), ("principal", self.chief.into()),
+            ("livres", J::List(self.trust.iter().map(|t| t.as_str().into()).collect())), ("principal", self.chief.into()), ("usou", self.used.as_str().into()),
         ])
     }
     fn read(j: &J) -> Agent {
         let s = |k| j.get(k).str().to_string();
-        Agent { id: j.get("id").num() as u32, name: s("nome"), role: s("papel"), text: s("texto"), brain: find(&BRAINS, j.get("programa")), model: s("modelo"), effort: s("esforco"), leave: find(&LEAVES, j.get("pode")), folder: s("pasta"), full: j.get("tudo").yes(), web: find(&WEBS, j.get("navegador")), trust: j.get("livres").list().iter().map(|t| t.str().to_string()).filter(|t| !t.is_empty()).collect(), chief: j.get("principal").yes() }
+        Agent { id: j.get("id").num() as u32, name: s("nome"), role: s("papel"), text: s("texto"), brain: find(&BRAINS, j.get("programa")), model: s("modelo"), effort: s("esforco"), leave: find(&LEAVES, j.get("pode")), folder: s("pasta"), full: j.get("tudo").yes(), web: find(&WEBS, j.get("navegador")), trust: j.get("livres").list().iter().map(|t| t.str().to_string()).filter(|t| !t.is_empty()).collect(), chief: j.get("principal").yes(), used: s("usou") }
     }
 }
 impl Book {
@@ -405,7 +407,7 @@ pub fn keep_pic(dir: &Path, id: u64, from: &Path, raw: &str) -> Option<String> {
     let ok = from.is_file() && (std::fs::hard_link(from, &to).is_ok() || std::fs::copy(from, &to).is_ok());
     (ok || std::fs::write(&to, base64(raw)?).is_ok()).then_some(name)
 }
-fn base64(s: &str) -> Option<Vec<u8>> {
+pub fn base64(s: &str) -> Option<Vec<u8>> {
     let s = s.rsplit_once("base64,").map_or(s, |x| x.1);
     let (mut out, mut acc, mut bits) = (Vec::with_capacity(s.len() / 4 * 3), 0u32, 0);
     for c in s.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=') {

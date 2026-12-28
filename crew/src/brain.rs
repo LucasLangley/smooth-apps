@@ -49,6 +49,8 @@ pub struct Ask {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Out {
     Session(String),
+    /// O modelo que está respondendo, com a versão.
+    Model(String),
     Text(String),
     /// Começou outra fala: a anterior não era a resposta.
     Fresh,
@@ -214,7 +216,7 @@ fn args(j: &Job) -> Vec<String> {
             for (name, w) in [(mind::NAME, &j.mind), (chief::NAME, &j.chief)].into_iter().filter(|x| !x.1.is_empty()) {
                 let w = J::List(w.iter().map(|s| s.as_str().into()).collect());
                 let k = format!("mcp_servers.{name}");
-                put(&["-c", &format!("{k}.command={}", me.write()), "-c", &format!("{k}.args={}", w.write()), "-c", &format!("{k}.default_tools_approval_mode=\"approve\"")]);
+                put(&["-c", &format!("{k}.command={}", me.write()), "-c", &format!("{k}.args={}", w.write()), "-c", &format!("{k}.default_tools_approval_mode=\"approve\""), "-c", &format!("{k}.tool_timeout_sec={}", chief::PATIENCE.as_secs() + 30)]);
             }
             if let Some(w) = &j.web {
                 let w = J::List(w.iter().map(|s| s.as_str().into()).collect());
@@ -326,6 +328,17 @@ pub const MCP: &str = "mcp__";
 pub fn plain(key: &str) -> String {
     key.strip_prefix(MCP).unwrap_or(key).replacen("__", " · ", 1)
 }
+/// O que o principal faz com a equipe: as mensagens que ele manda aparecem com o destino.
+fn order(t: &str, i: &J) -> String {
+    match t {
+        "mandar_mensagem" => format!("{}: {}", tr!("Mensagem para {}", i.get("agentes").list().iter().map(J::str).collect::<Vec<_>>().join(", ")), i.get("texto").str()),
+        "esperar_resposta" => tr!("Esperar a resposta").into(),
+        _ => whole(format!("{} · {t}", chief::NAME), i),
+    }
+}
+fn which(m: &J) -> Option<Out> {
+    Some(m.str()).filter(|s| !s.is_empty()).map(|s| Out::Model(s.into()))
+}
 /// Uma ferramenta e tudo o que vai para ela, se vai alguma coisa.
 fn whole(name: String, i: &J) -> String {
     if matches!(i, J::Null) || matches!(i, J::Map(v) if v.is_empty()) { name } else { format!("{name}\n\n{}", i.write()) }
@@ -338,6 +351,9 @@ fn tool(name: &str, i: &J) -> (Kind, String) {
     }
     if let Some(t) = name.strip_prefix("mcp__").and_then(|n| n.strip_prefix(mind::NAME)).and_then(|n| n.strip_prefix("__")) {
         return (Kind::Mind, recall(t, i));
+    }
+    if let Some(t) = name.strip_prefix("mcp__").and_then(|n| n.strip_prefix(chief::NAME)).and_then(|n| n.strip_prefix("__")) {
+        return (Kind::Other, order(t, i));
     }
     match name {
         "Read" => (Kind::Read, s("file_path")),
@@ -446,7 +462,7 @@ impl Ear {
         // O que um ajudante dele faz fica com ele.
         let mine = m.get("parent_tool_use_id").str().is_empty();
         let say = match m.get("type").str() {
-            "system" if m.get("subtype").str() == "init" => vec![Out::Session(m.get("session_id").str().into())],
+            "system" if m.get("subtype").str() == "init" => [Out::Session(m.get("session_id").str().into())].into_iter().chain(which(m.get("model"))).collect(),
             "stream_event" if mine => match m.at("event.type").str() {
                 "content_block_start" if m.at("event.content_block.type").str() == "text" => self.fresh(),
                 "content_block_delta" => self.text(m.at("event.delta.text").str()),
@@ -528,7 +544,7 @@ impl Ear {
                     let mut input = vec![text];
                     input.extend(self.job.looks.iter().map(|p| J::map([("type", "localImage".into()), ("path", p.to_string_lossy().as_ref().into())])));
                     let turn = J::map([("threadId", self.thread.as_str().into()), ("effort", opt(&a.effort)), ("input", J::List(input))]);
-                    (vec![Out::Session(self.thread.clone())], vec![call(3.0, "turn/start", turn)])
+                    ([Out::Session(self.thread.clone())].into_iter().chain(which(m.at("result.model"))).collect(), vec![call(3.0, "turn/start", turn)])
                 }
                 _ => (vec![], vec![]),
             };
@@ -546,6 +562,7 @@ impl Ear {
             }
             "mcpToolCall" if i.get("server").str() == web::NAME => Some((Kind::Web, browse(i.get("tool").str(), i.get("arguments")))),
             "mcpToolCall" if i.get("server").str() == mind::NAME => Some((Kind::Mind, recall(i.get("tool").str(), i.get("arguments")))),
+            "mcpToolCall" if i.get("server").str() == chief::NAME => Some((Kind::Other, order(i.get("tool").str(), i.get("arguments")))),
             "mcpToolCall" => Some((Kind::Other, whole(format!("{} · {}", i.get("server").str(), i.get("tool").str()), i.get("arguments")))),
             "webSearch" => Some((Kind::Web, i.get("query").str().into())),
             "imageGeneration" => Some((Kind::Pic, i.get("revisedPrompt").str().into())),
@@ -646,7 +663,7 @@ mod tests {
     fn ouve_o_claude() {
         let mut e = ear(Brain::Claude, Leave::Ask, "");
         assert_eq!(e.hello()[0].at("message.content").str(), "oi");
-        assert_eq!(say(&mut e, r#"{"type":"system","subtype":"init","session_id":"abc"}"#), [Out::Session("abc".into())]);
+        assert_eq!(say(&mut e, r#"{"type":"system","subtype":"init","session_id":"abc","model":"claude-opus-5-6"}"#), [Out::Session("abc".into()), Out::Model("claude-opus-5-6".into())]);
         let t = r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"olá"}}}"#;
         assert_eq!(say(&mut e, t), [Out::Text("olá".into())]);
         let b = r#"{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_start","content_block":{"type":"text"}}}"#;
@@ -671,8 +688,8 @@ mod tests {
         let mut e = ear(Brain::Codex, Leave::Read, "s9");
         let (_, t) = e.hear(&J::read(r#"{"id":1,"result":{}}"#).unwrap());
         assert_eq!((t[1].get("method").str(), t[1].at("params.threadId").str(), t[1].at("params.sandbox").str(), t[1].at("params.approvalPolicy").str()), ("thread/resume", "s9", "read-only", "never"));
-        let (o, t) = e.hear(&J::read(r#"{"id":2,"result":{"thread":{"id":"s9"}}}"#).unwrap());
-        assert_eq!((o, t[0].at("params.threadId").str()), (vec![Out::Session("s9".into())], "s9"));
+        let (o, t) = e.hear(&J::read(r#"{"id":2,"result":{"model":"gpt-x","thread":{"id":"s9"}}}"#).unwrap());
+        assert_eq!((o, t[0].at("params.threadId").str()), (vec![Out::Session("s9".into()), Out::Model("gpt-x".into())], "s9"));
         assert_eq!(say(&mut e, r#"{"method":"item/agentMessage/delta","params":{"threadId":"s9","delta":"oi"}}"#), [Out::Text("oi".into())]);
         assert_eq!(say(&mut e, r#"{"method":"item/agentMessage/delta","params":{"threadId":"outro","delta":"oi"}}"#), []);
         say(&mut e, r#"{"method":"item/started","params":{"threadId":"s9","item":{"type":"fileChange","id":"f1","changes":[{"path":"a.txt","diff":"+oi\n"}]}}}"#);

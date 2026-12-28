@@ -13,7 +13,11 @@ const THREAD: f32 = 372.0;
 const HEAD: f32 = 58.0;
 const ROW: f32 = 46.0;
 /// Mais que isto numa linha cansa de ler.
-const WIDE: f32 = 780.0;
+const WIDE: f32 = 760.0;
+/// Numa janela enorme, os dois lados da conversa não se afastam mais que isto.
+const COLUMN: f32 = 1120.0;
+/// A folga do texto dentro do balão.
+const GAP: (f32, f32) = (14.0, 9.0);
 /// Quantas linhas de um pedido aparecem antes de pedir para ver tudo.
 const LINES: usize = 12;
 
@@ -45,6 +49,14 @@ pub struct Row {
     head: bool,
 }
 /// A página de quem ainda escreve não pode ter o número de uma mensagem.
+/// A barra do endereço, em cima da página.
+const ADDRESS: f32 = 30.0;
+/// O tamanho em que a página de um agente aparece na conversa.
+fn window(r: &Run, w: f32) -> Option<(f32, f32)> {
+    let v = r.view.as_ref()?;
+    let w = if r.big { w } else { w.min(460.0) };
+    Some((w, ADDRESS + ((w - 2.0) * v.pic.h as f32 / v.pic.w.max(1) as f32).round() + 1.0))
+}
 pub fn live(run: usize) -> u64 {
     run as u64 | 1 << 63
 }
@@ -84,11 +96,9 @@ pub fn brain_name(b: Brain) -> &'static str {
     if b == Brain::Claude { "Claude Code" } else { "Codex" }
 }
 fn model(a: &Agent) -> String {
-    let s = match MODELS.iter().find(|m| !m.0.is_empty() && a.brain == Brain::Claude && a.model.contains(m.0)) {
-        // "claude-opus-5-6" aparece como Opus 5.6.
-        Some(m) => format!("{} · {} {}", brain_name(a.brain), m.1, a.model.split(m.0).nth(1).unwrap_or("").trim_matches('-').replace('-', ".")).trim_end().into(),
-        None => brain_name(a.brain).into(),
-    };
+    // "claude-opus-5-6" aparece como Opus 5.6.
+    let m = if a.brain == Brain::Claude { model::name(&a.model, &a.used) } else if a.model.is_empty() { a.used.clone() } else { a.model.clone() };
+    let s = if m.is_empty() { brain_name(a.brain).to_string() } else { format!("{} · {m}", brain_name(a.brain)) };
     // Quem age sem perguntar aparece assim em toda conversa.
     if a.leave == Leave::All { format!("{s} · {}", tr!("Acesso total")) } else { s }
 }
@@ -435,15 +445,17 @@ impl Crew {
         }
     }
 
-    fn inner(&self, w: f32, side: bool) -> (f32, f32) {
-        let x = if side { 54.0 } else { 62.0 };
-        (x, (w - x - if side { 16.0 } else { 40.0 }).min(WIDE))
+    /// Onde começam os balões dos agentes, e a largura do texto nos deles e nos da pessoa.
+    fn inner(&self, w: f32, side: bool) -> (f32, f32, f32) {
+        let (w, x) = (w.min(COLUMN), if side { 46.0 } else { 58.0 });
+        let room = w - x - GAP.0 * 2.0;
+        (x, (room - if side { 16.0 } else { 36.0 }).min(WIDE), (room * if side { 0.86 } else { 0.76 }).min(620.0))
     }
     /// Quebra os textos e diz a altura de cada linha da conversa.
     fn lay(&mut self, p: &Painter, side: bool, w: f32) {
         let Some(types) = &self.types else { return };
         let thread = if side { self.thread.unwrap_or(0) } else { 0 };
-        let (_, tw) = self.inner(w, side);
+        let (_, tw, mw) = self.inner(w, side);
         let (mut rows, mut y): (Vec<Row>, f32) = (vec![], 10.0);
         let mut put = |what, h: f32, head| {
             rows.push(Row { what, y, h, head });
@@ -453,7 +465,7 @@ impl Crew {
             put(What::More, 44.0, false);
         }
         let (mut pages, mut paras) = (std::mem::take(&mut self.pages), std::mem::take(&mut self.paras));
-        let mut page = |key: u64, s: &str| {
+        let mut page = |key: u64, s: &str, tw: f32| {
             let e = pages.entry((key, side)).or_insert_with(|| Page::new(p, types, s, tw));
             if e.w != tw || e.of != s.len() {
                 *e = Page::new(p, types, s, tw);
@@ -470,7 +482,9 @@ impl Crew {
                 last = None;
             }
             let head = last.is_none_or(|l| l.from != m.from || m.at - l.at > 300) || m.from != ME || !m.by.is_empty();
-            let mut h = if m.text.is_empty() { 0.0 } else { page(m.id, &m.text) } + if head { 34.0 } else { 6.0 } + self.pics_h(&self.shown(m), tw) + others(m).count() as f32 * FILE;
+            let tw = if m.from == ME { mw } else { tw };
+            let body = if m.text.is_empty() { 0.0 } else { page(m.id, &m.text, tw) } + self.pics_h(&self.shown(m), tw) + others(m).count() as f32 * FILE;
+            let mut h = if head { 30.0 } else { 2.0 } + if body > 0.0 { body + GAP.1 * 2.0 } else { 0.0 };
             if !m.steps.is_empty() {
                 h += 26.0 + if self.open.contains(&m.id) { m.steps.iter().map(|s| step_h(p, s, tw)).sum::<f32>() + 4.0 } else { 0.0 };
             }
@@ -483,9 +497,11 @@ impl Crew {
         for (i, r) in self.runs.iter().enumerate().filter(|(_, r)| r.room == self.room && r.thread == thread && !r.ended) {
             let mut h = 34.0 + 30.0 + r.steps.iter().rev().take(4).map(|s| step_h(p, &s.1, tw)).sum::<f32>();
             if !r.text.trim().is_empty() {
-                h += page(live(r.id), &r.text) + 6.0;
+                h += page(live(r.id), &r.text, tw);
             }
-            h += self.pics_h(&self.made(r), tw);
+            let pics = self.pics_h(&self.made(r), tw);
+            h += pics + if pics > 0.0 || !r.text.trim().is_empty() { GAP.1 * 2.0 + 4.0 } else { 0.0 };
+            h += window(r, tw).map_or(0.0, |v| v.1 + 8.0);
             if let Some(a) = r.asks.first() {
                 let e = paras.entry(r.id);
                 let made = match e {
@@ -566,7 +582,8 @@ impl Crew {
     pub fn paint_feed(&self, p: &mut Painter, ui: &mut Ui<Act>, side: bool, (x, y): (f32, f32), view: Option<Rect>) {
         let pal = ui.pal;
         let w = view.map_or(ui.size.0, |v| v.w);
-        let (ix, tw) = self.inner(w, side);
+        let (bx, tw, _) = self.inner(w, side);
+        let shift = ((w - COLUMN) / 2.0).max(0.0);
         self.spots.borrow_mut().retain(|s| s.0 != side);
         if self.rows[side as usize].is_empty() {
             let c = view.unwrap_or(rect(0.0, 0.0, w, 200.0));
@@ -578,6 +595,8 @@ impl Crew {
             if !p.sees(q) {
                 continue;
             }
+            // As conversas ficam numa coluna; o resto vai de ponta a ponta.
+            let c = rect(q.x + shift, q.y, q.w - shift * 2.0, q.h);
             match r.what {
                 What::More => ui.button(p, rect(q.cx() - 100.0, q.y + 4.0, 200.0, 32.0), tr!("Mostrar as mais antigas"), Tone::Plain, Act::Older),
                 What::Day(at) => {
@@ -589,47 +608,58 @@ impl Crew {
                 }
                 What::Msg(i) => {
                     if let Some(m) = self.msgs.get(i) {
-                        self.draw_msg(p, ui, m, r, q, (ix, tw), side, view);
+                        self.draw_msg(p, ui, m, r, c, (bx, tw), side, view);
                     }
                 }
                 What::Live(i) => {
                     if let Some(l) = self.runs.get(i) {
-                        self.draw_live(p, ui, l, q, (ix, tw), side, view);
+                        self.draw_live(p, ui, l, c, (bx, tw), side, view);
                     }
                 }
                 What::Wait(a) => {
                     let n = self.name(a);
-                    face(p, rect(q.x + ix - 30.0, q.y + 7.0, 20.0, 20.0), &n, a);
-                    p.text(&tr!("{} está na fila", n), rect(q.x + ix, q.y, tw, q.h), style(12.5, 450, pal.dim, Align::Left));
+                    face(p, rect(c.x + bx - 30.0, q.y + 7.0, 20.0, 20.0), &n, a);
+                    p.text(&tr!("{} está na fila", n), rect(c.x + bx + 2.0, q.y, tw, q.h), style(12.5, 450, pal.dim, Align::Left));
                 }
             }
         }
     }
-    fn draw_name(&self, p: &Painter, pal: &Palette, q: Rect, ix: f32, from: u32, right: &str) {
+    /// O rosto, o nome e a hora de um agente. Devolve onde a linha acaba.
+    fn draw_name(&self, p: &Painter, pal: &Palette, q: Rect, bx: f32, from: u32, right: &str) -> f32 {
         let n = self.name(from);
-        let s = ix - 30.0;
-        let c = rect(q.x + ix - s - 10.0, q.y + 8.0, s, s);
-        if from == ME {
-            p.fill(c, s * 0.34, pal.accent.alpha(0.24));
-            p.icon('\u{E77B}', c, s * 0.44, pal.accent);
-        } else {
-            face(p, c, &n, from);
-        }
-        let t = p.measure(&n, 13.5, 700);
-        p.text(&n, rect(q.x + ix, q.y + 7.0, t + 4.0, 20.0), style(13.5, 700, pal.text, Align::Left));
-        p.text(right, rect(q.x + ix + t + 10.0, q.y + 8.0, 260.0, 19.0), style(11.5, 450, pal.dim, Align::Left));
+        let s = bx - 24.0;
+        face(p, rect(q.x + bx - s - 10.0, q.y + 8.0, s, s), &n, from);
+        let x = q.x + bx + 3.0;
+        let (t, w) = (p.measure(&n, 13.0, 700), p.measure(right, 11.5, 450) + 4.0);
+        p.text(&n, rect(x, q.y + 6.0, t + 4.0, 20.0), style(13.0, 700, pal.text, Align::Left));
+        p.text(right, rect(x + t + 9.0, q.y + 7.0, w, 19.0), style(11.5, 450, pal.dim, Align::Left));
+        x + t + 9.0 + w
     }
     #[allow(clippy::too_many_arguments)]
-    fn draw_msg(&self, p: &mut Painter, ui: &mut Ui<Act>, m: &Msg, r: &Row, q: Rect, (ix, tw): (f32, f32), side: bool, view: Option<Rect>) {
+    fn draw_msg(&self, p: &mut Painter, ui: &mut Ui<Act>, m: &Msg, r: &Row, q: Rect, (bx, tw): (f32, f32), side: bool, view: Option<Rect>) {
         let pal = ui.pal;
-        let over = self.over == Some((side, m.id));
-        if over {
-            p.fill(rect(q.x + 6.0, q.y + 1.0, q.w - 14.0, q.h - 2.0), 12.0, pal.glow.alpha(pal.glow.a * 0.5));
-        }
-        let mut y = q.y + if r.head { 30.0 } else { 6.0 };
+        let own = m.from == ME;
+        let page = self.pages.get(&(m.id, side)).filter(|_| !m.text.is_empty());
+        let pics = self.shown(m);
+        // O balão tem a largura do que há de mais largo nele.
+        let tw = if own { self.inner(q.w, side).2 } else { tw };
+        let file = |p: &Painter, n: &str| (p.measure(n, 13.0, 550) + 58.0).min(tw);
+        let wide = pics.iter().map(|n| self.pic_size(n, tw).0).chain(others(m).map(|x| file(p, x.1))).fold(page.map_or(0.0, |g| g.wide), f32::max);
+        let high = page.map_or(0.0, |g| g.h) + self.pics_h(&pics, tw) + others(m).count() as f32 * FILE;
+        let left = if own { q.right() - if side { 14.0 } else { 22.0 } - wide - GAP.0 * 2.0 } else { q.x + bx };
+        let right = left + wide + GAP.0 * 2.0;
+        let mut y = q.y + if r.head { 30.0 } else { 2.0 };
+        let mut end = 0.0;
         if r.head {
-            let s = if m.by.is_empty() { clock(m.at) } else { format!("{} · {}", clock(m.at), tr!("rotina “{}”", m.by)) };
-            self.draw_name(p, &pal, q, ix, m.from, &s);
+            let mut s = if m.by.is_empty() { clock(m.at) } else { format!("{} · {}", clock(m.at), tr!("rotina “{}”", m.by)) };
+            if m.state == State::Stopped {
+                s += &format!(" · {}", tr!("parado por você"));
+            }
+            if own {
+                p.text(&s, rect(right - 304.0, q.y + 8.0, 300.0, 19.0), style(11.5, 450, pal.dim, Align::Right));
+            } else {
+                end = self.draw_name(p, &pal, q, bx, m.from, &s);
+            }
         }
         if !m.steps.is_empty() {
             let open = self.open.contains(&m.id);
@@ -638,78 +668,123 @@ impl Crew {
             if m.secs > 0 {
                 s += &format!(" · {}", time(m.secs));
             }
-            let c = rect(q.x + ix - 6.0, y, p.measure(&s, 12.0, 550) + 32.0, 22.0);
-            p.icon(if open { '\u{E70D}' } else { '\u{E76C}' }, rect(c.x + 3.0, c.y, 16.0, c.h), 9.0, pal.dim);
-            p.text(&s, rect(c.x + 22.0, c.y, c.w - 24.0, c.h), style(12.0, 550, pal.dim, Align::Left));
+            let c = rect(left, y - 1.0, p.measure(&s, 12.0, 550) + 32.0, 22.0);
+            p.icon(if open { '\u{E70D}' } else { '\u{E76C}' }, rect(c.x + 1.0, c.y, 16.0, c.h), 9.0, pal.dim);
+            p.text(&s, rect(c.x + 20.0, c.y, c.w - 22.0, c.h), style(12.0, 550, pal.dim, Align::Left));
             if seen(view, c) {
                 ui.round(c, 8.0, Act::Steps(m.id));
             }
             y += 26.0;
             if open {
                 for s in &m.steps {
-                    y += draw_step(p, &pal, s, q.x + ix, y, tw);
+                    y += draw_step(p, &pal, s, left + 4.0, y, tw);
                 }
                 y += 4.0;
             }
         }
-        if let Some(g) = self.pages.get(&(m.id, side)).filter(|_| !m.text.is_empty()) {
-            if m.state == State::Failed {
-                p.fill(rect(q.x + ix - 12.0, y + 1.0, 3.0, g.h - 2.0), 1.5, pal.warn);
+        let b = rect(left, y, right - left, high + GAP.1 * 2.0);
+        if high > 0.0 {
+            p.fill(b, 16.0, if m.state == State::Failed { pal.warn.alpha(0.13) } else if own { pal.accent.alpha(if pal.dark { 0.34 } else { 0.2 }) } else { pal.track });
+            let (x, mut y) = (b.x + GAP.0, b.y + GAP.1);
+            if let Some(g) = page {
+                g.draw(p, &pal, x, y, |r, c| if seen(view, r) { ui.round(r, 7.0, Act::Click(m.id, side, c)) });
+                y += g.h;
             }
-            g.draw(p, &pal, q.x + ix, y, |r, c| if seen(view, r) { ui.round(r, 7.0, Act::Click(m.id, side, c)) });
-            y += g.h;
-        }
-        let pics = self.shown(m);
-        self.draw_pics(p, ui, m.id, &pics, q.x + ix, y, tw, view);
-        y += self.pics_h(&pics, tw);
-        for (i, n) in others(m) {
-            let c = rect(q.x + ix, y + 6.0, (p.measure(n, 13.0, 550) + 58.0).min(tw), FILE - 8.0);
-            draw_file(p, &pal, c, n);
-            if seen(view, c) {
-                ui.round(c, 11.0, Act::OpenFile(m.id, i as u8));
+            self.draw_pics(p, ui, m.id, &pics, x, y, tw, view);
+            y += self.pics_h(&pics, tw);
+            for (i, n) in others(m) {
+                let c = rect(x, y + 4.0, file(p, n), FILE - 8.0);
+                draw_file(p, &pal, c, n);
+                if seen(view, c) {
+                    ui.round(c, 11.0, Act::OpenFile(m.id, i as u8));
+                }
+                y += FILE;
             }
-            y += FILE;
         }
         let all = if side { 0 } else { self.msgs.iter().filter(|r| r.thread == m.id).count() };
         if all > 0 {
             let s = if all == 1 { tr!("1 resposta no tópico").to_string() } else { tr!("{} respostas no tópico", all) };
-            let c = rect(q.x + ix - 2.0, y + 5.0, p.measure(&s, 12.5, 600) + 44.0, 27.0);
+            let w = p.measure(&s, 12.5, 600) + 44.0;
+            let c = rect(if own { right - w } else { left }, b.y + if high > 0.0 { b.h } else { 0.0 } + 5.0, w, 27.0);
             p.fill(c, 9.0, pal.track);
             p.icon('\u{E8BD}', rect(c.x + 8.0, c.y, 18.0, c.h), 12.0, pal.accent);
             p.text(&s, rect(c.x + 32.0, c.y, c.w - 34.0, c.h), style(12.5, 600, pal.accent, Align::Left));
             ui.round(c, 9.0, Act::Thread(m.id));
         }
-        if m.state == State::Stopped {
-            p.text(tr!("parado por você"), rect(q.x + ix + 150.0, q.y + 8.0, 200.0, 19.0), style(11.5, 550, pal.warn, Align::Left));
-        }
-        if over {
-            let c = rect(q.right() - 44.0, q.y + 5.0, 28.0, 26.0);
+        if self.over == Some((side, m.id)) {
+            // Ao lado da hora de um agente, ou do balão da pessoa.
+            let n = if side { 1.0 } else { 2.0 };
+            let (x, y) = if own { (left - 30.0 * n - 4.0, b.y + 5.0) } else { (end + 4.0, q.y + 3.0) };
+            let c = rect(x + 30.0 * (n - 1.0), y, 28.0, 26.0);
             if seen(view, c) {
                 ui.icon(p, c, '\u{E712}', false, tr!("Mais"), Act::MsgMenu(m.id));
                 if !side {
-                    ui.icon(p, rect(c.x - 30.0, c.y, 28.0, 26.0), '\u{E8BD}', false, tr!("Responder no tópico"), Act::Thread(m.id));
+                    ui.icon(p, rect(x, y, 28.0, 26.0), '\u{E8BD}', false, tr!("Responder no tópico"), Act::Thread(m.id));
                 }
             }
         }
     }
+    /// O navegador de quem está trabalhando: o endereço, e a página como ele a vê.
+    fn draw_view(&self, p: &Painter, ui: &mut Ui<Act>, l: &Run, r: Rect, view: Option<Rect>) {
+        let (Some(v), pal) = (&l.view, ui.pal) else { return };
+        if !p.sees(r) {
+            return;
+        }
+        p.fill(r, 12.0, pal.track);
+        p.icon('\u{E774}', rect(r.x + 10.0, r.y, 18.0, ADDRESS), 12.0, pal.dim);
+        let url = v.url.split_once("://").map_or(v.url.as_str(), |x| x.1).trim_start_matches("www.").trim_end_matches('/');
+        p.text(url, rect(r.x + 34.0, r.y, r.w - 74.0, ADDRESS), style(12.0, 500, pal.text, Align::Left));
+        p.icon(if l.big { '\u{E73F}' } else { '\u{E740}' }, rect(r.right() - 32.0, r.y, 24.0, ADDRESS), 11.0, pal.dim);
+        let q = rect(r.x + 1.0, r.y + ADDRESS, r.w - 2.0, r.h - ADDRESS - 1.0);
+        let (w, h) = ((q.w * p.scale).round() as u32, (q.h * p.scale).round() as u32);
+        let mut lens = l.lens.borrow_mut();
+        if lens.as_ref().is_none_or(|x| x.0 != w) {
+            *lens = Some((w, if w < v.pic.w { v.pic.resize(w.max(1), h.max(1)).map_or_else(|_| v.pic.bitmap(), |i| i.bitmap()) } else { v.pic.bitmap() }));
+        }
+        if let Some((_, b)) = &*lens {
+            p.image(b, q, 11.0, 1.0);
+        }
+        p.stroke(r, 12.0, 1.0, pal.line);
+        if let Some((x, y)) = v.mark {
+            // Onde ele clicou.
+            let k = q.w / web::SIZE.0;
+            let (x, y) = (q.x + x * k, q.y + y * k);
+            if q.contains(x, y) {
+                p.circle(x, y, 11.0, pal.accent.alpha(0.35));
+                p.circle(x, y, 4.0, pal.accent);
+            }
+        }
+        if seen(view, r) {
+            ui.push_tip(r, Act::Zoom(l.id), if l.big { tr!("Diminuir") } else { tr!("Aumentar") });
+        }
+    }
     #[allow(clippy::too_many_arguments)]
-    fn draw_live(&self, p: &mut Painter, ui: &mut Ui<Act>, l: &Run, q: Rect, (ix, tw): (f32, f32), side: bool, view: Option<Rect>) {
+    fn draw_live(&self, p: &mut Painter, ui: &mut Ui<Act>, l: &Run, q: Rect, (bx, tw): (f32, f32), side: bool, view: Option<Rect>) {
         let pal = ui.pal;
-        self.draw_name(p, &pal, q, ix, l.agent, tr!("agora"));
-        let x = q.x + ix;
+        self.draw_name(p, &pal, q, bx, l.agent, tr!("agora"));
+        let x = q.x + bx;
         let mut y = q.y + 30.0;
         let from = l.steps.len().saturating_sub(4);
         for s in &l.steps[from..] {
-            y += draw_step(p, &pal, &s.1, x, y, tw);
+            y += draw_step(p, &pal, &s.1, x + 4.0, y, tw);
         }
-        if let Some(g) = self.pages.get(&(live(l.id), side)).filter(|_| !l.text.trim().is_empty()) {
-            y += 2.0;
-            g.draw(p, &pal, x, y, |r, c| if seen(view, r) { ui.round(r, 7.0, Act::Click(live(l.id), side, c)) });
-            y += g.h + 4.0;
-        }
+        let page = self.pages.get(&(live(l.id), side)).filter(|_| !l.text.trim().is_empty());
         let pics = self.made(l);
-        self.draw_pics(p, ui, live(l.id), &pics, x, y, tw, view);
-        y += self.pics_h(&pics, tw);
+        let high = page.map_or(0.0, |g| g.h) + self.pics_h(&pics, tw);
+        if high > 0.0 {
+            y += 2.0;
+            let wide = pics.iter().map(|n| self.pic_size(n, tw).0).fold(page.map_or(0.0, |g| g.wide), f32::max);
+            p.fill(rect(x, y, wide + GAP.0 * 2.0, high + GAP.1 * 2.0), 16.0, pal.track);
+            if let Some(g) = page {
+                g.draw(p, &pal, x + GAP.0, y + GAP.1, |r, c| if seen(view, r) { ui.round(r, 7.0, Act::Click(live(l.id), side, c)) });
+            }
+            self.draw_pics(p, ui, live(l.id), &pics, x + GAP.0, y + GAP.1 + page.map_or(0.0, |g| g.h), tw, view);
+            y += high + GAP.1 * 2.0 + 2.0;
+        }
+        if let Some((w, h)) = window(l, tw) {
+            self.draw_view(p, ui, l, rect(x, y + 6.0, w, h), view);
+            y += h + 8.0;
+        }
         if let (Some(a), Some((_, long, para))) = (l.asks.first(), self.paras.get(&l.id)) {
             let cut = *long && !l.wide;
             let shown = if cut { LINES as f32 * 18.0 } else { para.height };
@@ -846,16 +921,34 @@ impl Crew {
         if g.brain == Brain::Claude {
             let v: Vec<(&str, Act)> = MODELS.iter().map(|(k, s)| (if k.is_empty() { tr!("Padrão") } else { *s }, Act::Model(k))).collect();
             ui.choice(p, rect(b, y + 20.0, w, 36.0), &v, MODELS.iter().rposition(|x| g.model.contains(x.0)).unwrap_or(0));
+            let fixed = model::version(&g.model);
+            let s = match model::family(&g.model) {
+                Some(f) if fixed.is_empty() => tr!("Sempre a versão mais nova, hoje a {}", self.versions(f).first().map_or("", |v| v)),
+                Some(_) => tr!("Fica na {}, mesmo que saia outra", fixed),
+                None if g.used.is_empty() => tr!("O Claude Code escolhe").to_string(),
+                None => tr!("O Claude Code escolhe; usou o {}", model::name("", &g.used)),
+            };
+            let t = p.measure(&s, 11.5, 450) + 8.0;
+            p.text(&s, rect(b + 3.0, y + 59.0, w, 18.0), style(11.5, 450, pal.dim, Align::Left));
+            if model::family(&g.model).is_some() {
+                let c = rect(b + 3.0 + t, y + 56.5, p.measure(tr!("Trocar"), 11.5, 600) + 16.0, 23.0);
+                p.text(tr!("Trocar"), c, style(11.5, 600, pal.accent, Align::Center));
+                ui.round(c, 8.0, Act::Versions);
+            }
         } else {
-            p.text(tr!("O que estiver escolhido no Codex"), rect(b + 3.0, y + 20.0, w, 36.0), style(13.0, 450, pal.text, Align::Left));
+            let s = if g.model.is_empty() { tr!("O que estiver escolhido no Codex") } else { &g.model };
+            p.text(s, rect(b + 3.0, y + 20.0, w, 36.0), style(13.0, 450, pal.text, Align::Left));
+            if g.model.is_empty() && !g.used.is_empty() {
+                p.text(&tr!("Usou o {}", g.used), rect(b + 3.0, y + 52.0, w, 18.0), style(11.5, 450, pal.dim, Align::Left));
+            }
         }
-        y += 66.0;
+        y += 82.0;
         Self::label(p, &pal, b, y, w, tr!("Quanto ele pensa"));
         let all = ["", "low", "medium", "high"];
         ui.choice(p, rect(b, y + 20.0, w, 36.0), &[(tr!("Padrão"), Act::Effort("")), (tr!("Pouco"), Act::Effort("low")), (tr!("Médio"), Act::Effort("medium")), (tr!("Muito"), Act::Effort("high"))], all.iter().position(|x| *x == g.effort).unwrap_or(0));
         y += 66.0;
         Self::label(p, &pal, b, y, w, tr!("O que ele pode fazer"));
-        ui.choice(p, rect(b, y + 20.0, w, 36.0), &[(tr!("Só ler"), Act::Leave(Leave::Read)), (tr!("Perguntar"), Act::Leave(Leave::Ask)), (tr!("Editar"), Act::Leave(Leave::Edit)), (tr!("Acesso total"), Act::Leave(Leave::All))], g.leave as usize);
+        ui.choice(p, rect(b, y + 20.0, w, 36.0), &[(tr!("Só ler"), Act::Leave(Leave::Read)), (tr!("Perguntar"), Act::Leave(Leave::Ask)), (tr!("Editar"), Act::Leave(Leave::Edit)), (if w < 300.0 { tr!("Tudo") } else { tr!("Acesso total") }, Act::Leave(Leave::All))], g.leave as usize);
         let s = match g.leave {
             Leave::Read => tr!("Lê a pasta e conversa. Não muda nada."),
             Leave::Ask => tr!("Pergunta antes de mudar ou rodar algo."),
