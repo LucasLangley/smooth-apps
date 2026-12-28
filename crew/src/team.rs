@@ -11,9 +11,24 @@ pub const HOPS: u8 = 4;
 const BACK: usize = 30;
 const LETTERS: usize = 24_000;
 
+/// O que a mensagem diz por si, sem os trechos que ela cita.
+pub fn own(text: &str) -> String {
+    text.lines().filter(|l| !l.trim_start().starts_with('>')).collect::<Vec<_>>().join("\n")
+}
+/// A mensagem com o trecho citado em cima.
+pub fn quoted(name: &str, what: &str, text: &str) -> String {
+    let name = if name.is_empty() { String::new() } else { format!("**{name}:** ") };
+    let q: Vec<String> = format!("{name}{}", what.trim()).lines().map(|l| format!("> {l}")).collect();
+    format!("{}\n\n{text}", q.join("\n")).trim_end().into()
+}
+/// O que se junta ao pedido quando a pessoa escreve `@Nome` de um colega que não está na conversa.
+pub fn nudge(names: &[String]) -> String {
+    format!("\n\n(Com @, a pessoa citou {}, que não vê esta conversa. Se o pedido for para falar com ele ou envolver o trabalho dele, use mandar_mensagem agora e conte o que ele respondeu.)", names.join(", "))
+}
 /// Quem é chamado com `@nome`. O nome mais comprido ganha: `@Ana Paula` não chama a Ana.
 pub fn called(text: &str, team: &[&Agent], owner: bool) -> Vec<u32> {
-    let text = plain(text);
+    // Quem aparece num trecho citado não está sendo chamado.
+    let text = plain(&own(text));
     let mut names: Vec<(String, u32)> = team.iter().flat_map(|a| {
         // "Pão Doce" também atende por @pao-doce e @paodoce.
         let n = plain(&a.name);
@@ -157,6 +172,9 @@ mod tests {
         assert_eq!(c("@todos: oi"), [1, 2, 3]);
         // Só a pessoa chama todo mundo de uma vez.
         assert!(called("@todos", &t, false).is_empty());
+        let q = quoted("Ana", "fale com @Rui\nhoje", "pode ser?");
+        assert_eq!((q.as_str(), own(&q).trim()), ("> **Ana:** fale com @Rui\n> hoje\n\npode ser?", "pode ser?"));
+        assert!(called(&q, &t, true).is_empty() && called("> @todos", &t, true).is_empty());
         let two = [("Pão Doce", 7), ("E-mail Loja", 8), ("Pão", 9)].map(|(n, id)| Agent { id, name: n.into(), ..Agent::default() });
         let two: Vec<&Agent> = two.iter().collect();
         assert_eq!(called("@paodoce e @email-loja", &two, false), [7, 8]);

@@ -34,12 +34,21 @@ use std::rc::Rc;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::Instant;
 use store::{Agent, Book, Brain, Kind, Leave, Msg, Room, Routine, State, Step, Web, ME};
-use text::{Click, Page};
+use text::{Click, Page, Spot};
 use windows::core::Result;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::PostQuitMessage;
 
+/// O que se marcou no texto de um balão.
+#[derive(Clone, Copy, PartialEq)]
+struct Mark {
+    id: u64,
+    side: bool,
+    from: Spot,
+    to: Spot,
+}
 const TICK: usize = MINE;
+const TUG: usize = MINE + 3;
 const SAVE: usize = MINE + 1;
 const TIDY: usize = MINE + 40;
 const CLOCK: usize = MINE + 2;
@@ -124,6 +133,13 @@ pub enum Act {
     Follow(u64, bool, usize, usize),
     MsgMenu(u64),
     CopyMsg(u64),
+    /// Marcar o texto de um balão, no tópico ou fora dele, e o que se faz com o trecho.
+    Words(u64, bool),
+    CopyMark,
+    QuoteMark,
+    /// Cita a mensagem inteira, e desiste de citar.
+    Quote(u64, bool),
+    Unquote(usize),
     DropMsg(u64),
     DropMsgNow(u64),
     Pic(u64, u8),
@@ -245,6 +261,11 @@ pub struct Crew {
     drafts: HashMap<u32, String>,
     /// O que vai junto da próxima mensagem de cada conversa e tópico.
     clips: HashMap<(u32, u64), Vec<PathBuf>>,
+    /// O trecho que cada uma cita: de quem é, e ele.
+    quotes: HashMap<(u32, u64), (u32, String)>,
+    mark: Option<Mark>,
+    /// Onde está o texto de cada balão à vista, no tópico ou fora dele.
+    words: RefCell<Vec<(bool, u64, f32, f32)>>,
     /// O que se edita: um agente, ou um canal.
     agent: Agent,
     place: Room,
@@ -336,14 +357,89 @@ impl Crew {
     }
     /// O nome que se escreve depois do `@`, e quem serve.
     fn hint(&self, f: usize) -> Vec<u32> {
-        let Some(r) = self.here().filter(|r| !r.direct && self.look == Look::Chat && self.focus == f) else { return vec![] };
+        let Some(r) = self.here().filter(|_| self.look == Look::Chat && self.focus == f) else { return vec![] };
         let s = self.fields[f].part(0, self.fields[f].caret);
         let Some((a, q)) = s.rsplit_once('@').filter(|x| x.1.chars().count() < 24 && !x.1.contains('\n')) else { return vec![] };
         if a.chars().last().is_some_and(char::is_alphanumeric) {
             return vec![];
         }
         let q = files::plain(q);
-        self.team(r).iter().filter(|x| files::plain(&x.name).starts_with(&q) && files::plain(&x.name) != q).map(|x| x.id).take(6).collect()
+        // Na conversa com um só, o @ é de quem ele alcança.
+        let v = if r.direct { r.who.first().map_or(vec![], |a| chief::mates(&self.book, *a)) } else { self.team(r) };
+        v.iter().filter(|x| files::plain(&x.name).starts_with(&q) && files::plain(&x.name) != q).map(|x| x.id).take(6).collect()
+    }
+    /// Os colegas que a pessoa citou na conversa com um só: os que ele alcança, e os que não.
+    fn cited(&self, r: &Room, text: &str) -> (Vec<String>, Vec<String>) {
+        let Some(me) = r.who.first().copied().filter(|_| r.direct) else { return Default::default() };
+        let all: Vec<&Agent> = self.book.agents.iter().filter(|a| a.id != me).collect();
+        let mates: Vec<u32> = chief::mates(&self.book, me).iter().map(|a| a.id).collect();
+        let (a, b): (Vec<u32>, Vec<u32>) = team::called(text, &all, false).into_iter().partition(|a| mates.contains(a));
+        let names = |v: Vec<u32>| v.into_iter().map(|a| self.name(a)).collect();
+        (names(a), names(b))
+    }
+    /// Quem responde ao que está escrito neste campo. Citar um agente num canal é falar com ele.
+    fn aims(&self, f: usize, text: &str, thread: u64) -> Vec<u32> {
+        match (self.here(), self.quote(f)) {
+            (Some(r), Some((from, _))) if !r.direct && r.who.contains(from) && team::called(text, &self.team(r), true).is_empty() => vec![*from],
+            _ => self.targets(text, thread),
+        }
+    }
+    fn quote(&self, f: usize) -> Option<&(u32, String)> {
+        self.quotes.get(&(self.room, if f == REPLY { self.thread.unwrap_or(0) } else { 0 }))
+    }
+    fn cite(&mut self, d: &mut Desk<Self>, id: u64, side: bool, s: String) {
+        let from = self.msgs.iter().find(|m| m.id == id).map(|m| m.from).or_else(|| self.runs.iter().find(|r| draw::live(r.id) == id).map(|r| r.agent));
+        let Some(from) = from.filter(|_| !s.trim().is_empty()) else { return };
+        // As colunas de uma tabela não se alinham numa citação.
+        let s = s.replace('\t', " · ");
+        let s = if s.chars().count() > 3000 { s.chars().take(3000).collect::<String>() + "…" } else { s };
+        let (was, f) = (self.stuck(d), if side { REPLY } else { SAY });
+        if self.quotes.insert((self.room, if side { self.thread.unwrap_or(0) } else { 0 }), (from, s)).is_none() {
+            // A caixa cresce, e quem estava no fim da conversa continua no fim.
+            self.say_h[side as usize] += draw::QUOTE;
+        }
+        self.focus = f;
+        self.follow(d, was);
+    }
+    /// O trecho marcado neste balão.
+    fn marks(&self, id: u64, side: bool) -> Option<(Spot, Spot)> {
+        self.mark.filter(|m| (m.id, m.side) == (id, side)).map(|m| (m.from.min(m.to), m.from.max(m.to)))
+    }
+    fn marked(&self) -> Option<(u64, bool, String)> {
+        let m = self.mark?;
+        let s = self.pages.get(&(m.id, m.side))?.marked(self.marks(m.id, m.side)?);
+        (!s.is_empty()).then_some((m.id, m.side, s))
+    }
+    /// O lugar do texto de um balão mais perto de um ponto da janela.
+    fn word(&self, d: &Desk<Self>, (id, side): (u64, bool), (x, y): (f32, f32)) -> Option<Spot> {
+        let (px, py) = self.words.borrow().iter().find(|s| (s.0, s.1) == (side, id)).map(|s| (s.2, s.3))?;
+        let f = self.feed(d.size);
+        let (x, y) = if side { (x, y) } else { (x - f.x, y - f.y + d.unrolled()) };
+        self.pages.get(&(id, side))?.at(x - px, y - py)
+    }
+    /// Marcando além da borda, a conversa anda junto.
+    fn tug(&mut self, d: &mut Desk<Self>) -> Result<()> {
+        let (Some(m), Some(at), true) = (self.mark, d.mouse, self.held) else {
+            d.stop(TUG);
+            return Ok(());
+        };
+        let f = if m.side { self.replies(d.size).unwrap_or_default() } else { self.feed(d.size) };
+        let by = (at.1 - f.bottom() + 12.0).max(0.0) - (f.y + 12.0 - at.1).max(0.0);
+        // Até a mensagem acabar: as outras não entram no trecho.
+        let y = self.words.borrow().iter().find(|s| (s.0, s.1) == (m.side, m.id)).map(|s| if m.side { s.3 } else { s.3 + f.y - d.unrolled() });
+        let more = y.zip(self.pages.get(&(m.id, m.side))).is_some_and(|(y, p)| if by > 0.0 { y + p.h > f.bottom() - 40.0 } else { y < f.y + 40.0 });
+        if by == 0.0 || !more {
+            d.stop(TUG);
+            return Ok(());
+        }
+        let by = by.clamp(-60.0, 60.0) * 0.5;
+        if m.side { self.slide[1] = (self.slide[1] + by).clamp(0.0, self.slack[1]) } else { d.scroll_to(d.unrolled() + by, None)? }
+        if let Some(s) = self.word(d, (m.id, m.side), at) {
+            self.mark = Some(Mark { to: s, ..m });
+        }
+        d.timer(TUG, 30);
+        d.paint();
+        Ok(())
     }
     fn mention(&mut self, id: u32) {
         let (f, name) = (self.focus, self.name(id));
@@ -394,7 +490,7 @@ impl Crew {
         self.drafts.insert(self.room, old);
         self.fields[SAY] = Field::new(&self.drafts.remove(&room).unwrap_or_default());
         self.fields[REPLY] = Field::default();
-        (self.room, self.look, self.thread, self.focus, self.read) = (room, Look::Chat, None, SAY, TAIL);
+        (self.room, self.look, self.thread, self.focus, self.read, self.mark) = (room, Look::Chat, None, SAY, TAIL, None);
         // O que era da outra conversa sai da memória.
         self.pages = HashMap::new();
         self.pics = Default::default();
@@ -504,7 +600,7 @@ impl Crew {
         let who = if m.from == ME { String::new() } else { format!("{}: ", self.name(m.from)) };
         let shown = room == self.room && self.look == Look::Chat && self.active;
         if let Some(r) = self.book.room_mut(room) {
-            let said = if let (true, Some(n)) = (m.text.is_empty(), m.files.first()) { n.clone() } else if m.text.is_empty() && !m.pics.is_empty() { tr!("fez uma imagem").into() } else { m.text.replace(['*', '`', '#'], "") };
+            let said = if let (true, Some(n)) = (m.text.is_empty(), m.files.first()) { n.clone() } else if m.text.is_empty() && !m.pics.is_empty() { tr!("fez uma imagem").into() } else { Some(team::own(&m.text)).filter(|s| !s.trim().is_empty()).unwrap_or_else(|| m.text.clone()).replace(['*', '`', '#'], "") };
             r.last = trim(&format!("{}{said}", if r.direct { "" } else { &who }), 80);
             r.at = m.at;
             r.unread += (!shown && m.from != ME) as u32;
@@ -535,7 +631,14 @@ impl Crew {
         }
         clips.iter().for_each(|p| unstick(p));
         self.clips.remove(&(room, thread));
-        let to = self.targets(&text, thread);
+        let to = self.aims(f, &text, thread);
+        let text = match self.quotes.remove(&(room, thread)) {
+            Some((from, s)) => {
+                let name = if from == ME || self.here().is_some_and(|r| r.direct) { String::new() } else { self.name(from) };
+                team::quoted(&name, &s, &text)
+            }
+            None => text,
+        };
         self.fields[f] = Field::default();
         self.push(d, room, Msg { id, from: ME, at: store::now(), text, thread, files, ..Msg::default() });
         self.queue(to.into_iter().map(|agent| Wait { agent, room, thread, hop: 0, quiet: 0, mine: true }));
@@ -661,6 +764,13 @@ impl Crew {
         }
         let looks: Vec<PathBuf> = msgs.iter().flat_map(|m| m.files.iter().filter(|n| store::is_pic(n)).map(|n| store::attached(&self.dir, w.room, m.id, n))).filter(|p| prompt.contains(&*p.to_string_lossy())).collect();
         let prompt = if w.quiet > 0 { prompt + &team::hush() } else { prompt };
+        let cited: Vec<String> = msgs.iter().filter(|m| m.id > lane.seen && m.from == ME && m.thread == w.thread).flat_map(|m| self.cited(&room, &m.text).0).fold(vec![], |mut v, n| {
+            if !v.contains(&n) {
+                v.push(n);
+            }
+            v
+        });
+        let prompt = if cited.is_empty() { prompt } else { prompt + &team::nudge(&cited) };
         self.count += 1;
         let id = self.count;
         let mut run = Run { id, agent: w.agent, room: w.room, thread: w.thread, hop: w.hop, quiet: w.quiet, mine: w.mine, upto, line: None, text: String::new(), steps: vec![], pics: vec![], asks: vec![], start: Instant::now(), ended: false, stopped: false, again, wide: false, view: None, lens: Default::default(), big: false };
@@ -1233,7 +1343,7 @@ impl Program for Crew {
         let book = Book::load(&dir);
         let mut s = Crew {
             broken: book.is_none(), book: book.unwrap_or_default(), dir, real, look: Look::Chat, room: 0, msgs: vec![], more: false, read: TAIL, thread: None, runs: vec![], waits: vec![], owed: vec![], holds: vec![], count: 0, always: HashSet::new(), tx, rx,
-            fields: Default::default(), left: [0.0; FIELDS], areas: Default::default(), focus: SAY, held: false, drafts: HashMap::new(), clips: HashMap::new(), agent: Agent::default(), place: Room::default(), pages: HashMap::new(), types: None, paras: HashMap::new(),
+            fields: Default::default(), left: [0.0; FIELDS], areas: Default::default(), focus: SAY, held: false, drafts: HashMap::new(), clips: HashMap::new(), quotes: HashMap::new(), mark: None, words: Default::default(), agent: Agent::default(), place: Room::default(), pages: HashMap::new(), types: None, paras: HashMap::new(),
             rows: Default::default(), tall: [0.0; 2], routine: Routine::default(), talks: vec![], space: d.saved("espaco").unwrap_or_default().to_string(), naming: Default::default(), mind: Default::default(), mind_h: Default::default(), t3: t3::here(), opened: channel(), pics: Default::default(), sizes: Default::default(), spots: Default::default(), open: HashSet::new(), slide: [0.0; 3], slack: [0.0; 3], say_h: [42.0; 2], high: 0.0, drawn: 0, over: None, active: true, called: None, tray: false, have: [Brain::Claude, Brain::Codex].map(|b| brain::exe(b).is_some()),
         };
         #[cfg(debug_assertions)]
@@ -1330,7 +1440,26 @@ impl Program for Crew {
         self.paint_feed(p, ui, false, (0.0, 0.0), None);
     }
     fn drag(&mut self, d: &mut Desk<Self>, a: Act, at: (f32, f32), end: bool) -> Result<()> {
+        if let Act::Words(id, side) = a {
+            if end && !self.held {
+                // Soltou o segundo clique: a palavra já está marcada.
+                return Ok(());
+            }
+            let now = self.word(d, (id, side), at);
+            self.mark = match (self.mark.filter(|m| self.held && (m.id, m.side) == (id, side)), now) {
+                (Some(m), Some(to)) => Some(Mark { to, ..m }),
+                (Some(m), None) => Some(m),
+                (None, s) => s.map(|s| Mark { id, side, from: s, to: s }),
+            };
+            self.held = !end;
+            if end {
+                self.mark = self.mark.filter(|m| m.from != m.to);
+            }
+            d.paint();
+            return self.tug(d);
+        }
         if let Act::Field(n) = a {
+            self.mark = None;
             let i = if [SAY, REPLY, TEXT].contains(&n) { self.areas[n].at(at, &self.fields[n]) } else { d.gfx.shared.char_at(&self.fields[n].string(), 13.0, 400, at.0 - self.left[n]) };
             self.focus = n;
             if self.held { self.fields[n].caret = i } else { self.fields[n].mark(i, i) }
@@ -1343,6 +1472,9 @@ impl Program for Crew {
         d.paint();
         let no = || Reply { text: tr!("Cancelar"), tone: Tone::Plain, act: None };
         let row = |icon, text, on, red, act| Row::Item(Item { icon, text, keys: "", on, red, act });
+        if !matches!(a, Act::MsgMenu(_) | Act::CopyMark | Act::QuoteMark) {
+            self.mark = None;
+        }
         match a {
             Act::Field(i) => self.focus = i,
             Act::Room(r) => self.go(d, r),
@@ -1755,18 +1887,45 @@ impl Program for Crew {
                 let Some(m) = self.msgs.iter().find(|m| m.id == id) else { return Ok(()) };
                 let at = d.mouse.unwrap_or_default();
                 let to = if m.thread > 0 { m.thread } else { id };
+                let side = self.under(d).is_some_and(|u| u.0);
+                if self.mark.is_some_and(|m| m.id == id) {
+                    return d.menu(at, &[row('\u{E8C8}', tr!("Copiar o trecho"), true, false, Act::CopyMark), row('\u{E97A}', tr!("Citar o trecho"), true, false, Act::QuoteMark), Row::Line, row('\u{E8C8}', tr!("Copiar o texto"), true, false, Act::CopyMsg(id)), row('\u{E8BD}', tr!("Responder no tópico"), true, false, Act::Thread(to))]);
+                }
                 if !self.shown(m).is_empty() {
                     // Com o ponteiro em cima de uma delas, é dela que se fala.
                     let n = self.pic_at(d, id).unwrap_or(0);
-                    return d.menu(at, &[row('\u{EB9F}', tr!("Copiar a imagem"), true, false, Act::CopyPic(id, n)), row('\u{E74E}', tr!("Salvar a imagem…"), true, false, Act::SavePic(id, n)), row('\u{E8B7}', tr!("Mostrar na pasta"), true, false, Act::ShowPic(id, n)), Row::Line, row('\u{E8C8}', tr!("Copiar o texto"), !m.text.is_empty(), false, Act::CopyMsg(id)), row('\u{E8BD}', tr!("Responder no tópico"), true, false, Act::Thread(to)), Row::Line, row('\u{E74D}', tr!("Apagar a mensagem…"), true, true, Act::DropMsg(id))]);
+                    return d.menu(at, &[row('\u{EB9F}', tr!("Copiar a imagem"), true, false, Act::CopyPic(id, n)), row('\u{E74E}', tr!("Salvar a imagem…"), true, false, Act::SavePic(id, n)), row('\u{E8B7}', tr!("Mostrar na pasta"), true, false, Act::ShowPic(id, n)), Row::Line, row('\u{E8C8}', tr!("Copiar o texto"), !m.text.is_empty(), false, Act::CopyMsg(id)), row('\u{E97A}', tr!("Citar"), !m.text.is_empty(), false, Act::Quote(id, side)), row('\u{E8BD}', tr!("Responder no tópico"), true, false, Act::Thread(to)), Row::Line, row('\u{E74D}', tr!("Apagar a mensagem…"), true, true, Act::DropMsg(id))]);
                 }
-                return d.menu(at, &[row('\u{E8C8}', tr!("Copiar o texto"), true, false, Act::CopyMsg(id)), row('\u{E8BD}', tr!("Responder no tópico"), true, false, Act::Thread(to)), Row::Line, row('\u{E74D}', tr!("Apagar a mensagem…"), true, true, Act::DropMsg(id))]);
+                return d.menu(at, &[row('\u{E8C8}', tr!("Copiar o texto"), true, false, Act::CopyMsg(id)), row('\u{E97A}', tr!("Citar"), !m.text.is_empty(), false, Act::Quote(id, side)), row('\u{E8BD}', tr!("Responder no tópico"), true, false, Act::Thread(to)), Row::Line, row('\u{E74D}', tr!("Apagar a mensagem…"), true, true, Act::DropMsg(id))]);
             }
             Act::CopyMsg(id) => {
                 if let Some(m) = self.msgs.iter().find(|m| m.id == id) {
                     let ok = ops::put_text(d.hwnd, &m.text.replace('\n', "\r\n")).is_ok();
                     d.say(if ok { tr!("Copiado") } else { tr!("Não foi possível copiar") });
                 }
+            }
+            Act::Words(..) => {}
+            Act::CopyMark => {
+                if let Some((.., s)) = self.marked() {
+                    let ok = ops::put_text(d.hwnd, &s.replace('\n', "\r\n")).is_ok();
+                    d.say(if ok { tr!("Copiado") } else { tr!("Não foi possível copiar") });
+                }
+                self.mark = None;
+            }
+            Act::QuoteMark => {
+                if let Some((id, side, s)) = self.marked() {
+                    self.cite(d, id, side, s);
+                }
+                self.mark = None;
+            }
+            Act::Quote(id, side) => {
+                if let Some(s) = self.pages.get(&(id, side)).map(|p| p.marked(p.all())) {
+                    self.cite(d, id, side, s);
+                }
+            }
+            Act::Unquote(f) => {
+                self.quotes.remove(&(self.room, if f == REPLY { self.thread.unwrap_or(0) } else { 0 }));
+                self.focus = f;
             }
             Act::DropMsg(id) => {
                 let s = if self.msgs.iter().any(|m| m.thread == id) { tr!("As respostas do tópico dela também saem. O agente ainda pode se lembrar do que já leu.") } else { tr!("Ela sai da conversa. O agente ainda pode se lembrar do que já leu.") };
@@ -1823,6 +1982,8 @@ impl Program for Crew {
                 d.paint();
             }
             Ev::Timer(SAVE) => self.save(d),
+            Ev::Timer(TUG) => return self.tug(d),
+            Ev::Down(..) if self.mark.take().is_some() => d.paint(),
             Ev::Active(on) => {
                 self.active = on;
                 if on {
@@ -1889,6 +2050,15 @@ impl Program for Crew {
                 }
             }
             Ev::Double(..) => {
+                let on = self.words.borrow().iter().map(|s| (s.1, s.0)).collect::<Vec<_>>();
+                if let (Some((side, id)), Some(at)) = (self.under(d), d.mouse) {
+                    if on.contains(&(id, side)) {
+                        let w = self.word(d, (id, side), at).and_then(|s| self.pages.get(&(id, side))?.word(s));
+                        (self.mark, self.held) = (w.map(|(from, to)| Mark { id, side, from, to }), false);
+                        d.paint();
+                        return Ok(());
+                    }
+                }
                 self.fields[self.focus].mark_all();
                 d.paint();
             }
@@ -1919,6 +2089,8 @@ impl Crew {
         let long = [SAY, REPLY, TEXT].contains(&f);
         d.paint();
         match k {
+            VK_ESCAPE if self.mark.take().is_some() => {}
+            VK_C if ctrl && self.mark.is_some() => return self.act(d, Act::CopyMark),
             VK_ESCAPE if self.look != Look::Chat => return self.act(d, Act::Cancel),
             VK_ESCAPE if self.thread.is_some() => return self.act(d, Act::CloseThread),
             VK_N if ctrl && shift => return self.act(d, Act::NewRoom),

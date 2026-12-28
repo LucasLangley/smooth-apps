@@ -18,6 +18,8 @@ const WIDE: f32 = 760.0;
 const COLUMN: f32 = 1120.0;
 /// A folga do texto dentro do balão.
 const GAP: (f32, f32) = (14.0, 9.0);
+/// O trecho citado, em cima do que se escreve.
+pub const QUOTE: f32 = 50.0;
 /// Quantas linhas de um pedido aparecem antes de pedir para ver tudo.
 const LINES: usize = 12;
 
@@ -398,7 +400,9 @@ impl Crew {
             spots.push(rect(at.0, at.1, q, 30.0));
             at.0 += q + 6.0;
         }
-        let top = if names.is_empty() { 0.0 } else { at.1 + 38.0 };
+        let quote = self.quote(f).cloned();
+        let high = if quote.is_some() { QUOTE } else { 0.0 };
+        let top = high + if names.is_empty() { 0.0 } else { at.1 + 38.0 };
         self.say_h[i] = rows.clamp(1, 8) as f32 * 20.0 + 22.0 + top;
         let r = rect(m.x + 12.0, m.bottom() - self.say_h[i] - 30.0, m.w - 24.0, self.say_h[i]);
         let on = self.focus == f;
@@ -407,7 +411,7 @@ impl Crew {
         let t = rect(r.x + 14.0, r.y + 11.0 + top, w, r.h - 22.0 - top);
         if s.is_empty() {
             let who = if room.direct { room.who.first().map_or(String::new(), |a| self.name(*a)) } else { self.title(room) };
-            let hint = if f == REPLY { tr!("Responder no tópico").to_string() } else if room.direct { tr!("Mensagem para {}", who) } else { tr!("Mensagem em #{}, use @ para chamar alguém", who) };
+            let hint = if f == REPLY { tr!("Responder no tópico").to_string() } else if room.direct { if self.book.agents.len() > 1 { tr!("Mensagem para {}, use @ para citar outro agente", who) } else { tr!("Mensagem para {}", who) } } else { tr!("Mensagem em #{}, use @ para chamar alguém", who) };
             p.text(&hint, rect(t.x, t.y, t.w, 20.0), style(13.0, 450, pal.faint, Align::Left));
         }
         let caret = self.areas[f].draw(p, &pal, t, &self.fields[f], on);
@@ -416,9 +420,17 @@ impl Crew {
         }
         ui.text(rect(r.x, r.y + top, r.w - 80.0, r.h - top), Act::Field(f));
         for (n, (q, name)) in spots.iter().zip(&names).enumerate() {
-            let q = rect(r.x + 10.0 + q.x, r.y + 9.0 + q.y, q.w, q.h);
+            let q = rect(r.x + 10.0 + q.x, r.y + 9.0 + high + q.y, q.w, q.h);
             draw_file(p, &pal, rect(q.x, q.y, q.w, q.h), name);
             ui.icon(p, rect(q.right() - 27.0, q.y + 3.0, 24.0, 24.0), '\u{E711}', false, tr!("Tirar"), Act::Unclip(f, n));
+        }
+        if let Some((from, s)) = quote {
+            let q = rect(r.x + 10.0, r.y + 9.0, r.w - 20.0, QUOTE - 8.0);
+            p.fill(q, 10.0, pal.track);
+            p.fill(rect(q.x + 9.0, q.y + 7.0, 3.0, q.h - 14.0), 1.5, pal.accent);
+            p.text(&self.name(from), rect(q.x + 21.0, q.y + 3.0, q.w - 60.0, 18.0), style(12.0, 650, pal.accent, Align::Left));
+            p.text(&trim(&s, 240), rect(q.x + 21.0, q.y + 20.0, q.w - 60.0, 18.0), style(12.5, 450, pal.dim, Align::Left));
+            ui.icon(p, rect(q.right() - 32.0, q.y + 8.0, 26.0, 26.0), '\u{E711}', false, tr!("Não citar"), Act::Unquote(f));
         }
         ui.icon(p, rect(r.right() - 72.0, r.bottom() - 36.0, 30.0, 30.0), '\u{E723}', false, tr!("Anexar arquivos (ou arraste e cole aqui)"), Act::Clip(f));
         let b = rect(r.right() - 38.0, r.bottom() - 36.0, 30.0, 30.0);
@@ -427,8 +439,14 @@ impl Crew {
         p.icon('\u{E74A}', b, 13.0, if ready { pal.on_accent } else { pal.faint });
         ui.push_tip(b, Act::Send(f), tr!("Enviar (Enter)"));
         let thread = if f == REPLY { self.thread.unwrap_or(0) } else { 0 };
-        let who = self.targets(&s, thread).iter().map(|a| self.name(*a)).collect::<Vec<_>>().join(", ");
-        let note = if who.is_empty() { tr!("Ninguém neste canal ainda").to_string() } else if room.direct && f == SAY { tr!("Shift+Enter pula a linha").to_string() } else { tr!("Quem responde: {}", who) };
+        let who = self.aims(f, &s, thread).iter().map(|a| self.name(*a)).collect::<Vec<_>>().join(", ");
+        let (mates, far) = self.cited(room, &s);
+        let mut notes = vec![];
+        if !mates.is_empty() {
+            notes.push(tr!("{} fala com: {}", self.title(room), mates.join(", ")));
+        }
+        notes.extend(far.first().map(|n| tr!("{} é de outro espaço: só o principal fala com ele", n)));
+        let note = if !notes.is_empty() { notes.join(" · ") } else if who.is_empty() { tr!("Ninguém neste canal ainda").to_string() } else if room.direct && f == SAY { tr!("Shift+Enter pula a linha").to_string() } else { tr!("Quem responde: {}", who) };
         p.text(&note, rect(r.x + 14.0, r.bottom() + 5.0, r.w - 28.0, 18.0), style(11.5, 450, pal.dim, Align::Left));
         let mut x = r.x;
         for id in self.hint(f) {
@@ -585,6 +603,7 @@ impl Crew {
         let (bx, tw, _) = self.inner(w, side);
         let shift = ((w - COLUMN) / 2.0).max(0.0);
         self.spots.borrow_mut().retain(|s| s.0 != side);
+        self.words.borrow_mut().retain(|s| s.0 != side);
         if self.rows[side as usize].is_empty() {
             let c = view.unwrap_or(rect(0.0, 0.0, w, 200.0));
             p.icon('\u{E8BD}', rect(c.x, c.y + 60.0, c.w, 40.0), 30.0, pal.faint);
@@ -622,6 +641,44 @@ impl Crew {
                     p.text(&tr!("{} está na fila", n), rect(c.x + bx + 2.0, q.y, tw, q.h), style(12.5, 450, pal.dim, Align::Left));
                 }
             }
+        }
+        self.draw_mark(p, ui, side, w, view);
+    }
+    /// O texto de um balão se marca com o ponteiro.
+    fn wordy(&self, ui: &mut Ui<Act>, side: bool, id: u64, g: &Page, (x, y): (f32, f32), view: Option<Rect>) {
+        self.words.borrow_mut().push((side, id, x, y));
+        let r = rect(x - GAP.0, y - GAP.1, g.wide + GAP.0 * 2.0, g.h + GAP.1 * 2.0);
+        let (top, end) = view.map_or((r.y, r.bottom()), |v| (r.y.max(v.y), r.bottom().min(v.bottom())));
+        if end > top {
+            ui.text(rect(r.x, top, r.w, end - top), Act::Words(id, side));
+        }
+    }
+    /// O que fazer com o trecho marcado, perto de onde o ponteiro o largou.
+    fn draw_mark(&self, p: &Painter, ui: &mut Ui<Act>, side: bool, w: f32, view: Option<Rect>) {
+        let Some(m) = self.mark.filter(|m| m.side == side && !self.held && m.from != m.to) else { return };
+        let Some((x, y)) = self.words.borrow().iter().find(|s| (s.0, s.1) == (side, m.id)).map(|s| (s.2, s.3)) else { return };
+        let Some(g) = self.pages.get(&(m.id, side)) else { return };
+        let (Some(a), Some(b)) = (g.line(m.from.min(m.to)), g.line(m.from.max(m.to))) else { return };
+        let v = [('\u{E8C8}', tr!("Copiar"), Act::CopyMark), ('\u{E97A}', tr!("Citar"), Act::QuoteMark)];
+        let wide: Vec<f32> = v.iter().map(|v| p.measure(v.1, 12.5, 600) + 42.0).collect();
+        let all = wide.iter().sum::<f32>() + 8.0;
+        let most = view.map_or(self.tall[0], |v| v.bottom());
+        // Embaixo de quem marcou descendo; se não cabe, em cima do começo.
+        let (at, low) = if m.to > m.from && y + b.bottom() + 40.0 < most { (b, true) } else { (a, false) };
+        let left = view.map_or(0.0, |v| v.x);
+        let r = rect((x + at.x - all / 2.0).clamp(left + 8.0, (left + w - all - 14.0).max(left + 8.0)), y + if low { at.bottom() + 5.0 } else { at.y - 39.0 }, all, 34.0);
+        if !seen(view, r) {
+            return;
+        }
+        p.fill(r, 11.0, ui.pal.solid);
+        p.stroke(r, 11.0, 1.0, ui.pal.line);
+        let mut x = r.x + 4.0;
+        for ((icon, s, a), w) in v.into_iter().zip(wide) {
+            let c = rect(x, r.y + 4.0, w, 26.0);
+            p.icon(icon, rect(c.x + 8.0, c.y, 18.0, c.h), 12.0, ui.pal.accent);
+            p.text(s, rect(c.x + 31.0, c.y, w - 32.0, c.h), style(12.5, 600, ui.pal.text, Align::Left));
+            ui.round(c, 8.0, a);
+            x += w;
         }
     }
     /// O rosto, o nome e a hora de um agente. Devolve onde a linha acaba.
@@ -687,7 +744,8 @@ impl Crew {
             p.fill(b, 16.0, if m.state == State::Failed { pal.warn.alpha(0.13) } else if own { pal.accent.alpha(if pal.dark { 0.34 } else { 0.2 }) } else { pal.track });
             let (x, mut y) = (b.x + GAP.0, b.y + GAP.1);
             if let Some(g) = page {
-                g.draw(p, &pal, x, y, |r, c| if seen(view, r) { ui.round(r, 7.0, Act::Click(m.id, side, c)) });
+                self.wordy(ui, side, m.id, g, (x, y), view);
+                g.draw(p, &pal, x, y, self.marks(m.id, side), |r, c| if seen(view, r) { ui.round(r, 7.0, Act::Click(m.id, side, c)) });
                 y += g.h;
             }
             self.draw_pics(p, ui, m.id, &pics, x, y, tw, view);
@@ -776,7 +834,8 @@ impl Crew {
             let wide = pics.iter().map(|n| self.pic_size(n, tw).0).fold(page.map_or(0.0, |g| g.wide), f32::max);
             p.fill(rect(x, y, wide + GAP.0 * 2.0, high + GAP.1 * 2.0), 16.0, pal.track);
             if let Some(g) = page {
-                g.draw(p, &pal, x + GAP.0, y + GAP.1, |r, c| if seen(view, r) { ui.round(r, 7.0, Act::Click(live(l.id), side, c)) });
+                self.wordy(ui, side, live(l.id), g, (x + GAP.0, y + GAP.1), view);
+                g.draw(p, &pal, x + GAP.0, y + GAP.1, self.marks(live(l.id), side), |r, c| if seen(view, r) { ui.round(r, 7.0, Act::Click(live(l.id), side, c)) });
             }
             self.draw_pics(p, ui, live(l.id), &pics, x + GAP.0, y + GAP.1 + page.map_or(0.0, |g| g.h), tw, view);
             y += high + GAP.1 * 2.0 + 2.0;

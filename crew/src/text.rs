@@ -296,12 +296,14 @@ const HEAD: f32 = 26.0;
 const WIDEST: usize = 64;
 const LINKS: usize = 1000;
 /// Um texto corrido, com o código marcado e os links em outra cor.
-fn run(p: &mut Painter, pal: &Palette, b: &Block, q: &Para, (x, y): (f32, f32), ink: Color, mut link: impl FnMut(Rect, usize)) {
+#[allow(clippy::too_many_arguments)]
+fn run(p: &mut Painter, pal: &Palette, b: &Block, q: &Para, (x, y): (f32, f32), ink: Color, mark: Option<(usize, usize)>, mut link: impl FnMut(Rect, usize)) {
     for (from, to) in &b.code {
         for r in q.boxes(*from, *to) {
             p.fill(rect(x + r.x - 3.0, y + r.y + 2.0, r.w + 6.0, r.h.min(21.0) - 3.0), 5.0, pal.track);
         }
     }
+    shade(p, pal, q, (x, y), mark);
     p.para(q, x, y, ink);
     for (n, (from, to, _)) in b.links.iter().enumerate().take(LINKS) {
         let v = q.boxes(*from, *to);
@@ -313,7 +315,114 @@ fn run(p: &mut Painter, pal: &Palette, b: &Block, q: &Para, (x, y): (f32, f32), 
         }
     }
 }
+/// O fundo do trecho marcado.
+fn shade(p: &Painter, pal: &Palette, q: &Para, (x, y): (f32, f32), mark: Option<(usize, usize)>) {
+    for r in mark.map_or(vec![], |(a, b)| q.boxes(a, b)) {
+        p.fill(rect(x + r.x, y + r.y, r.w.max(4.0), r.h), 3.0, pal.accent.alpha(if pal.dark { 0.5 } else { 0.32 }));
+    }
+}
+/// Um lugar no texto: o bloco, a célula (0 fora de uma tabela) e a letra.
+pub type Spot = (usize, usize, usize);
+/// O pedaço de uma parte que está entre dois lugares.
+fn cut((a, b): (Spot, Spot), part: (usize, usize), len: usize) -> Option<(usize, usize)> {
+    let (first, last) = ((a.0, a.1), (b.0, b.1));
+    if part < first || part > last {
+        return None;
+    }
+    let (from, to) = (if part == first { a.2.min(len) } else { 0 }, if part == last { b.2.min(len) } else { len });
+    (to > from).then_some((from, to))
+}
+fn slice(s: &str, from: usize, to: usize) -> String {
+    String::from_utf16_lossy(&s.encode_utf16().skip(from).take(to - from).collect::<Vec<_>>())
+}
+struct Part<'a> {
+    at: (usize, usize),
+    b: &'a Block,
+    para: &'a Para,
+    x: f32,
+    y: f32,
+    /// De onde até onde, na vertical, o ponteiro fala dela.
+    band: (f32, f32),
+}
 impl Page {
+    /// As partes com texto que se marca, na ordem da leitura.
+    fn parts(&self) -> Vec<Part<'_>> {
+        let mut v = vec![];
+        for (i, l) in self.v.iter().enumerate() {
+            match &l.b.kind {
+                Kind::Table(rows, _) => v.extend(l.grid.cells.iter().enumerate().map(|(n, (r, c, para, x, y))| {
+                    let top = if *r == 0 { 0.0 } else { l.grid.ends[r - 1] };
+                    Part { at: (i, n), b: &rows[*r][*c], para, x: *x, y: l.y + y, band: (l.y + top, l.y + l.grid.ends[*r]) }
+                })),
+                Kind::Rule => {}
+                // Um gráfico entra inteiro, como a tabela dele.
+                Kind::Chart(c) => v.push(Part { at: (i, 0), b: &l.b, para: &l.para, x: 0.0, y: l.y, band: (l.y, l.y + c.height()) }),
+                k => {
+                    let y = l.y + if *k == Kind::Code { HEAD } else { 0.0 };
+                    v.push(Part { at: (i, 0), b: &l.b, para: &l.para, x: l.x, y, band: (y, y + l.para.height) });
+                }
+            }
+        }
+        v
+    }
+    /// O lugar do texto mais perto de um ponto da página.
+    pub fn at(&self, x: f32, y: f32) -> Option<Spot> {
+        let away = |v: f32, a: f32, b: f32| (a - v).max(v - b).max(0.0);
+        let far = |q: &Part| (away(y, q.band.0, q.band.1), away(x, q.x, q.x + q.para.width));
+        let q = self.parts().into_iter().min_by(|a, b| far(a).partial_cmp(&far(b)).unwrap_or(std::cmp::Ordering::Equal))?;
+        if let Kind::Chart(_) = q.b.kind {
+            return Some((q.at.0, 0, if y > (q.band.0 + q.band.1) / 2.0 { units(&q.b.text) } else { 0 }));
+        }
+        Some((q.at.0, q.at.1, q.para.at(x - q.x, (y - q.y).clamp(0.0, (q.para.height - 1.0).max(0.0))).min(units(&q.b.text))))
+    }
+    /// A linha em que um lugar está, na página.
+    pub fn line(&self, s: Spot) -> Option<Rect> {
+        let q = self.parts().into_iter().find(|q| q.at == (s.0, s.1))?;
+        if let Kind::Chart(_) = q.b.kind {
+            return Some(rect(200.0, if s.2 > 0 { q.band.1 - 20.0 } else { q.band.0 }, 1.0, 20.0));
+        }
+        let (x, y) = q.para.spot(s.2);
+        Some(rect(q.x + x, q.y + y, 1.0, q.para.height / q.para.rows as f32))
+    }
+    /// A palavra em volta de um lugar.
+    pub fn word(&self, s: Spot) -> Option<(Spot, Spot)> {
+        let q = self.parts().into_iter().find(|q| q.at == (s.0, s.1))?;
+        let t: Vec<char> = q.b.text.chars().flat_map(|c| std::iter::repeat_n(c, c.len_utf16())).collect();
+        let on = |i: usize| t.get(i).is_some_and(|c| c.is_alphanumeric() || *c == '_');
+        let i = if on(s.2) { s.2 } else { s.2.checked_sub(1).filter(|i| on(*i))? };
+        let from = (0..i).rev().take_while(|i| on(*i)).last().unwrap_or(i);
+        let to = (i..t.len()).take_while(|i| on(*i)).last().unwrap_or(i) + 1;
+        Some(((s.0, s.1, from), (s.0, s.1, to)))
+    }
+    pub fn all(&self) -> (Spot, Spot) {
+        ((0, 0, 0), (self.v.len(), 0, 0))
+    }
+    /// O texto entre dois lugares, sem os sinais do Markdown.
+    pub fn marked(&self, m: (Spot, Spot)) -> String {
+        let parts = self.parts();
+        let mut out = String::new();
+        let mut last: Option<(usize, usize)> = None;
+        let item = |i: usize| matches!(self.v[i].b.kind, Kind::Item(..));
+        let gap = |out: &mut String, last: Option<(usize, usize)>, i: usize, row: usize| match last {
+            Some((l, r)) if l == i => out.push(if r == row { '\t' } else { '\n' }),
+            Some((l, _)) => out.push_str(if item(l) && item(i) { "\n" } else { "\n\n" }),
+            None => {}
+        };
+        for (i, l) in self.v.iter().enumerate() {
+            for q in parts.iter().filter(|q| q.at.0 == i) {
+                let Some((from, to)) = cut(m, q.at, units(&q.b.text)) else { continue };
+                let row = l.grid.cells.get(q.at.1).map_or(0, |c| c.0);
+                gap(&mut out, last, i, row);
+                if let (Kind::Item(s, _), 0, true) = (&l.b.kind, from, m.0 .0 != m.1 .0) {
+                    out.push_str(if s == "•" { "-" } else { s });
+                    out.push(' ');
+                }
+                out.push_str(&slice(&q.b.text, from, to));
+                last = Some((i, row));
+            }
+        }
+        out
+    }
     pub fn new(p: &Painter, t: &Types, s: &str, w: f32) -> Page {
         let (mut v, mut y, mut wide): (Vec<Laid>, f32, f32) = (vec![], 0.0, 0.0);
         for b in parse(s) {
@@ -353,9 +462,10 @@ impl Page {
         Page { v, w, wide: (wide + 1.0).ceil().min(w), h: y, of: s.len() }
     }
     /// `click` recebe onde se pode clicar: um link, ou copiar um bloco de código.
-    pub fn draw(&self, p: &mut Painter, pal: &Palette, x: f32, y: f32, mut click: impl FnMut(Rect, Click)) {
+    pub fn draw(&self, p: &mut Painter, pal: &Palette, x: f32, y: f32, mark: Option<(Spot, Spot)>, mut click: impl FnMut(Rect, Click)) {
         for (i, l) in self.v.iter().enumerate() {
             let (lx, ly) = (x + l.x, y + l.y);
+            let on = |n: usize, b: &Block| mark.and_then(|m| cut(m, (i, n), units(&b.text)));
             let tall = match &l.b.kind {
                 Kind::Table(..) => l.grid.ends.last().copied().unwrap_or(0.0),
                 Kind::Chart(c) => c.height(),
@@ -378,6 +488,7 @@ impl Page {
                     let c = rect(r.right() - 30.0, r.y + 3.0, 24.0, 22.0);
                     p.icon('\u{E8C8}', c, 11.5, pal.dim);
                     click(c, Click::Copy(i));
+                    shade(p, pal, &l.para, (lx, ly + HEAD), on(0, &l.b));
                     p.para(&l.para, lx, ly + HEAD, pal.text);
                     continue;
                 }
@@ -389,10 +500,10 @@ impl Page {
                     for (n, y) in g.ends.iter().enumerate().take(g.ends.len() - 1) {
                         p.fill(rect(x + 1.0, ly + y, g.w - 2.0, 1.0), 0.0, if n == 0 { pal.faint.alpha(pal.faint.a * 0.7) } else { pal.line });
                     }
-                    for (i0, j, q, cx, cy) in &g.cells {
+                    for (n, (i0, j, q, cx, cy)) in g.cells.iter().enumerate() {
                         let at = (x + cx, ly + cy);
                         if p.sees(rect(at.0, at.1, self.w, q.height)) {
-                            run(p, pal, &rows[*i0][*j], q, at, if *i0 == 0 { pal.dim } else { pal.text }, |r, n| click(r, Click::Link(i, i0 * WIDEST * LINKS + j * LINKS + n)));
+                            run(p, pal, &rows[*i0][*j], q, at, if *i0 == 0 { pal.dim } else { pal.text }, on(n, &rows[*i0][*j]), |r, n| click(r, Click::Link(i, i0 * WIDEST * LINKS + j * LINKS + n)));
                         }
                     }
                     let c = rect(r.right() - 29.0, r.y + 4.0, 24.0, 22.0);
@@ -405,6 +516,10 @@ impl Page {
                     p.fill(r, 11.0, pal.well);
                     p.stroke(r, 11.0, 1.0, pal.line);
                     c.draw(p, pal, r);
+                    if on(0, &l.b).is_some() {
+                        p.fill(r, 11.0, pal.accent.alpha(0.2));
+                        p.stroke(r, 11.0, 1.4, pal.accent);
+                    }
                     let c = rect(r.right() - 31.0, r.y + 6.0, 24.0, 22.0);
                     p.icon('\u{E8C8}', c, 11.5, pal.dim);
                     click(c, Click::Copy(i));
@@ -413,7 +528,7 @@ impl Page {
                 _ => {}
             }
             let ink = if l.b.kind == Kind::Quote { pal.dim } else { pal.text };
-            run(p, pal, &l.b, &l.para, (lx, ly), ink, |r, n| click(r, Click::Link(i, n)));
+            run(p, pal, &l.b, &l.para, (lx, ly), ink, on(0, &l.b), |r, n| click(r, Click::Link(i, n)));
         }
     }
     /// O que há num clique: o texto do bloco, ou o que o link mostra e aonde leva.
@@ -426,7 +541,7 @@ impl Page {
             b = rows.get(n / (WIDEST * LINKS))?.get(n / LINKS % WIDEST)?;
         }
         let (from, to, url) = b.links.get(n % LINKS)?;
-        Some((String::from_utf16_lossy(&b.text.encode_utf16().skip(*from).take(to - from).collect::<Vec<_>>()), url))
+        Some((slice(&b.text, *from, *to), url))
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
