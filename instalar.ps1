@@ -55,6 +55,7 @@ $apps = @(
     @{ Name = 'Smooth Zones'; About = (Say 'Janelas arrumadas em zonas' 'Windows arranged in zones') }
     @{ Name = 'Smooth Send'; About = (Say 'Troca arquivos com o celular pelo Wi-Fi' 'Swaps files with your phone over Wi-Fi') }
     @{ Name = 'Smooth Pass'; About = (Say 'Cofre de senhas' 'Password vault') }
+    @{ Name = 'Smooth Crew'; About = (Say 'Equipe de agentes' 'Team of agents') }
     @{ Name = 'Smooth Mail'; About = (Say 'E-mail' 'Mail') }
     @{ Name = 'Smooth Calendar'; About = (Say 'Calendário' 'Calendar'); Types = 'ics' }
     @{ Name = 'Smooth Desk'; About = (Say 'Área de trabalho' 'Desktop') }

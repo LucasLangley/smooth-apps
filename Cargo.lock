@@ -269,6 +269,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "smooth-crew"
+version = "1.8.1"
+dependencies = [
+ "smooth-base",
+ "smooth-compose",
+ "smooth-motion",
+ "smooth-shapes",
+ "windows",
+ "windows-core",
+ "windows-numerics",
+ "winresource",
+]
+
+[[package]]
 name = "smooth-desk"
 version = "1.8.1"
 dependencies = [

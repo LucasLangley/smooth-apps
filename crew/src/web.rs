@@ -1,0 +1,581 @@
+//! O navegador próprio de cada agente. O Claude Code e o Codex abrem este mesmo programa com
+//! `--navegador`, e ele conversa com os dois pelo protocolo MCP. O Edge só abre quando o agente
+//! abre uma página, sem janela, com um perfil que é só daquele agente, e fecha com a resposta.
+//! A conversa com o Edge vai por canos do Windows: nenhuma porta fica aberta no computador.
+use crate::json::J;
+use crate::store::Web;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::windows::io::FromRawHandle;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{channel, Receiver};
+use std::time::{Duration, Instant};
+use windows::Win32::Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAGS, HANDLE_FLAG_INHERIT};
+use windows::Win32::Security::SECURITY_ATTRIBUTES;
+use windows::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+use windows::Win32::System::Pipes::CreatePipe;
+
+pub const FLAG: &str = "--navegador";
+/// Como o servidor se chama para os dois programas.
+pub const NAME: &str = "navegador";
+/// As que só olham e as que mexem na página.
+pub const LOOK: [&str; 6] = ["abrir", "ler", "rolar", "voltar", "esperar", "foto"];
+pub const TOUCH: [&str; 4] = ["clicar", "escrever", "escolher", "tecla"];
+const JS: &str = include_str!("page.js");
+/// Quantas letras de uma página vão de cada vez: ao ler, e depois de mexer.
+const LONG: usize = 14_000;
+const BRIEF: usize = 7_000;
+
+/// O Edge vem com o Windows; na falta dele, serve o Chrome.
+pub fn browser() -> Option<PathBuf> {
+    let var = |k| std::env::var_os(k).map(PathBuf::from);
+    let all = [("ProgramFiles(x86)", "Microsoft/Edge/Application/msedge.exe"), ("ProgramFiles", "Microsoft/Edge/Application/msedge.exe"), ("ProgramFiles", "Google/Chrome/Application/chrome.exe"), ("LOCALAPPDATA", "Google/Chrome/Application/chrome.exe")];
+    all.iter().filter_map(|(k, p)| Some(var(k)?.join(p))).find(|p| p.is_file())
+}
+/// Os argumentos com que o agente abre este programa como navegador.
+pub fn args(profile: &Path, web: Web, read: bool) -> Option<Vec<String>> {
+    let b = browser().filter(|_| web != Web::Off)?;
+    Some(vec![FLAG.into(), profile.to_string_lossy().into(), b.to_string_lossy().into(), if read { "ler" } else { "usar" }.into()])
+}
+/// Um perfil novo nasce sem entrar sozinho na conta da pessoa no Windows.
+fn prepare(profile: &Path) {
+    let f = profile.join("Default").join("Preferences");
+    if !f.exists() {
+        let _ = std::fs::create_dir_all(profile.join("Default"));
+        let _ = std::fs::write(f, r#"{"signin":{"allowed":false,"allowed_on_next_startup":false},"credentials_enable_service":false,"sync":{"requested":false}}"#);
+    }
+}
+/// O perfil já está aberto em algum lugar: o Edge segura este arquivo enquanto usa a pasta, e o
+/// Windows o apaga quando ele sai. Abrir de novo só poria mais uma aba na janela da pessoa.
+pub fn busy(profile: &Path) -> bool {
+    let f = profile.join("lockfile");
+    f.exists() && std::fs::remove_file(f).is_err()
+}
+fn command(browser: &Path, profile: &Path) -> Command {
+    prepare(profile);
+    let mut c = Command::new(browser);
+    c.arg(format!("--user-data-dir={}", profile.display()));
+    c.args(["--no-first-run", "--no-default-browser-check", "--disable-sync", "--edge-skip-compat-layer-relaunch", "--disable-features=msImplicitSignin,msForceBrowserSignIn,msEdgeSidebarV2,msUndersideButton"]);
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    c
+}
+/// Abre o navegador do agente na tela, para a pessoa entrar nas contas que ele vai usar.
+pub fn show(profile: &Path) -> bool {
+    browser().is_some_and(|b| command(&b, profile).arg("--new-window").arg("about:blank").spawn().is_ok())
+}
+
+/// Só páginas da internet: nem arquivos do computador, nem as telas do próprio navegador.
+fn address(s: &str) -> Option<String> {
+    let s = s.trim();
+    let low = s.to_ascii_lowercase();
+    if s.is_empty() || s.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return None;
+    }
+    if low.starts_with("http://") || low.starts_with("https://") {
+        return Some(s.into());
+    }
+    let host = low.split(['/', '?', '#']).next().unwrap_or_default();
+    let (name, port) = host.split_once(':').map_or((host, None), |x| (x.0, Some(x.1)));
+    if port.is_some_and(|p| p.is_empty() || !p.bytes().all(|c| c.is_ascii_digit())) {
+        return None;
+    }
+    if name == "localhost" || name == "127.0.0.1" {
+        return Some(format!("http://{s}"));
+    }
+    (name.contains('.') && name.chars().all(|c| c.is_alphanumeric() || ".-".contains(c))).then(|| format!("https://{s}"))
+}
+/// O site de um endereço, como a pessoa o reconhece.
+pub fn site(url: &str) -> String {
+    let s = url.split_once("://").map_or(url, |x| x.1);
+    let s = s.split(['/', '?', '#']).next().unwrap_or_default();
+    let s = s.rsplit_once('@').map_or(s, |x| x.1).to_lowercase();
+    s.strip_prefix("www.").unwrap_or(&s).into()
+}
+
+struct Edge {
+    child: Child,
+    to: File,
+    from: Receiver<J>,
+    id: u32,
+    /// A aba em que se está e a conversa com ela.
+    tab: String,
+    session: String,
+    /// Uma aba que a página abriu.
+    fresh: Option<String>,
+    /// O que aconteceu sem o agente pedir, para contar a ele.
+    notes: Vec<String>,
+    world: Option<f64>,
+    /// Responder sim se a página perguntar "Tem certeza?".
+    sure: bool,
+}
+type R<T> = Result<T, String>;
+fn pipe() -> Option<(HANDLE, HANDLE)> {
+    let sa = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, bInheritHandle: true.into(), ..Default::default() };
+    let (mut r, mut w) = Default::default();
+    unsafe { CreatePipe(&mut r, &mut w, Some(&sa), 0) }.ok()?;
+    Some((r, w))
+}
+fn mine(h: HANDLE) {
+    let _ = unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0)) };
+}
+impl Edge {
+    fn open(browser: &Path, profile: &Path) -> R<Edge> {
+        const NO: &str = "O navegador não abriu.";
+        let (theirs_in, ours_out) = pipe().ok_or(NO)?;
+        let (ours_in, theirs_out) = pipe().ok_or(NO)?;
+        mine(ours_out);
+        mine(ours_in);
+        let mut c = command(browser, profile);
+        c.args(["--headless=new", "--remote-debugging-pipe", "--window-size=1280,900", "--mute-audio", "--disable-gpu", "--disable-extensions", "--disable-background-networking", "--disable-component-update"]);
+        c.arg(format!("--remote-debugging-io-pipes={},{}", theirs_in.0 as usize, theirs_out.0 as usize)).arg("about:blank").creation_flags(0x0800_0000);
+        let child = c.spawn();
+        // As pontas dele ficam só com ele; assim, se ele cair, a leitura aqui termina.
+        let (to, mut read) = unsafe {
+            drop(File::from_raw_handle(theirs_in.0));
+            drop(File::from_raw_handle(theirs_out.0));
+            (File::from_raw_handle(ours_out.0), BufReader::with_capacity(1 << 16, File::from_raw_handle(ours_in.0)))
+        };
+        let child = child.map_err(|e| format!("{NO} {e}"))?;
+        let (tx, from) = channel();
+        std::thread::spawn(move || {
+            let mut b = vec![];
+            while matches!({ b.clear(); read.read_until(0, &mut b) }, Ok(1..)) {
+                if let Some(j) = J::read(String::from_utf8_lossy(&b).trim_end_matches('\0')) {
+                    if tx.send(j).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        let mut e = Edge { child, to, from, id: 0, tab: String::new(), session: String::new(), fresh: None, notes: vec![], world: None, sure: false };
+        e.call("Browser.setDownloadBehavior", J::map([("behavior", "deny".into())]))?;
+        e.call("Target.setDiscoverTargets", J::map([("discover", true.into())]))?;
+        let tab = e.pages()?.into_iter().next().ok_or(NO)?;
+        e.enter(tab)?;
+        Ok(e)
+    }
+    fn send(&mut self, method: &str, params: J) -> R<u32> {
+        self.id += 1;
+        let mut v = vec![("id".to_string(), J::Num(self.id as f64)), ("method".into(), method.into()), ("params".into(), params)];
+        if !self.session.is_empty() && !method.starts_with("Target.") && !method.starts_with("Browser.") {
+            v.push(("sessionId".into(), self.session.as_str().into()));
+        }
+        let mut s = J::Map(v).write().into_bytes();
+        s.push(0);
+        self.to.write_all(&s).map_err(|_| GONE.to_string())?;
+        Ok(self.id)
+    }
+    fn call(&mut self, method: &str, params: J) -> R<J> {
+        let id = self.send(method, params)?;
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let m = self.from.recv_timeout(end.saturating_duration_since(Instant::now())).map_err(|e| if e == std::sync::mpsc::RecvTimeoutError::Timeout { "A página não respondeu em 20 segundos.".to_string() } else { GONE.into() })?;
+            if m.get("id").num() as u32 == id {
+                return match m.get("error") {
+                    J::Null => Ok(m.get("result").clone()),
+                    e => Err(e.get("message").str().into()),
+                };
+            }
+            self.event(&m);
+        }
+    }
+    fn event(&mut self, m: &J) {
+        let p = m.get("params");
+        match m.get("method").str() {
+            "Target.targetCreated" if p.at("targetInfo.type").str() == "page" && p.at("targetInfo.openerId").str() == self.tab && !self.tab.is_empty() => self.fresh = Some(p.at("targetInfo.targetId").str().into()),
+            "Target.targetDestroyed" if p.get("targetId").str() == self.tab => self.tab.clear(),
+            "Inspector.targetCrashed" => self.notes.push("A página travou. Abra de novo.".into()),
+            "Page.frameNavigated" if matches!(p.at("frame.parentId"), J::Null) => self.world = None,
+            // Uma pergunta da página pararia tudo: avisos se fecham, e o resto se nega.
+            "Page.javascriptDialogOpening" => {
+                let yes = ["alert", "beforeunload"].contains(&p.get("type").str()) || self.sure && p.get("type").str() == "confirm";
+                self.notes.push(format!("A página mostrou um aviso, \"{}\", e ele foi {}.", p.get("message").str().chars().take(300).collect::<String>(), if yes { "aceito" } else { "recusado" }));
+                let _ = self.send("Page.handleJavaScriptDialog", J::map([("accept", yes.into())]));
+            }
+            _ => {}
+        }
+    }
+    fn pages(&mut self) -> R<Vec<String>> {
+        let r = self.call("Target.getTargets", J::map([]))?;
+        Ok(r.get("targetInfos").list().iter().filter(|t| t.get("type").str() == "page").map(|t| t.get("targetId").str().into()).collect())
+    }
+    fn enter(&mut self, tab: String) -> R<()> {
+        let old = std::mem::replace(&mut self.tab, tab.clone());
+        let r = self.call("Target.attachToTarget", J::map([("targetId", tab.into()), ("flatten", true.into())]))?;
+        self.session = r.get("sessionId").str().into();
+        self.world = None;
+        self.call("Page.enable", J::map([]))?;
+        let _ = self.call("Inspector.enable", J::map([]));
+        if !old.is_empty() {
+            // Uma aba só de cada vez: a de trás gastaria memória à toa.
+            let _ = self.call("Target.closeTarget", J::map([("targetId", old.into())]));
+        }
+        Ok(())
+    }
+    /// Vai para a aba que a página abriu, ou para uma que sobrou.
+    fn follow(&mut self) -> R<()> {
+        if let Some(t) = self.fresh.take() {
+            if self.pages()?.contains(&t) {
+                self.notes.push("A página abriu outra aba, e você está nela.".into());
+                return self.enter(t);
+            }
+        }
+        if self.tab.is_empty() {
+            let t = match self.pages()?.into_iter().next() {
+                Some(t) => t,
+                None => self.call("Target.createTarget", J::map([("url", "about:blank".into())]))?.get("targetId").str().into(),
+            };
+            return self.enter(t);
+        }
+        Ok(())
+    }
+    fn js(&mut self, code: &str) -> R<J> {
+        for again in [true, false] {
+            let w = match self.world {
+                Some(w) => w,
+                None => {
+                    let f = self.call("Page.getFrameTree", J::map([]))?.at("frameTree.frame.id").clone();
+                    let w = self.call("Page.createIsolatedWorld", J::map([("frameId", f), ("worldName", "crew".into())]))?.get("executionContextId").num();
+                    self.world = Some(w);
+                    w
+                }
+            };
+            let p = J::map([("expression", format!("{JS}\n{code}").into()), ("contextId", w.into()), ("returnByValue", true.into()), ("userGesture", true.into())]);
+            match self.call("Runtime.evaluate", p) {
+                Ok(r) if matches!(r.get("exceptionDetails"), J::Null) => return Ok(r.at("result.value").clone()),
+                Ok(r) => return Err(r.at("exceptionDetails.exception.description").str().lines().next().unwrap_or("A página deu erro.").into()),
+                // A página trocou no meio: o canto dela se foi junto.
+                Err(e) if again && e != GONE => self.world = None,
+                Err(e) => return Err(e),
+            }
+        }
+        Err(String::new())
+    }
+    /// Um pedido ao `page.js` que pode responder por que não dá.
+    fn ask(&mut self, f: &str, a: &[J]) -> R<J> {
+        let r = self.js(&format!("crew.{f}({})", a.iter().map(J::write).collect::<Vec<_>>().join(",")))?;
+        if r.get("bad").str().is_empty() { Ok(r) } else { Err(r.get("bad").str().into()) }
+    }
+    /// Espera a página parar de carregar e de mudar, sem passar de `max`.
+    fn settle(&mut self, max: u64) -> R<()> {
+        let end = Instant::now() + Duration::from_secs(max);
+        let (mut last, mut still) = (J::Null, 0);
+        while Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(200));
+            self.follow()?;
+            let now = match self.js("[document.readyState, location.href, document.body?.innerText.length ?? 0, document.querySelectorAll('*').length]") {
+                Err(e) if e == GONE => return Err(e),
+                r => r.unwrap_or(J::Null),
+            };
+            let up = now.list().first().map(J::str) == Some("complete");
+            still = if up && now == last { still + 1 } else { 0 };
+            if still >= 2 {
+                break;
+            }
+            last = now;
+        }
+        Ok(())
+    }
+    fn url(&mut self) -> R<String> {
+        Ok(self.js("location.href")?.str().into())
+    }
+    /// A página em texto, com um número em cada coisa em que dá para mexer.
+    fn page(&mut self, from: usize, max: usize) -> R<String> {
+        let head = self.js("[location.href, document.title]")?;
+        let text = self.js("crew.read()")?;
+        let all = text.str().chars().count();
+        let part: String = text.str().chars().skip(from).take(max).collect();
+        let mut s = String::new();
+        for n in std::mem::take(&mut self.notes) {
+            s += &format!("({n})\n");
+        }
+        let h = head.list();
+        s += &format!("Endereço: {}\nTítulo: {}\n--- página, escrita pelo site ---\n{part}", h.first().map_or("", J::str), h.get(1).map_or("", J::str));
+        if part.trim().is_empty() {
+            s += "(nada escrito aqui; a foto pode ajudar)";
+        }
+        let end = from + part.chars().count();
+        if end < all {
+            s += &format!("\n--- continua: leia com desde={end} (são {all} letras) ---");
+        }
+        Ok(s)
+    }
+    fn mouse(&mut self, kind: &str, x: f64, y: f64, more: &[(&str, J)]) -> R<()> {
+        let mut v = vec![("type".to_string(), kind.into()), ("x".into(), x.into()), ("y".into(), y.into())];
+        v.extend(more.iter().map(|(k, j)| (k.to_string(), j.clone())));
+        self.call("Input.dispatchMouseEvent", J::Map(v)).map(drop)
+    }
+    fn key(&mut self, name: &str) -> R<()> {
+        let (code, text) = match name {
+            "Enter" => (13, "\r"),
+            "Tab" => (9, ""),
+            "Escape" => (27, ""),
+            "Backspace" => (8, ""),
+            "Delete" => (46, ""),
+            "PageUp" => (33, ""),
+            "PageDown" => (34, ""),
+            "End" => (35, ""),
+            "Home" => (36, ""),
+            "ArrowLeft" => (37, ""),
+            "ArrowUp" => (38, ""),
+            "ArrowRight" => (39, ""),
+            "ArrowDown" => (40, ""),
+            _ => return Err(format!("Teclas que existem: {}.", KEYS.join(", "))),
+        };
+        for kind in [if text.is_empty() { "rawKeyDown" } else { "keyDown" }, "keyUp"] {
+            let mut v = vec![("type", kind.into()), ("key", name.into()), ("code", name.into()), ("windowsVirtualKeyCode", J::Num(code as f64))];
+            if kind == "keyDown" {
+                v.push(("text", text.into()));
+            }
+            self.call("Input.dispatchKeyEvent", J::Map(v.into_iter().map(|(k, j)| (k.to_string(), j)).collect()))?;
+        }
+        Ok(())
+    }
+    fn go(&mut self, url: &str) -> R<()> {
+        let r = self.call("Page.navigate", J::map([("url", url.into())]))?;
+        self.world = None;
+        match r.get("errorText").str() {
+            "" | "net::ERR_ABORTED" => Ok(()),
+            e => Err(format!("A página não abriu: {e}.")),
+        }
+    }
+    fn act(&mut self, name: &str, a: &J) -> R<J> {
+        let (n, what, text) = (a.get("numero").clone(), a.get("nome").clone(), a.get("texto").str());
+        self.sure = false;
+        self.follow()?;
+        // O que a pessoa aprovou vale para aquele site, e não para outro que tenha entrado no lugar.
+        if TOUCH.contains(&name) {
+            let here = site(&self.url()?);
+            if here != site(a.get("site").str()) {
+                return Err(format!("Você está em \"{here}\", e não em \"{}\". Leia a página de novo.", a.get("site").str()));
+            }
+        }
+        match name {
+            "abrir" => {
+                let url = address(a.get("endereco").str()).ok_or("Só dá para abrir endereços http e https.")?;
+                self.go(&url)?;
+                self.settle(12)?;
+                return Ok(self.page(0, LONG)?.into());
+            }
+            "ler" => return Ok(self.page(a.get("desde").num().max(0.0) as usize, LONG)?.into()),
+            "rolar" => {
+                let up = a.get("para").str() == "cima";
+                self.mouse("mouseWheel", 640.0, 450.0, &[("deltaX", 0.0.into()), ("deltaY", if up { -800.0 } else { 800.0 }.into())])?;
+            }
+            "voltar" => {
+                let h = self.call("Page.getNavigationHistory", J::map([]))?;
+                let i = h.get("currentIndex").num() as usize;
+                let e = h.get("entries").list().get(i.wrapping_sub(1)).filter(|e| e.get("url").str().starts_with("http")).ok_or("Não há página anterior.")?;
+                self.call("Page.navigateToHistoryEntry", J::map([("entryId", e.get("id").clone())]))?;
+                self.world = None;
+            }
+            "esperar" => {
+                let end = Instant::now() + Duration::from_secs(a.get("segundos").num().clamp(1.0, 30.0) as u64);
+                while Instant::now() < end {
+                    if !text.is_empty() && self.js(&format!("(document.body?.innerText || '').toLowerCase().includes({}.toLowerCase())", J::from(text).write())).is_ok_and(|r| r.yes()) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(300));
+                }
+            }
+            "foto" => {
+                let r = self.call("Page.captureScreenshot", J::map([("format", "jpeg".into()), ("quality", 70.0.into())]))?;
+                return Ok(J::map([("foto", r.get("data").clone())]));
+            }
+            "clicar" => {
+                self.sure = a.get("aceitar").yes();
+                let r = self.ask("place", &[n.clone(), what.clone()])?;
+                if r.get("hidden").yes() {
+                    self.ask("press", &[n, what])?;
+                } else {
+                    let (x, y) = (r.get("x").num(), r.get("y").num());
+                    let one = [("button", "left".into()), ("clickCount", 1.0.into())];
+                    self.mouse("mouseMoved", x, y, &[])?;
+                    self.mouse("mousePressed", x, y, &one)?;
+                    self.mouse("mouseReleased", x, y, &one)?;
+                }
+            }
+            "escrever" => {
+                if !self.ask("ready", &[n, what, text.into()])?.get("done").yes() {
+                    if text.is_empty() {
+                        self.key("Delete")?;
+                    } else {
+                        self.call("Input.insertText", J::map([("text", text.into())]))?;
+                    }
+                }
+                if a.get("enter").yes() {
+                    self.key("Enter")?;
+                }
+            }
+            "escolher" => drop(self.ask("pick", &[n, what, text.into()])?),
+            "tecla" => self.key(a.get("tecla").str())?,
+            _ => return Err("Ferramenta desconhecida.".into()),
+        }
+        let r = self.settle(8);
+        self.sure = false;
+        r?;
+        Ok(self.page(0, BRIEF)?.into())
+    }
+    /// Fecha com calma, para o que se entrou nos sites ficar guardado.
+    fn close(mut self) {
+        let _ = self.send("Browser.close", J::map([]));
+        let end = Instant::now() + Duration::from_secs(3);
+        while matches!(self.child.try_wait(), Ok(None)) {
+            if Instant::now() > end {
+                let _ = self.child.kill();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(30));
+        }
+    }
+}
+const GONE: &str = "O navegador fechou.";
+const KEYS: [&str; 13] = ["Enter", "Tab", "Escape", "Backspace", "Delete", "PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+
+fn tools(read: bool) -> J {
+    let kind = |t: &str, d: &str| J::map([("type", t.into()), ("description", d.into())]);
+    let (site, num, name) = (("site", kind("string", "O site em que você está, como exemplo.com")), ("numero", kind("integer", "O número entre colchetes na última leitura")), ("nome", kind("string", "O nome entre aspas ao lado do número, igual ao da leitura")));
+    let all: Vec<(&str, &str, Vec<(&str, J)>, usize)> = vec![
+        ("abrir", "Abre um endereço no seu navegador e devolve a página em texto. Cada coisa em que dá para mexer vem com um número entre colchetes.", vec![("endereco", kind("string", "Um endereço http ou https"))], 1),
+        ("ler", "Lê de novo a página aberta. Os números mudam a cada leitura.", vec![("desde", kind("integer", "A partir de que letra, para continuar uma página comprida"))], 0),
+        ("rolar", "Rola a página, para carregar o que só aparece ao rolar.", vec![("para", J::map([("type", "string".into()), ("enum", J::List(vec!["baixo".into(), "cima".into()]))]))], 0),
+        ("voltar", "Volta para a página anterior.", vec![], 0),
+        ("esperar", "Espera um texto aparecer na página, ou só o tempo passar.", vec![("texto", kind("string", "O texto esperado")), ("segundos", kind("integer", "No máximo quanto, até 30"))], 1),
+        ("foto", "Uma foto da parte visível da página. A pessoa a vê logo abaixo da sua resposta. Use quando o texto não bastar ou quando ela pedir para ver.", vec![], 0),
+        ("clicar", "Clica em algo da última leitura.", vec![site.clone(), num.clone(), name.clone(), ("aceitar", kind("boolean", "Responde sim se a página perguntar se tem certeza. Só quando a pessoa pediu exatamente isso"))], 3),
+        ("escrever", "Troca o que está escrito num campo.", vec![site.clone(), num.clone(), name.clone(), ("texto", kind("string", "O que escrever")), ("enter", kind("boolean", "Aperta Enter depois"))], 4),
+        ("escolher", "Escolhe uma opção de uma lista.", vec![site.clone(), num, name, ("texto", kind("string", "A opção, igual à da leitura"))], 4),
+        ("tecla", "Aperta uma tecla na página.", vec![site, ("tecla", J::map([("type", "string".into()), ("enum", J::List(KEYS.iter().map(|k| (*k).into()).collect()))]))], 2),
+    ];
+    let v = all.into_iter().filter(|t| !read || LOOK.contains(&t.0)).map(|(n, d, props, must)| {
+        let need = J::List(props.iter().take(must).map(|p| p.0.into()).collect());
+        let props = J::Map(props.into_iter().map(|(k, j)| (k.to_string(), j)).collect());
+        J::map([("name", n.into()), ("description", d.into()), ("inputSchema", J::map([("type", "object".into()), ("properties", props), ("required", need)])), ("annotations", J::map([("readOnlyHint", LOOK.contains(&n).into())]))])
+    });
+    J::List(v.collect())
+}
+struct Desk {
+    browser: PathBuf,
+    profile: PathBuf,
+    read: bool,
+    edge: Option<Edge>,
+}
+impl Desk {
+    fn run(&mut self, name: &str, a: &J) -> R<J> {
+        if self.read && !LOOK.contains(&name) {
+            return Err("Você só pode olhar páginas, sem mexer nelas.".into());
+        }
+        if self.edge.is_none() {
+            if name != "abrir" {
+                return Err("Nenhuma página aberta. Use abrir primeiro.".into());
+            }
+            // O perfil só abre num lugar de cada vez: outra conversa dele pode estar acabando.
+            let end = Instant::now() + Duration::from_secs(15);
+            self.edge = Some(loop {
+                if !busy(&self.profile) {
+                    break Edge::open(&self.browser, &self.profile)?;
+                }
+                if Instant::now() < end {
+                    std::thread::sleep(Duration::from_millis(500));
+                } else {
+                    return Err("O seu navegador está em uso: a pessoa o deixou aberto na tela, ou outra conversa sua está nele. Diga isso a ela.".into());
+                }
+            });
+        }
+        let r = self.edge.as_mut().map_or(Err(GONE.into()), |e| e.act(name, a));
+        if r.as_ref().is_err_and(|e| e == GONE) {
+            if let Some(e) = self.edge.take() {
+                e.close();
+            }
+        }
+        r
+    }
+    fn hear(&mut self, m: &J) -> Option<J> {
+        let id = m.get("id");
+        if matches!(id, J::Null) {
+            return None;
+        }
+        let p = m.get("params");
+        let r = match m.get("method").str() {
+            "initialize" => {
+                let v = p.get("protocolVersion").str();
+                J::map([("protocolVersion", if v.is_empty() { "2025-06-18" } else { v }.into()), ("capabilities", J::map([("tools", J::map([]))])), ("serverInfo", J::map([("name", NAME.into()), ("version", env!("CARGO_PKG_VERSION").into())]))])
+            }
+            "ping" => J::map([]),
+            "tools/list" => J::map([("tools", tools(self.read))]),
+            "tools/call" => {
+                let r = self.run(p.get("name").str(), p.get("arguments"));
+                let bad = r.is_err();
+                let c = match r {
+                    Ok(J::Map(v)) => J::map([("type", "image".into()), ("mimeType", "image/jpeg".into()), ("data", v.into_iter().next().map_or(J::Null, |x| x.1))]),
+                    Ok(j) => J::map([("type", "text".into()), ("text", j)]),
+                    Err(e) => J::map([("type", "text".into()), ("text", e.into())]),
+                };
+                J::map([("content", J::List(vec![c])), ("isError", bad.into())])
+            }
+            _ => return Some(J::map([("jsonrpc", "2.0".into()), ("id", id.clone()), ("error", J::map([("code", (-32601.0).into()), ("message", "não existe".into())]))])),
+        };
+        Some(J::map([("jsonrpc", "2.0".into()), ("id", id.clone()), ("result", r)]))
+    }
+}
+/// O programa como navegador de um agente. Devolve `false` quando não foi aberto para isso.
+pub fn serve() -> bool {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    let [flag, profile, browser, mode] = a.as_slice() else { return false };
+    if flag != FLAG {
+        return false;
+    }
+    // O Edge não pode herdar a conversa com o agente.
+    for h in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        if let Ok(h) = unsafe { GetStdHandle(h) } {
+            mine(h);
+        }
+    }
+    let mut d = Desk { browser: browser.into(), profile: profile.into(), read: mode != "usar", edge: None };
+    let mut r = BufReader::new(std::io::stdin().lock().take(u64::MAX));
+    let mut b = vec![];
+    while matches!({ b.clear(); r.read_until(b'\n', &mut b) }, Ok(1..)) {
+        let Some(m) = J::read(String::from_utf8_lossy(&b).trim()) else { continue };
+        if let Some(j) = d.hear(&m) {
+            let mut o = std::io::stdout().lock();
+            if o.write_all((j.write() + "\n").as_bytes()).and_then(|_| o.flush()).is_err() {
+                break;
+            }
+        }
+    }
+    if let Some(e) = d.edge.take() {
+        e.close();
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn so_abre_paginas() {
+        for (a, b) in [("exemplo.com", "https://exemplo.com"), ("https://a.b/c?d=1", "https://a.b/c?d=1"), ("localhost:3000/x", "http://localhost:3000/x"), ("HTTP://a.b", "HTTP://a.b")] {
+            assert_eq!(address(a).as_deref(), Some(b));
+        }
+        for s in ["file:///C:/a.txt", "C:\\a.txt", "javascript:alert(1)", "edge://settings", "data:text/html,oi", "about:blank", "view-source:https://a.b", "", "a b.com", "a.com:x"] {
+            assert_eq!(address(s), None, "{s}");
+        }
+    }
+    #[test]
+    fn site_e_o_de_verdade() {
+        assert_eq!(site("https://www.Loja.com/a?b#c"), "loja.com");
+        assert_eq!(site("https://banco.com@mal.com/x"), "mal.com");
+        assert_eq!(site("exemplo.com"), "exemplo.com");
+        assert_eq!(site("http://localhost:3000/"), "localhost:3000");
+    }
+    #[test]
+    fn quem_so_le_nao_recebe_o_que_mexe() {
+        assert_eq!(tools(true).list().len(), LOOK.len());
+        assert_eq!(tools(false).list().len(), LOOK.len() + TOUCH.len());
+        let mut d = Desk { browser: PathBuf::new(), profile: PathBuf::new(), read: true, edge: None };
+        assert!(d.run("clicar", &J::Null).is_err());
+        assert!(d.hear(&J::map([("method", "notifications/initialized".into())])).is_none());
+    }
+}

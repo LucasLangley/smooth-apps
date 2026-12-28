@@ -38,7 +38,7 @@ Eles falam português e inglês, conforme a língua do Windows.
 | **Smooth Manage**: serviços, eventos, aparelhos, tarefas e mais | **Smooth Registry**: editor do Registro, com desfazer |
 | **Smooth Steps**: grava os passos de uma tarefa, com imagens | **Smooth Monitor**: o uso de cada peça, minuto a minuto |
 | **Smooth Night**: luz noturna, por horário ou com o sol | **Smooth Guard**: as proteções do Windows e a procura de vírus |
-| **Smooth Music**: o YouTube Music com a sua conta | |
+| **Smooth Music**: o YouTube Music com a sua conta | **Smooth Crew**: equipe de agentes com o Claude Code e o Codex, com navegador e rotinas |
 
 O **Smooth Look** (prévia com a barra de espaço), o **Smooth Rename** (renomear vários de uma vez) e o **Smooth Info** (Propriedades e Abrir com) trabalham dentro dos outros.
 
@@ -98,7 +98,7 @@ Os programas não têm assinatura digital, então o Windows pode avisar que não
 
 ## O que ainda falta
 
-Os testes automáticos passam, mas estas partes ainda foram pouco usadas no dia a dia: gravação pelo microfone, teclas de mídia, arrastar arquivos entre programas, alarme tocando com a janela fechada, troca de resolução pelas Configurações, impressão de PDF, gravação da tela com som, zonas em monitores de escalas diferentes, o Smooth Send com muitos modelos de celular, o Smooth Mail com contas de verdade, o Smooth Music em outras contas e sem o Premium, câmeras e scanners de muitos modelos, a VPN em servidores diferentes, a instalação de atualizações do Windows, a lupa e o teclado na tela em uso diário e o Windows Hello no Smooth Pass. O Smooth Mail não avisa quando chega mensagem, e Outlook.com e Hotmail ainda não entram. O Smooth Music usa a página do YouTube Music, e uma mudança do Google nela pode parar alguma parte até a versão seguinte. Se algo falhar, abra uma *issue*.
+Os testes automáticos passam, mas estas partes ainda foram pouco usadas no dia a dia: gravação pelo microfone, teclas de mídia, arrastar arquivos entre programas, alarme tocando com a janela fechada, troca de resolução pelas Configurações, impressão de PDF, gravação da tela com som, zonas em monitores de escalas diferentes, o Smooth Send com muitos modelos de celular, o Smooth Mail com contas de verdade, o Smooth Crew com muitos sites e muitos agentes, o Smooth Music em outras contas e sem o Premium, câmeras e scanners de muitos modelos, a VPN em servidores diferentes, a instalação de atualizações do Windows, a lupa e o teclado na tela em uso diário e o Windows Hello no Smooth Pass. O Smooth Mail não avisa quando chega mensagem, e Outlook.com e Hotmail ainda não entram. O Smooth Music usa a página do YouTube Music, e uma mudança do Google nela pode parar alguma parte até a versão seguinte. Se algo falhar, abra uma *issue*.
 
 "Mostrar na pasta" de outros programas, como navegadores, ainda abre o Explorador.
 
@@ -113,7 +113,7 @@ powershell -ExecutionPolicy Bypass -File .\empacotar.ps1
 
 O segundo comando compila tudo e deixa os programas e o instalador em `dist`. Fora do `--release`, os programas só fingem mexer na área de transferência e nos ajustes do Windows.
 
-Cada programa tem a sua pasta (`photos`, `tasks`, `calc`, `notes`, `clock`, `snip`, `play`, `voice`, `paint`, `term`, `sets`, `pdf`, `find`, `disk`, `emoji`, `zones`, `send`, `desk`, `clip`, `pass`, `mail`, `cal`, `write`, `people`, `compare`, `remap`, `mixer`, `saver`, `resize`, `net`, `camera`, `scan`, `weather`, `speak`, `sticky`, `todo`, `board`, `color`, `steps`, `monitor`, `night`, `guard`, `music`, `fonts`, `lens`, `keys`, `run`, `store`, `backup`, `clean`, `bin`, `drives`, `manage`, `reg`, `info`, `look`, `rename` e `update`), o Smooth Files é a raiz e `base` é o que todos têm em comum. `zip` lê e cria arquivos zip, `ask` pede ao Smooth Files uma escolha de arquivo e `dialog` é a biblioteca que os outros programas carregam.
+Cada programa tem a sua pasta (`photos`, `tasks`, `calc`, `notes`, `clock`, `snip`, `play`, `voice`, `paint`, `term`, `sets`, `pdf`, `find`, `disk`, `emoji`, `zones`, `send`, `desk`, `clip`, `pass`, `mail`, `cal`, `write`, `people`, `compare`, `remap`, `mixer`, `saver`, `resize`, `net`, `camera`, `scan`, `weather`, `speak`, `sticky`, `todo`, `board`, `color`, `steps`, `monitor`, `night`, `guard`, `music`, `crew`, `fonts`, `lens`, `keys`, `run`, `store`, `backup`, `clean`, `bin`, `drives`, `manage`, `reg`, `info`, `look`, `rename` e `update`), o Smooth Files é a raiz e `base` é o que todos têm em comum. `zip` lê e cria arquivos zip, `ask` pede ao Smooth Files uma escolha de arquivo e `dialog` é a biblioteca que os outros programas carregam.
 
 ## Licença e créditos
 

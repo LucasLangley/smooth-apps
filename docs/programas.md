@@ -251,6 +251,27 @@ Um cofre de senhas que fica só neste computador, cifrado com a sua senha mestra
 
 **Quem esquece a senha mestra perde o cofre:** não há como recuperar. Guarde uma cópia em outro lugar por **Ajustes → Cópia do cofre**.
 
+## Smooth Crew
+
+Uma equipe de agentes que usa o Claude Code e o Codex já instalados no seu computador, com as suas contas. Não tem servidor: o programa abre quem vai responder, e fecha quando a resposta termina.
+
+- **Agentes e canais**: cada agente tem nome, instruções, pasta, modelo e o que pode fazer. Num canal, `@nome` chama um deles, e um pode passar o trabalho ao outro.
+- **Permissões**: antes de mudar um arquivo, rodar um comando ou mexer num site, ele mostra o que vai fazer e espera. Dá para deixar um agente só ler, ou mudar a pasta dele sozinho.
+- **Navegador próprio**: cada agente tem o seu, separado do que você usa, sem janela e só aberto enquanto trabalha. O globo no alto da conversa o abre na tela, para você entrar nas contas que ele vai usar. Usa o Microsoft Edge ou, na falta dele, o Google Chrome.
+- **Rotinas**: um pedido que se repete numa hora marcada ou de tempos em tempos. Só rodam com o programa aberto, e ele pode abrir escondido com o Windows. Para uma rotina mexer em sites sem ninguém olhando, escolha "Usar sozinho" no navegador do agente.
+- **Imagens** que o Codex cria e as fotos das páginas aparecem na conversa.
+- **T3 Code**: traz uma conversa de lá e continua com a mesma memória, e abre a pasta do agente lá. Só lê os dados do T3 Code, nunca escreve neles.
+- As conversas ficam só no seu computador, em `%LOCALAPPDATA%\Smooth Crew`. O que você pede vai para a Anthropic ou a OpenAI, como nos programas delas.
+
+| Tecla | O que faz |
+|---|---|
+| Ctrl+N, Ctrl+Shift+N, Ctrl+Shift+R | novo agente, novo canal, nova rotina |
+| Ctrl+Tab | próxima conversa |
+| Enter, Shift+Enter | mandar, pular a linha |
+| Esc | fechar o que estiver aberto |
+
+Claude Code, Codex e T3 Code são marcas de seus donos. Este programa não é feito nem aprovado por eles.
+
 ## Smooth Mail
 
 E-mail de provedores com IMAP e senha: Gmail, iCloud e Yahoo pedem uma **senha de app**, criada na página de segurança da conta. Outlook.com e Hotmail ainda não entram, porque só aceitam o login da Microsoft.

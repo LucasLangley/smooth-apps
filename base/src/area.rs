@@ -55,7 +55,9 @@ impl Area {
         let para = self.para.as_ref()?;
         let (x, y) = para.spot(units(f, f.caret));
         if std::mem::take(&mut self.follow) {
-            self.top = self.top.clamp((y + ROW - r.h).max(0.0), y.max(0.0));
+            // Com a altura de uma linha só, o arredondamento pode deixar o menor acima do maior.
+            let least = (y + ROW - r.h).max(0.0);
+            self.top = self.top.clamp(least, y.max(least));
         }
         self.top = self.top.clamp(0.0, (para.height - r.h).max(0.0));
         p.clip(r.inset(-2.0, 0.0));

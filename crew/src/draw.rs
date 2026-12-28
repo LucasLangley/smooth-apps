@@ -1,0 +1,976 @@
+//! O desenho: a lista da esquerda, a conversa, o tópico e as telas de editar.
+use crate::store::{Agent, Brain, Kind, Leave, Msg, Room, State, Step, ME};
+use crate::text::{Page, Types};
+use crate::when::{clock, date, day, time};
+use crate::*;
+use smooth_base::style;
+use smooth_compose::{Align, TextStyle};
+use smooth_shapes::color::{rgb, Color, Palette};
+use smooth_shapes::rect;
+
+pub const SIDE: f32 = 236.0;
+const THREAD: f32 = 372.0;
+const HEAD: f32 = 58.0;
+const ROW: f32 = 46.0;
+/// Mais que isto numa linha cansa de ler.
+const WIDE: f32 = 780.0;
+/// Quantas linhas de um pedido aparecem antes de pedir para ver tudo.
+const LINES: usize = 12;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum On {
+    /// O título de uma parte: canais, agentes, rotinas.
+    Head(u8),
+    Room(u32),
+    Routine(u32),
+    Bring,
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum What {
+    More,
+    Day(i64),
+    Msg(usize),
+    /// Alguém trabalhando agora.
+    Live(usize),
+    Wait(u32),
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Row {
+    pub what: What,
+    pub y: f32,
+    pub h: f32,
+    /// Com o nome e o rosto: o de cima é de outra pessoa, ou de outra hora.
+    head: bool,
+}
+/// A página de quem ainda escreve não pode ter o número de uma mensagem.
+pub fn live(run: usize) -> u64 {
+    run as u64 | 1 << 63
+}
+
+/// O que tem um nome só, sem número, ganha sempre a mesma cor.
+fn hash(name: &str) -> u32 {
+    name.to_lowercase().bytes().fold(7u32, |a, b| a.wrapping_mul(31).wrapping_add(b as u32))
+}
+fn face(p: &Painter, r: Rect, name: &str, n: u32) {
+    p.fill(r, r.w * 0.34, rgb([0x5b8def, 0x9b6cf0, 0xd9608c, 0xdb7a45, 0x4aa672, 0x3b9fb8, 0xb08b2e, 0x7a86a8][n as usize % 8]));
+    let c: String = name.chars().find(|c| c.is_alphanumeric()).map_or("?".into(), |c| c.to_uppercase().collect());
+    p.text(&c, r, style(r.w * 0.44, 700, Color::WHITE, Align::Center));
+}
+fn glyph(k: Kind) -> char {
+    match k {
+        Kind::Say => '\u{E8BD}',
+        Kind::Read => '\u{E8A5}',
+        Kind::Edit => '\u{E70F}',
+        Kind::Run => '\u{E756}',
+        Kind::Web => '\u{E774}',
+        Kind::Pic => '\u{EB9F}',
+        Kind::Other => '\u{E90F}',
+    }
+}
+fn wants(a: &Ask) -> &'static str {
+    match a.kind {
+        Kind::Web if a.tool.starts_with(web::NAME) => tr!("quer usar o navegador"),
+        Kind::Run => tr!("quer rodar um comando"),
+        Kind::Edit => tr!("quer mudar um arquivo"),
+        Kind::Read => tr!("quer ler fora da pasta dele"),
+        Kind::Web => tr!("quer abrir a internet"),
+        _ => tr!("quer usar uma ferramenta"),
+    }
+}
+pub fn brain_name(b: Brain) -> &'static str {
+    if b == Brain::Claude { "Claude Code" } else { "Codex" }
+}
+fn model(a: &Agent) -> String {
+    match MODELS.iter().find(|m| m.0 == a.model && !m.0.is_empty()) {
+        Some(m) => format!("{} · {}", brain_name(a.brain), m.1),
+        None => brain_name(a.brain).into(),
+    }
+}
+const MODELS: [(&str, &str); 5] = [("", "Padrão"), ("fable", "Fable"), ("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku")];
+/// Só o que está à vista se clica: no tópico, o que rolou para fora não conta.
+fn seen(view: Option<Rect>, r: Rect) -> bool {
+    view.is_none_or(|v| r.cy() > v.y && r.cy() < v.bottom())
+}
+
+impl Crew {
+    fn face_of(&self, p: &Painter, r: Rect, id: u32) {
+        face(p, r, &self.name(id), id);
+    }
+    fn main(&self, (w, h): (f32, f32)) -> Rect {
+        let x = PAD + SIDE + 12.0;
+        let right = if self.thread.is_some() && !self.shut(w) { THREAD + 12.0 } else { 0.0 };
+        rect(x, BAR + 4.0, w - x - PAD - right, h - BAR - 4.0 - PAD)
+    }
+    /// Janela estreita: o tópico toma o lugar da conversa.
+    pub fn shut(&self, w: f32) -> bool {
+        self.thread.is_some() && w < PAD + SIDE + 12.0 + 400.0 + 12.0 + THREAD + PAD
+    }
+    fn panel(&self, (w, h): (f32, f32)) -> Rect {
+        let y = BAR + 4.0;
+        if self.shut(w) { self.main((w, h)) } else { rect(w - PAD - THREAD, y, THREAD, h - y - PAD) }
+    }
+    fn chips(&self, f: usize) -> f32 {
+        if self.hint(f).is_empty() { 0.0 } else { 38.0 }
+    }
+    /// Onde rolam as mensagens.
+    pub fn feed(&self, size: (f32, f32)) -> Rect {
+        let m = self.main(size);
+        rect(m.x + 1.0, m.y + HEAD, m.w - 2.0, (m.h - HEAD - self.say_h[0] - 38.0 - self.chips(SAY)).max(40.0))
+    }
+    pub fn replies(&self, size: (f32, f32)) -> Option<Rect> {
+        self.thread.filter(|_| self.look == Look::Chat)?;
+        let m = self.panel(size);
+        Some(rect(m.x + 1.0, m.y + HEAD, m.w - 2.0, (m.h - HEAD - self.say_h[1] - 38.0 - self.chips(REPLY)).max(40.0)))
+    }
+    /// As conversas na ordem em que aparecem: os canais, e depois as diretas.
+    pub fn shelf(&self) -> Vec<u32> {
+        let (a, b): (Vec<&Room>, Vec<&Room>) = self.book.rooms.iter().partition(|r| !r.direct);
+        a.into_iter().chain(b).map(|r| r.id).collect()
+    }
+    /// Cada linha da esquerda, onde começa e a altura dela.
+    fn lines(&self) -> Vec<(On, f32, f32)> {
+        let (mut v, mut y) = (vec![], 0.0);
+        let mut put = |o, h: f32, gap: f32| {
+            v.push((o, y, h));
+            y += h + gap;
+        };
+        for (i, direct) in [false, true].into_iter().enumerate() {
+            put(On::Head(i as u8), 34.0, 0.0);
+            self.book.rooms.iter().filter(|r| r.direct == direct).for_each(|r| put(On::Room(r.id), ROW, 0.0));
+            if direct && self.t3 {
+                put(On::Bring, 38.0, 0.0);
+            }
+        }
+        if !self.book.rooms.is_empty() {
+            put(On::Head(2), 34.0, 0.0);
+            self.book.routines.iter().for_each(|r| put(On::Routine(r.id), ROW, 0.0));
+        }
+        v
+    }
+    fn shelf_rect(&self, (_, h): (f32, f32)) -> Rect {
+        rect(PAD, BAR + 4.0, SIDE, h - BAR - 4.0 - PAD)
+    }
+    pub fn shelf_at(&self, size: (f32, f32), (x, y): (f32, f32)) -> Option<On> {
+        let s = self.shelf_rect(size);
+        let y = s.contains(x, y).then(|| y - s.y + self.slide[0])?;
+        self.lines().into_iter().find(|l| y >= l.1 && y < l.1 + l.2).map(|l| l.0)
+    }
+
+    pub fn paint(&mut self, p: &mut Painter, ui: &mut Ui<Act>) {
+        if self.types.is_none() {
+            self.types = Types::new(p);
+        }
+        self.draw_side(p, ui);
+        let m = self.main(ui.size);
+        if self.look == Look::Agent {
+            ui.card(p, m);
+            return self.draw_agent(p, ui, m);
+        }
+        if self.look == Look::Room {
+            ui.card(p, m);
+            return self.draw_place(p, ui, m);
+        }
+        if self.look == Look::Routine {
+            ui.card(p, m);
+            return self.draw_routine(p, ui, m);
+        }
+        if self.look == Look::Bring {
+            ui.card(p, m);
+            return self.draw_bring(p, ui, m);
+        }
+        let Some(room) = self.here().cloned() else {
+            ui.card(p, m);
+            return self.draw_empty(p, ui, m);
+        };
+        if !self.shut(ui.size.0) {
+            ui.card(p, m);
+            self.draw_head(p, ui, m, &room);
+            self.draw_say(p, ui, m, SAY, &room);
+            let w = self.feed(ui.size).w;
+            self.lay(p, false, w);
+        }
+        if self.thread.is_some() {
+            let m = self.panel(ui.size);
+            ui.card(p, m);
+            p.text(tr!("Tópico"), rect(m.x + 18.0, m.y + 10.0, m.w - 70.0, 20.0), style(15.0, 700, ui.pal.text, Align::Left));
+            p.text(&self.title(&room), rect(m.x + 18.0, m.y + 30.0, m.w - 70.0, 17.0), style(12.0, 450, ui.pal.dim, Align::Left));
+            ui.icon(p, rect(m.right() - 46.0, m.y + 12.0, 34.0, 34.0), '\u{E711}', false, tr!("Fechar (Esc)"), Act::CloseThread);
+            p.fill(rect(m.x, m.y + HEAD - 1.0, m.w, 1.0), 0.0, ui.pal.line);
+            self.draw_say(p, ui, m, REPLY, &room);
+            let Some(v) = self.replies(ui.size) else { return };
+            self.lay(p, true, v.w);
+            self.slack[1] = (self.tall[1] - v.h).max(0.0);
+            self.slide[1] = self.slide[1].clamp(0.0, self.slack[1]);
+            p.clip(v);
+            self.paint_feed(p, ui, true, (v.x, v.y - self.slide[1]), Some(v));
+            p.unclip();
+        }
+    }
+    fn draw_side(&mut self, p: &mut Painter, ui: &mut Ui<Act>) {
+        let pal = ui.pal;
+        let s = self.shelf_rect(ui.size);
+        let v = self.lines();
+        let tall = v.last().map_or(0.0, |l| l.1 + l.2);
+        self.slack[0] = (tall - s.h).max(0.0);
+        self.slide[0] = self.slide[0].clamp(0.0, self.slack[0]);
+        p.clip(s);
+        for (line, y, h) in v {
+            let r = rect(s.x, s.y + y - self.slide[0], s.w, h);
+            if r.bottom() < s.y || r.y > s.bottom() {
+                continue;
+            }
+            let ok = seen(Some(s), r);
+            let q = rect(r.x, r.y + 1.0, r.w, h - 3.0);
+            let room = match line {
+                On::Head(i) => {
+                    let i = i as usize;
+                    p.text([tr!("Canais"), tr!("Agentes"), tr!("Rotinas")][i], rect(r.x + 10.0, r.y + 6.0, 150.0, 24.0), style(12.0, 650, pal.dim, Align::Left));
+                    if ok && (i == 1 || !self.book.agents.is_empty()) {
+                        let tip = [tr!("Novo canal (Ctrl+Shift+N)"), tr!("Novo agente (Ctrl+N)"), tr!("Nova rotina (Ctrl+Shift+R)")][i];
+                        ui.icon(p, rect(r.right() - 32.0, r.y + 4.0, 28.0, 28.0), '\u{E710}', false, tip, [Act::NewRoom, Act::NewAgent, Act::NewRoutine][i]);
+                    }
+                    continue;
+                }
+                On::Bring => {
+                    p.icon('\u{E8B5}', rect(q.x + 8.0, q.y, 30.0, q.h), 13.0, pal.dim);
+                    p.text(tr!("Trazer do T3 Code"), rect(q.x + 46.0, q.y, q.w - 50.0, q.h), style(12.5, 550, pal.dim, Align::Left));
+                    if ok {
+                        ui.hit(q, Act::Bring);
+                    }
+                    continue;
+                }
+                On::Routine(id) => {
+                    let Some(t) = self.book.routines.iter().find(|t| t.id == id) else { continue };
+                    if self.look == Look::Routine && self.routine.id == id {
+                        p.fill(q, 12.0, pal.raised);
+                    }
+                    let c = rect(q.x + 8.0, q.cy() - 15.0, 30.0, 30.0);
+                    p.fill(c, 10.0, pal.track);
+                    p.icon('\u{E823}', c, 14.0, if t.on { pal.accent } else { pal.faint });
+                    p.text(&t.name, rect(q.x + 46.0, q.y + 4.0, q.w - 54.0, 19.0), style(13.5, 550, if t.on { pal.text } else { pal.dim }, Align::Left));
+                    let s = when::next(t).filter(|_| t.on).map_or(tr!("desligada").to_string(), |n| format!("{}, {}", date(n, store::now()), clock(n)));
+                    p.text(&s, rect(q.x + 46.0, q.y + 22.0, q.w - 54.0, 16.0), style(11.5, 450, pal.dim, Align::Left));
+                    if ok {
+                        ui.hit(q, Act::EditRoutine(id));
+                    }
+                    continue;
+                }
+                On::Room(i) => match self.book.room(i) {
+                    Some(r) => r,
+                    None => continue,
+                },
+            };
+            let direct = room.direct;
+            let on = room.id == self.room && self.look == Look::Chat;
+            if on {
+                p.fill(q, 12.0, pal.raised);
+            }
+            let name = self.title(room);
+            let c = rect(q.x + 8.0, q.cy() - 15.0, 30.0, 30.0);
+            if direct {
+                self.face_of(p, c, room.who.first().copied().unwrap_or(0));
+            } else {
+                p.fill(c, 10.0, pal.track);
+                p.text("#", c, style(15.0, 650, if on { pal.accent } else { pal.dim }, Align::Center));
+            }
+            let run = self.runs.iter().find(|x| x.room == room.id && !x.ended);
+            let asks = self.runs.iter().any(|x| x.room == room.id && !x.asks.is_empty());
+            // À direita: quem pede algo vem antes de quem trabalha, e de quantas não se leu.
+            let end = if asks || room.unread > 0 { 30.0 } else if run.is_some() { 24.0 } else { 8.0 };
+            let w = q.w - 46.0 - end;
+            let role = room.who.first().and_then(|a| self.book.agent(*a)).filter(|_| direct).map_or("", |a| if room.name.is_empty() { a.role.as_str() } else { a.name.as_str() });
+            let sub = if asks { tr!("pede a sua permissão") } else if run.is_some() { tr!("trabalhando…") } else if !role.is_empty() { role } else { room.last.as_str() };
+            let bold = if room.unread > 0 || on { 650 } else { 550 };
+            if sub.is_empty() {
+                p.text(&name, rect(q.x + 46.0, q.y, w, q.h), style(13.5, bold, pal.text, Align::Left));
+            } else {
+                p.text(&name, rect(q.x + 46.0, q.y + 4.0, w, 19.0), style(13.5, bold, pal.text, Align::Left));
+                p.text(sub, rect(q.x + 46.0, q.y + 22.0, w, 16.0), style(11.5, 450, if asks { pal.warn } else { pal.dim }, Align::Left));
+            }
+            let b = rect(q.right() - 28.0, q.cy() - 9.0, 18.0, 18.0);
+            if asks {
+                p.circle(b.cx(), b.cy(), 9.0, pal.warn);
+                p.text("!", b, style(12.0, 800, pal.solid.alpha(1.0), Align::Center));
+            } else if room.unread > 0 {
+                p.fill(b, 9.0, pal.accent);
+                p.text(&room.unread.min(99).to_string(), b.inset(-6.0, 0.0), style(11.0, 700, pal.on_accent, Align::Center));
+            } else if run.is_some() {
+                p.circle(b.cx(), b.cy(), 4.0, pal.good);
+            }
+            if ok {
+                ui.hit(q, Act::Room(room.id));
+            }
+        }
+        p.unclip();
+    }
+    fn draw_head(&mut self, p: &mut Painter, ui: &mut Ui<Act>, m: Rect, room: &Room) {
+        let pal = ui.pal;
+        let name = self.title(room);
+        let c = rect(m.x + 16.0, m.y + 11.0, 36.0, 36.0);
+        let mut x = m.right() - 48.0;
+        let edit = |ui: &mut Ui<Act>, x: f32, g, tip, a| ui.icon(p, rect(x, m.y + 12.0, 34.0, 34.0), g, false, tip, a);
+        let sub = if let Some(a) = room.who.first().and_then(|a| self.book.agent(*a)).filter(|_| room.direct) {
+            face(p, c, &a.name, a.id);
+            edit(ui, x, '\u{E70F}', tr!("Editar o agente"), Act::EditAgent(a.id));
+            x -= 36.0;
+            edit(ui, x, '\u{E8B7}', tr!("Abrir a pasta dele"), Act::OpenFolder(a.id));
+            if self.t3 {
+                x -= 36.0;
+                edit(ui, x, '\u{E8A7}', tr!("Abrir no T3 Code"), Act::ToT3(a.id));
+            }
+            if a.web != Web::Off {
+                x -= 36.0;
+                edit(ui, x, '\u{E774}', tr!("Abrir o navegador dele"), Act::Browser(a.id));
+            }
+            let s = [if room.name.is_empty() { &a.role } else { &a.name }, &model(a)].into_iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" · ");
+            if room.link.is_empty() { s } else { format!("{s} · {}", tr!("veio do T3 Code")) }
+        } else {
+            p.fill(c, 12.0, pal.track);
+            p.text("#", c, style(18.0, 650, pal.accent, Align::Center));
+            edit(ui, x, '\u{E716}', tr!("Quem está no canal"), Act::EditRoom(room.id));
+            self.team(room).iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")
+        };
+        let w = x - m.x - 76.0;
+        p.text(&name, rect(m.x + 62.0, m.y + 10.0, w, 21.0), style(15.0, 700, pal.text, Align::Left));
+        p.text(&sub, rect(m.x + 62.0, m.y + 31.0, w, 17.0), style(12.0, 450, pal.dim, Align::Left));
+        p.fill(rect(m.x, m.y + HEAD - 1.0, m.w, 1.0), 0.0, pal.line);
+    }
+    /// Onde se escreve, com quem vai responder logo abaixo.
+    fn draw_say(&mut self, p: &mut Painter, ui: &mut Ui<Act>, m: Rect, f: usize, room: &Room) {
+        let pal = ui.pal;
+        let i = (f == REPLY) as usize;
+        let s = self.fields[f].string();
+        let w = m.w - 24.0 - 14.0 - 48.0;
+        let rows = p.shared().kind("", 13.0, 450, true, 20.0).and_then(|k| p.shared().para(&k, &s, w, 0.0)).map_or(1, |l| l.rows + s.ends_with('\n') as usize);
+        self.say_h[i] = rows.clamp(1, 8) as f32 * 20.0 + 22.0;
+        let r = rect(m.x + 12.0, m.bottom() - self.say_h[i] - 30.0, m.w - 24.0, self.say_h[i]);
+        let on = self.focus == f;
+        p.fill(r, 14.0, pal.well);
+        p.stroke(r, 14.0, if on { 1.4 } else { 1.0 }, if on { pal.accent.alpha(0.85) } else { pal.line });
+        let t = rect(r.x + 14.0, r.y + 11.0, w, r.h - 22.0);
+        if s.is_empty() {
+            let who = if room.direct { room.who.first().map_or(String::new(), |a| self.name(*a)) } else { self.title(room) };
+            let hint = if f == REPLY { tr!("Responder no tópico").to_string() } else if room.direct { tr!("Mensagem para {}", who) } else { tr!("Mensagem em #{}, use @ para chamar alguém", who) };
+            p.text(&hint, rect(t.x, t.y, t.w, 20.0), style(13.0, 450, pal.faint, Align::Left));
+        }
+        let caret = self.areas[f].draw(p, &pal, t, &self.fields[f], on);
+        if on {
+            ui.caret = caret;
+        }
+        ui.text(rect(r.x, r.y, r.w - 46.0, r.h), Act::Field(f));
+        let b = rect(r.right() - 38.0, r.bottom() - 36.0, 30.0, 30.0);
+        let ready = !s.trim().is_empty();
+        p.fill(b, 10.0, if ready { pal.accent } else { pal.track });
+        p.icon('\u{E74A}', b, 13.0, if ready { pal.on_accent } else { pal.faint });
+        ui.push_tip(b, Act::Send(f), tr!("Enviar (Enter)"));
+        let thread = if f == REPLY { self.thread.unwrap_or(0) } else { 0 };
+        let who = self.targets(&s, thread).iter().map(|a| self.name(*a)).collect::<Vec<_>>().join(", ");
+        let note = if who.is_empty() { tr!("Ninguém neste canal ainda").to_string() } else if room.direct && f == SAY { tr!("Shift+Enter pula a linha").to_string() } else { tr!("Quem responde: {}", who) };
+        p.text(&note, rect(r.x + 14.0, r.bottom() + 5.0, r.w - 28.0, 18.0), style(11.5, 450, pal.dim, Align::Left));
+        let mut x = r.x;
+        for id in self.hint(f) {
+            let n = self.name(id);
+            let q = rect(x, r.y - 36.0, p.measure(&n, 12.5, 600) + 44.0, 30.0);
+            if q.right() > r.right() {
+                break;
+            }
+            p.fill(q, 10.0, if x == r.x { pal.accent.alpha(0.22) } else { pal.track });
+            face(p, rect(q.x + 5.0, q.y + 5.0, 20.0, 20.0), &n, id);
+            p.text(&n, rect(q.x + 32.0, q.y, q.w - 36.0, q.h), style(12.5, 600, pal.text, Align::Left));
+            ui.hit(q, Act::Mention(id));
+            x += q.w + 6.0;
+        }
+    }
+
+    fn inner(&self, w: f32, side: bool) -> (f32, f32) {
+        let x = if side { 54.0 } else { 62.0 };
+        (x, (w - x - if side { 16.0 } else { 40.0 }).min(WIDE))
+    }
+    /// Quebra os textos e diz a altura de cada linha da conversa.
+    fn lay(&mut self, p: &Painter, side: bool, w: f32) {
+        let Some(types) = &self.types else { return };
+        let thread = if side { self.thread.unwrap_or(0) } else { 0 };
+        let (_, tw) = self.inner(w, side);
+        let (mut rows, mut y): (Vec<Row>, f32) = (vec![], 10.0);
+        let mut put = |what, h: f32, head| {
+            rows.push(Row { what, y, h, head });
+            y += h;
+        };
+        if self.more && !side {
+            put(What::More, 44.0, false);
+        }
+        let (mut pages, mut paras) = (std::mem::take(&mut self.pages), std::mem::take(&mut self.paras));
+        let mut page = |key: u64, s: &str| {
+            let e = pages.entry((key, side)).or_insert_with(|| Page::new(p, types, s, tw));
+            if e.w != tw || e.of != s.len() {
+                *e = Page::new(p, types, s, tw);
+            }
+            e.h
+        };
+        let mut last: Option<&Msg> = None;
+        for (i, m) in self.msgs.iter().enumerate() {
+            if !(if side { m.id == thread || m.thread == thread } else { m.thread == 0 }) {
+                continue;
+            }
+            if !side && last.is_none_or(|l| day(l.at) != day(m.at)) {
+                put(What::Day(m.at), 38.0, false);
+                last = None;
+            }
+            let head = last.is_none_or(|l| l.from != m.from || m.at - l.at > 300) || m.from != ME || !m.by.is_empty();
+            let mut h = if m.text.is_empty() { 0.0 } else { page(m.id, &m.text) } + if head { 34.0 } else { 6.0 } + self.pics_h(&m.pics, tw);
+            if !m.steps.is_empty() {
+                h += 26.0 + if self.open.contains(&m.id) { m.steps.iter().map(|s| step_h(p, s, tw)).sum::<f32>() + 4.0 } else { 0.0 };
+            }
+            if !side && self.msgs.iter().any(|r| r.thread == m.id) {
+                h += 34.0;
+            }
+            put(What::Msg(i), h + 6.0, head);
+            last = Some(m);
+        }
+        for (i, r) in self.runs.iter().enumerate().filter(|(_, r)| r.room == self.room && r.thread == thread && !r.ended) {
+            let mut h = 34.0 + 30.0 + r.steps.iter().rev().take(4).map(|s| step_h(p, &s.1, tw)).sum::<f32>();
+            if !r.text.trim().is_empty() {
+                h += page(live(r.id), &r.text) + 6.0;
+            }
+            h += self.pics_h(&r.pics, tw);
+            if let Some(a) = r.asks.first() {
+                let e = paras.entry(r.id);
+                let made = match e {
+                    std::collections::hash_map::Entry::Occupied(o) if o.get().0 == tw => o.into_mut(),
+                    e => {
+                        let Ok(l) = p.shared().para(&types.code, &a.detail, tw - 48.0, 0.0) else { continue };
+                        e.insert_entry((tw, l.rows > LINES, l)).into_mut()
+                    }
+                };
+                let shown = if made.1 && !r.wide { LINES } else { made.2.rows };
+                h += 14.0 + 40.0 + if a.why.is_empty() { 0.0 } else { 20.0 } + shown as f32 * 18.0 + 20.0 + if made.1 { 30.0 } else { 0.0 } + 54.0;
+            }
+            put(What::Live(i), h + 8.0, true);
+        }
+        for w in self.waits.iter().filter(|w| w.room == self.room && w.thread == thread) {
+            put(What::Wait(w.agent), 34.0, false);
+        }
+        (self.pages, self.paras) = (pages, paras);
+        self.rows[side as usize] = rows;
+        self.tall[side as usize] = if self.rows[side as usize].is_empty() { 160.0 } else { y + 10.0 };
+    }
+    /// O tamanho em que uma imagem aparece, sem abrir ela inteira.
+    fn pic_size(&self, name: &str, w: f32) -> (f32, f32) {
+        let (a, b) = *self.sizes.borrow_mut().entry(name.into()).or_insert_with(|| {
+            let mut h = [0u8; 24];
+            let p = store::pic(&self.dir, name);
+            let png = std::fs::File::open(&p).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut h)).is_ok() && h[1..4] == *b"PNG";
+            let n = |i: usize| u32::from_be_bytes([h[i], h[i + 1], h[i + 2], h[i + 3]]).clamp(1, 1 << 16) as f32;
+            if png { (n(16), n(20)) } else { Image::load(&p).map_or((0.0, 0.0), |i| (i.w as f32, i.h as f32)) }
+        });
+        if a * b == 0.0 {
+            return (w.min(280.0), 44.0);
+        }
+        let k = (PIC / a.max(b)).min(w / a).min(1.0);
+        ((a * k).max(24.0), (b * k).max(24.0))
+    }
+    fn pics_h(&self, v: &[String], w: f32) -> f32 {
+        v.iter().map(|n| self.pic_size(n, w).1 + 10.0).sum()
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn draw_pics(&self, p: &Painter, ui: &mut Ui<Act>, id: u64, v: &[String], x: f32, mut y: f32, w: f32, view: Option<Rect>) {
+        for (i, n) in v.iter().enumerate() {
+            let (a, b) = self.pic_size(n, w);
+            let r = rect(x, y + 6.0, a, b);
+            y += b + 10.0;
+            if !p.sees(r) {
+                continue;
+            }
+            let mut all = self.pics.borrow_mut();
+            if all.len() > 12 && !all.contains_key(n) {
+                // Só as que estão por perto ficam na memória.
+                all.clear();
+            }
+            let pic = all.entry(n.clone()).or_insert_with(|| {
+                let i = Image::load(&store::pic(&self.dir, n)).ok()?;
+                let (w, h) = ((a * p.scale).round() as u32, (b * p.scale).round() as u32);
+                Some(if w < i.w { i.resize(w.max(1), h.max(1)).ok()? } else { i }.bitmap())
+            });
+            match pic {
+                Some(m) => {
+                    p.image(m, r, 14.0, 1.0);
+                    p.stroke(r, 14.0, 1.0, ui.pal.line);
+                    if seen(view, r) {
+                        ui.round(r, 14.0, Act::Pic(id, i as u8));
+                    }
+                }
+                None => {
+                    p.fill(r, 12.0, ui.pal.track);
+                    p.icon('\u{EB9F}', rect(r.x + 10.0, r.y, 24.0, r.h), 14.0, ui.pal.dim);
+                    p.text(tr!("A imagem não está mais aqui"), rect(r.x + 42.0, r.y, r.w - 48.0, r.h), style(12.5, 500, ui.pal.dim, Align::Left));
+                }
+            }
+            self.spots.borrow_mut().push((view.is_some(), id, i as u8, r));
+        }
+    }
+    pub fn paint_feed(&self, p: &mut Painter, ui: &mut Ui<Act>, side: bool, (x, y): (f32, f32), view: Option<Rect>) {
+        let pal = ui.pal;
+        let w = view.map_or(ui.size.0, |v| v.w);
+        let (ix, tw) = self.inner(w, side);
+        self.spots.borrow_mut().retain(|s| s.0 != side);
+        if self.rows[side as usize].is_empty() {
+            let c = view.unwrap_or(rect(0.0, 0.0, w, 200.0));
+            p.icon('\u{E8BD}', rect(c.x, c.y + 60.0, c.w, 40.0), 30.0, pal.faint);
+            p.text(tr!("Diga o que precisa, e quem estiver aqui começa"), rect(c.x, c.y + 108.0, c.w, 24.0), style(14.0, 550, pal.dim, Align::Center));
+        }
+        for r in &self.rows[side as usize] {
+            let q = rect(x, y + r.y, w, r.h);
+            if !p.sees(q) {
+                continue;
+            }
+            match r.what {
+                What::More => ui.button(p, rect(q.cx() - 100.0, q.y + 4.0, 200.0, 32.0), tr!("Mostrar as mais antigas"), Tone::Plain, Act::Older),
+                What::Day(at) => {
+                    let s = date(at, store::now());
+                    let t = p.measure(&s, 11.5, 600) + 22.0;
+                    p.fill(rect(q.x + 18.0, q.cy(), q.w - 36.0, 1.0), 0.0, pal.line);
+                    p.fill(rect(q.cx() - t / 2.0, q.cy() - 11.0, t, 22.0), 11.0, pal.track);
+                    p.text(&s, rect(q.cx() - t / 2.0, q.cy() - 11.0, t, 22.0), style(11.5, 600, pal.dim, Align::Center));
+                }
+                What::Msg(i) => {
+                    if let Some(m) = self.msgs.get(i) {
+                        self.draw_msg(p, ui, m, r, q, (ix, tw), side, view);
+                    }
+                }
+                What::Live(i) => {
+                    if let Some(l) = self.runs.get(i) {
+                        self.draw_live(p, ui, l, q, (ix, tw), side, view);
+                    }
+                }
+                What::Wait(a) => {
+                    let n = self.name(a);
+                    face(p, rect(q.x + ix - 30.0, q.y + 7.0, 20.0, 20.0), &n, a);
+                    p.text(&tr!("{} está na fila", n), rect(q.x + ix, q.y, tw, q.h), style(12.5, 450, pal.dim, Align::Left));
+                }
+            }
+        }
+    }
+    fn draw_name(&self, p: &Painter, pal: &Palette, q: Rect, ix: f32, from: u32, right: &str) {
+        let n = self.name(from);
+        let s = ix - 30.0;
+        let c = rect(q.x + ix - s - 10.0, q.y + 8.0, s, s);
+        if from == ME {
+            p.fill(c, s * 0.34, pal.accent.alpha(0.24));
+            p.icon('\u{E77B}', c, s * 0.44, pal.accent);
+        } else {
+            face(p, c, &n, from);
+        }
+        let t = p.measure(&n, 13.5, 700);
+        p.text(&n, rect(q.x + ix, q.y + 7.0, t + 4.0, 20.0), style(13.5, 700, pal.text, Align::Left));
+        p.text(right, rect(q.x + ix + t + 10.0, q.y + 8.0, 260.0, 19.0), style(11.5, 450, pal.dim, Align::Left));
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn draw_msg(&self, p: &mut Painter, ui: &mut Ui<Act>, m: &Msg, r: &Row, q: Rect, (ix, tw): (f32, f32), side: bool, view: Option<Rect>) {
+        let pal = ui.pal;
+        let over = self.over == Some((side, m.id));
+        if over {
+            p.fill(rect(q.x + 6.0, q.y + 1.0, q.w - 14.0, q.h - 2.0), 12.0, pal.glow.alpha(pal.glow.a * 0.5));
+        }
+        let mut y = q.y + if r.head { 30.0 } else { 6.0 };
+        if r.head {
+            let s = if m.by.is_empty() { clock(m.at) } else { format!("{} · {}", clock(m.at), tr!("rotina “{}”", m.by)) };
+            self.draw_name(p, &pal, q, ix, m.from, &s);
+        }
+        if !m.steps.is_empty() {
+            let open = self.open.contains(&m.id);
+            let n = m.steps.len();
+            let mut s = if n == 1 { tr!("1 passo").to_string() } else { tr!("{} passos", n) };
+            if m.secs > 0 {
+                s += &format!(" · {}", time(m.secs));
+            }
+            let c = rect(q.x + ix - 6.0, y, p.measure(&s, 12.0, 550) + 32.0, 22.0);
+            p.icon(if open { '\u{E70D}' } else { '\u{E76C}' }, rect(c.x + 3.0, c.y, 16.0, c.h), 9.0, pal.dim);
+            p.text(&s, rect(c.x + 22.0, c.y, c.w - 24.0, c.h), style(12.0, 550, pal.dim, Align::Left));
+            if seen(view, c) {
+                ui.round(c, 8.0, Act::Steps(m.id));
+            }
+            y += 26.0;
+            if open {
+                for s in &m.steps {
+                    y += draw_step(p, &pal, s, q.x + ix, y, tw);
+                }
+                y += 4.0;
+            }
+        }
+        if let Some(g) = self.pages.get(&(m.id, side)).filter(|_| !m.text.is_empty()) {
+            if m.state == State::Failed {
+                p.fill(rect(q.x + ix - 12.0, y + 1.0, 3.0, g.h - 2.0), 1.5, pal.warn);
+            }
+            g.draw(p, &pal, q.x + ix, y, |r, c| if seen(view, r) { ui.round(r, 7.0, Act::Click(m.id, side, c)) });
+            y += g.h;
+        }
+        self.draw_pics(p, ui, m.id, &m.pics, q.x + ix, y, tw, view);
+        y += self.pics_h(&m.pics, tw);
+        let all = if side { 0 } else { self.msgs.iter().filter(|r| r.thread == m.id).count() };
+        if all > 0 {
+            let s = if all == 1 { tr!("1 resposta no tópico").to_string() } else { tr!("{} respostas no tópico", all) };
+            let c = rect(q.x + ix - 2.0, y + 5.0, p.measure(&s, 12.5, 600) + 44.0, 27.0);
+            p.fill(c, 9.0, pal.track);
+            p.icon('\u{E8BD}', rect(c.x + 8.0, c.y, 18.0, c.h), 12.0, pal.accent);
+            p.text(&s, rect(c.x + 32.0, c.y, c.w - 34.0, c.h), style(12.5, 600, pal.accent, Align::Left));
+            ui.round(c, 9.0, Act::Thread(m.id));
+        }
+        if m.state == State::Stopped {
+            p.text(tr!("parado por você"), rect(q.x + ix + 150.0, q.y + 8.0, 200.0, 19.0), style(11.5, 550, pal.warn, Align::Left));
+        }
+        if over {
+            let c = rect(q.right() - 44.0, q.y + 5.0, 28.0, 26.0);
+            if seen(view, c) {
+                ui.icon(p, c, '\u{E712}', false, tr!("Mais"), Act::MsgMenu(m.id));
+                if !side {
+                    ui.icon(p, rect(c.x - 30.0, c.y, 28.0, 26.0), '\u{E8BD}', false, tr!("Responder no tópico"), Act::Thread(m.id));
+                }
+            }
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn draw_live(&self, p: &mut Painter, ui: &mut Ui<Act>, l: &Run, q: Rect, (ix, tw): (f32, f32), side: bool, view: Option<Rect>) {
+        let pal = ui.pal;
+        self.draw_name(p, &pal, q, ix, l.agent, tr!("agora"));
+        let x = q.x + ix;
+        let mut y = q.y + 30.0;
+        let from = l.steps.len().saturating_sub(4);
+        for s in &l.steps[from..] {
+            y += draw_step(p, &pal, &s.1, x, y, tw);
+        }
+        if let Some(g) = self.pages.get(&(live(l.id), side)).filter(|_| !l.text.trim().is_empty()) {
+            y += 2.0;
+            g.draw(p, &pal, x, y, |r, c| if seen(view, r) { ui.round(r, 7.0, Act::Click(live(l.id), side, c)) });
+            y += g.h + 4.0;
+        }
+        self.draw_pics(p, ui, live(l.id), &l.pics, x, y, tw, view);
+        y += self.pics_h(&l.pics, tw);
+        if let (Some(a), Some((_, long, para))) = (l.asks.first(), self.paras.get(&l.id)) {
+            let cut = *long && !l.wide;
+            let shown = if cut { LINES as f32 * 18.0 } else { para.height };
+            let r = rect(x, y + 6.0, tw, 40.0 + if a.why.is_empty() { 0.0 } else { 20.0 } + shown + 20.0 + if *long { 30.0 } else { 0.0 } + 54.0);
+            p.fill(r, 15.0, pal.warn.alpha(0.09));
+            p.stroke(r, 15.0, 1.2, pal.warn.alpha(0.55));
+            p.icon(glyph(a.kind), rect(r.x + 14.0, r.y + 11.0, 20.0, 20.0), 14.0, pal.warn);
+            p.text(&format!("{} {}", self.name(l.agent), wants(a)), rect(r.x + 42.0, r.y + 10.0, r.w - 130.0, 22.0), style(13.5, 650, pal.text, Align::Left));
+            if l.asks.len() > 1 {
+                p.text(&tr!("e mais {}", l.asks.len() - 1), rect(r.right() - 90.0, r.y + 10.0, 76.0, 22.0), style(12.0, 500, pal.dim, Align::Right));
+            }
+            let mut cy = r.y + 36.0;
+            if !a.why.is_empty() {
+                p.text(&a.why, rect(r.x + 42.0, cy - 3.0, r.w - 56.0, 18.0), style(12.5, 450, pal.dim, Align::Left));
+                cy += 20.0;
+            }
+            let b = rect(r.x + 12.0, cy, r.w - 24.0, shown + 20.0);
+            p.fill(b, 10.0, pal.well);
+            p.clip(rect(b.x, b.y + 10.0, b.w, shown));
+            p.para(para, b.x + 12.0, b.y + 10.0, pal.text);
+            p.unclip();
+            cy = b.bottom() + 6.0;
+            if *long {
+                let s = if l.wide { tr!("Mostrar menos").to_string() } else { tr!("Há mais: ver as {} linhas", para.rows) };
+                let c = rect(b.x, cy, p.measure(&s, 12.5, 600) + 20.0, 24.0);
+                p.text(&s, c, style(12.5, 600, pal.accent, Align::Center));
+                if seen(view, c) {
+                    ui.round(c, 8.0, Act::Wide(l.id));
+                }
+                cy += 30.0;
+            }
+            // Quem aprova sem ter visto o fim não sabe o que aprovou.
+            let mut bx = r.x + 12.0;
+            let edit = habit(a).is_some();
+            let narrow = r.w < 400.0;
+            for (s, tone, say) in [(tr!("Permitir"), Tone::Accent, Say::Yes), (if narrow { tr!("Sempre aqui") } else { tr!("Permitir sempre aqui") }, Tone::Plain, Say::Always), (tr!("Negar"), Tone::Plain, Say::No)] {
+                if say == Say::Always && !edit {
+                    continue;
+                }
+                let c = rect(bx, cy + 4.0, p.measure(s, 13.0, 600) + 34.0, 34.0);
+                if seen(view, c) {
+                    ui.button(p, c, s, tone, Act::Answer(l.id, say));
+                }
+                bx += c.w + 8.0;
+            }
+            y = r.bottom();
+        }
+        y += 6.0;
+        let s = if l.asks.is_empty() { tr!("Trabalhando há {}", time(l.start.elapsed().as_secs() as u32)) } else { tr!("Esperando você").to_string() };
+        p.circle(x + 5.0, y + 11.0, 4.0, if l.asks.is_empty() { pal.good } else { pal.warn });
+        let t = p.measure(&s, 12.0, 500);
+        p.text(&s, rect(x + 16.0, y, t + 6.0, 22.0), style(12.0, 500, pal.dim, Align::Left));
+        let c = rect(x + t + 30.0, y, p.measure(tr!("Parar"), 12.0, 600) + 20.0, 22.0);
+        p.fill(c, 8.0, pal.track);
+        p.text(tr!("Parar"), c, style(12.0, 600, pal.text, Align::Center));
+        if seen(view, c) {
+            ui.round(c, 8.0, Act::Stop(l.id));
+        }
+    }
+
+    fn draw_empty(&mut self, p: &mut Painter, ui: &mut Ui<Act>, m: Rect) {
+        let pal = ui.pal;
+        let y = m.cy() - 130.0;
+        p.fill(rect(m.cx() - 32.0, y, 64.0, 64.0), 21.0, pal.accent.alpha(0.16));
+        p.icon('\u{E902}', rect(m.cx() - 32.0, y, 64.0, 64.0), 27.0, pal.accent);
+        p.text(tr!("Monte a sua equipe"), rect(m.x, y + 76.0, m.w, 28.0), style(20.0, 700, pal.text, Align::Center));
+        let s = tr!("Cada agente usa o Claude Code ou o Codex que já está neste computador, com a sua conta. As conversas ficam só aqui.");
+        p.text(s, rect(m.cx() - 220.0, y + 108.0, 440.0, 44.0), TextStyle { wrap: true, ..style(13.5, 450, pal.dim, Align::Center) });
+        ui.button(p, rect(m.cx() - 95.0, y + 168.0, 190.0, 40.0), tr!("Criar o primeiro agente"), Tone::Accent, Act::NewAgent);
+        if self.t3 {
+            ui.button(p, rect(m.cx() - 95.0, y + 216.0, 190.0, 36.0), tr!("Trazer do T3 Code"), Tone::Plain, Act::Bring);
+        }
+        if self.have == [false, false] {
+            p.text(tr!("Nenhum dos dois está instalado: instale um deles antes."), rect(m.x, y + 262.0, m.w, 20.0), style(12.5, 500, pal.warn, Align::Center));
+        }
+    }
+    fn label(p: &Painter, pal: &Palette, x: f32, y: f32, w: f32, s: &str) {
+        p.text(s, rect(x + 3.0, y, w, 17.0), style(12.0, 550, pal.dim, Align::Left));
+    }
+    fn draw_text(&mut self, p: &mut Painter, ui: &mut Ui<Act>, r: Rect, name: &str, hint: &str) {
+        let pal = ui.pal;
+        Self::label(p, &pal, r.x, r.y, r.w, name);
+        let r = rect(r.x, r.y + 20.0, r.w, r.h - 20.0);
+        let on = self.focus == TEXT;
+        p.fill(r, 11.0, pal.well);
+        p.stroke(r, 11.0, if on { 1.4 } else { 1.0 }, if on { pal.accent.alpha(0.85) } else { pal.line });
+        let t = r.inset(12.0, 10.0);
+        if self.fields[TEXT].is_empty() {
+            p.text(hint, rect(t.x, t.y, t.w, 60.0), TextStyle { wrap: true, ..style(13.0, 450, pal.faint, Align::Left) });
+        }
+        let caret = self.areas[TEXT].draw(p, &pal, t, &self.fields[TEXT], on);
+        if on {
+            ui.caret = caret;
+        }
+        ui.text(r, Act::Field(TEXT));
+    }
+    fn draw_agent(&mut self, p: &mut Painter, ui: &mut Ui<Act>, m: Rect) {
+        let pal = ui.pal;
+        let new = self.agent.id == 0;
+        p.text(if new { tr!("Novo agente") } else { tr!("Editar o agente") }, rect(m.x + 22.0, m.y + 16.0, 300.0, 28.0), style(19.0, 700, pal.text, Align::Left));
+        ui.icon(p, rect(m.right() - 50.0, m.y + 14.0, 34.0, 34.0), '\u{E711}', false, tr!("Fechar (Esc)"), Act::Cancel);
+        let gap = 26.0;
+        let w = (m.w - 44.0 - gap) / 2.0;
+        let (a, b) = (m.x + 22.0, m.x + 22.0 + w + gap);
+        let end = m.bottom() - 66.0;
+        let mut y = m.y + 62.0;
+        for (i, s, hint) in [(NAME, tr!("Nome"), tr!("Como você vai chamar com @")), (ROLE, tr!("O que ele faz"), tr!("Ex.: cuida do site"))] {
+            Self::label(p, &pal, a, y, w, s);
+            self.left[i] = ui.field(p, rect(a, y + 20.0, w, 38.0), '\0', hint, &self.fields[i], self.focus == i, Act::Field(i));
+            y += 70.0;
+        }
+        self.draw_text(p, ui, rect(a, y, w, end - y - 92.0), tr!("Instruções"), tr!("Como ele deve trabalhar, o que pode decidir e o que deve perguntar antes."));
+
+        let g = &self.agent;
+        let y = end - 78.0;
+        Self::label(p, &pal, a, y, w, tr!("Navegador próprio"));
+        ui.choice(p, rect(a, y + 20.0, w, 36.0), &[(tr!("Sem"), Act::Web(Web::Off)), (tr!("Perguntar"), Act::Web(Web::Ask)), (tr!("Usar sozinho"), Act::Web(Web::Free))], g.web as usize);
+        let s = match g.web {
+            Web::Off => tr!("Não abre páginas."),
+            _ if g.leave == Leave::Read => tr!("Só abre e lê páginas, como o resto."),
+            Web::Ask => tr!("Pergunta antes de clicar ou escrever."),
+            Web::Free => tr!("Clica sem perguntar. Bom para rotinas."),
+        };
+        p.text(s, rect(a + 3.0, y + 59.0, w, 18.0), style(11.5, 450, pal.dim, Align::Left));
+        let mut y = m.y + 62.0;
+        Self::label(p, &pal, b, y, w, tr!("Programa"));
+        let miss = |h: bool, s: &str| if h { s.to_string() } else { format!("{s} ({})", tr!("falta")) };
+        let (c, x) = (miss(self.have[0], "Claude Code"), miss(self.have[1], "Codex"));
+        ui.choice(p, rect(b, y + 20.0, w, 36.0), &[(&c, Act::Brain(Brain::Claude)), (&x, Act::Brain(Brain::Codex))], (g.brain == Brain::Codex) as usize);
+        y += 66.0;
+        Self::label(p, &pal, b, y, w, tr!("Modelo"));
+        if g.brain == Brain::Claude {
+            let v: Vec<(&str, Act)> = MODELS.iter().map(|(k, s)| (if k.is_empty() { tr!("Padrão") } else { *s }, Act::Model(k))).collect();
+            ui.choice(p, rect(b, y + 20.0, w, 36.0), &v, MODELS.iter().position(|x| x.0 == g.model).unwrap_or(0));
+        } else {
+            p.text(tr!("O que estiver escolhido no Codex"), rect(b + 3.0, y + 20.0, w, 36.0), style(13.0, 450, pal.text, Align::Left));
+        }
+        y += 66.0;
+        Self::label(p, &pal, b, y, w, tr!("Quanto ele pensa"));
+        let all = ["", "low", "medium", "high"];
+        ui.choice(p, rect(b, y + 20.0, w, 36.0), &[(tr!("Padrão"), Act::Effort("")), (tr!("Pouco"), Act::Effort("low")), (tr!("Médio"), Act::Effort("medium")), (tr!("Muito"), Act::Effort("high"))], all.iter().position(|x| *x == g.effort).unwrap_or(0));
+        y += 66.0;
+        Self::label(p, &pal, b, y, w, tr!("O que ele pode fazer"));
+        ui.choice(p, rect(b, y + 20.0, w, 36.0), &[(tr!("Só ler"), Act::Leave(Leave::Read)), (tr!("Perguntar"), Act::Leave(Leave::Ask)), (tr!("Editar"), Act::Leave(Leave::Edit))], g.leave as usize);
+        let s = match g.leave {
+            Leave::Read => tr!("Lê a pasta e conversa. Não muda nada."),
+            Leave::Ask => tr!("Pergunta antes de mudar ou rodar algo."),
+            Leave::Edit => tr!("Muda a pasta sozinho; o resto, pergunta."),
+        };
+        p.text(s, rect(b + 3.0, y + 59.0, w, 18.0), style(11.5, 450, pal.dim, Align::Left));
+        y += 86.0;
+        Self::label(p, &pal, b, y, w, tr!("Pasta em que trabalha"));
+        let f = rect(b, y + 20.0, w, 36.0);
+        p.fill(f, 11.0, pal.well);
+        p.stroke(f, 11.0, 1.0, pal.line);
+        p.icon('\u{E8B7}', rect(f.x + 9.0, f.y, 20.0, f.h), 13.0, pal.accent);
+        let s = if g.folder.is_empty() { tr!("Uma nova, só dele") } else { &g.folder };
+        p.text(s, rect(f.x + 36.0, f.y, f.w - 46.0, f.h), style(12.5, 500, if g.folder.is_empty() { pal.dim } else { pal.text }, Align::Left));
+        ui.hit(f, Act::Folder);
+        y += 66.0;
+        ui.switch(p, b, y + 4.0, g.full, Act::Full);
+        p.text(tr!("Usar as suas regras e conectores"), rect(b + 56.0, y - 2.0, w - 56.0, 19.0), style(13.0, 550, pal.text, Align::Left));
+        p.text(tr!("Sabe mais, mas gasta mais memória"), rect(b + 56.0, y + 17.0, w - 56.0, 17.0), style(11.5, 450, pal.dim, Align::Left));
+
+        self.draw_end(p, ui, m, new, if new { tr!("Criar agente") } else { tr!("Guardar") }, Act::DropAgent(self.agent.id));
+    }
+    fn draw_title(&self, p: &Painter, ui: &mut Ui<Act>, m: Rect, s: &str) {
+        p.text(s, rect(m.x + 22.0, m.y + 16.0, m.w - 90.0, 28.0), style(19.0, 700, ui.pal.text, Align::Left));
+        ui.icon(p, rect(m.right() - 50.0, m.y + 14.0, 34.0, 34.0), '\u{E711}', false, tr!("Fechar (Esc)"), Act::Cancel);
+    }
+    fn draw_routine(&mut self, p: &mut Painter, ui: &mut Ui<Act>, m: Rect) {
+        let pal = ui.pal;
+        let new = self.routine.id == 0;
+        self.draw_title(p, ui, m, if new { tr!("Nova rotina") } else { tr!("Editar a rotina") });
+        let gap = 26.0;
+        let w = (m.w - 44.0 - gap) / 2.0;
+        let (a, b) = (m.x + 22.0, m.x + 22.0 + w + gap);
+        let end = m.bottom() - 66.0;
+        let y = m.y + 62.0;
+        Self::label(p, &pal, a, y, w, tr!("Nome"));
+        self.left[NAME] = ui.field(p, rect(a, y + 20.0, w, 38.0), '\0', tr!("Ex.: resumo da manhã"), &self.fields[NAME], self.focus == NAME, Act::Field(NAME));
+        self.draw_text(p, ui, rect(a, y + 70.0, w, end - y - 70.0), tr!("O que fazer"), tr!("O pedido que será mandado na hora marcada. Num canal, use @ para escolher quem faz."));
+
+        let mut y = m.y + 62.0;
+        Self::label(p, &pal, b, y, w, tr!("Quando"));
+        ui.choice(p, rect(b, y + 20.0, w, 36.0), &[(tr!("Na hora marcada"), Act::Every(0)), (tr!("De tempos em tempos"), Act::Every(60))], (self.routine.every > 0) as usize);
+        y += 66.0;
+        if self.routine.every == 0 {
+            Self::label(p, &pal, b, y, w, tr!("Que horas"));
+            self.left[ROLE] = ui.field(p, rect(b, y + 20.0, 110.0, 38.0), '\0', "09:00", &self.fields[ROLE], self.focus == ROLE, Act::Field(ROLE));
+        } else {
+            Self::label(p, &pal, b, y, w, tr!("A cada"));
+            let all = [(15, "15 min"), (30, "30 min"), (60, "1 h"), (180, "3 h"), (360, "6 h"), (720, "12 h")];
+            let v: Vec<(&str, Act)> = all.iter().map(|x| (x.1, Act::Every(x.0))).collect();
+            ui.choice(p, rect(b, y + 20.0, w, 36.0), &v, all.iter().position(|x| x.0 == self.routine.every).unwrap_or(2));
+        }
+        y += 70.0;
+        Self::label(p, &pal, b, y, w, tr!("Dias"));
+        let names = [tr!("dom"), tr!("seg"), tr!("ter"), tr!("qua"), tr!("qui"), tr!("sex"), tr!("sáb")];
+        let step = w / 7.0;
+        for (i, n) in names.into_iter().enumerate() {
+            let c = rect(b + i as f32 * step, y + 20.0, step - 5.0, 34.0);
+            let on = self.routine.days >> i & 1 == 1;
+            p.fill(c, 10.0, if on { pal.accent } else { pal.track });
+            p.text(n, c, style(12.0, 600, if on { pal.on_accent } else { pal.dim }, Align::Center));
+            ui.round(c, 10.0, Act::Day(i as u8));
+        }
+        y += 66.0;
+        Self::label(p, &pal, b, y, w, tr!("Em que conversa"));
+        let v = rect(b, y + 20.0, w, end - y - 20.0 - 58.0);
+        self.slack[2] = (self.book.rooms.len() as f32 * 38.0 - v.h).max(0.0);
+        self.slide[2] = self.slide[2].clamp(0.0, self.slack[2]);
+        p.clip(v);
+        for (i, id) in self.shelf().into_iter().enumerate() {
+            let q = rect(v.x, v.y + i as f32 * 38.0 - self.slide[2], v.w, 35.0);
+            let Some(room) = self.book.room(id).filter(|_| q.bottom() > v.y && q.y < v.bottom()) else { continue };
+            let on = self.routine.room == id;
+            p.fill(q, 10.0, if on { pal.accent.alpha(0.16) } else { pal.well });
+            let c = rect(q.x + 7.0, q.y + 6.0, 23.0, 23.0);
+            if room.direct {
+                self.face_of(p, c, room.who.first().copied().unwrap_or(0));
+            } else {
+                p.text("#", c, style(14.0, 650, pal.dim, Align::Center));
+            }
+            p.text(&self.title(room), rect(q.x + 40.0, q.y, q.w - 76.0, q.h), style(13.0, 550, pal.text, Align::Left));
+            if on {
+                p.icon('\u{E73E}', rect(q.right() - 32.0, q.y, 24.0, q.h), 12.0, pal.accent);
+            }
+            if seen(Some(v), q) {
+                ui.round(q, 10.0, Act::Place(id));
+            }
+        }
+        p.unclip();
+        let y = end - 44.0;
+        ui.switch(p, b, y + 4.0, boot::on(Self::ABOUT.folder), Act::Boot);
+        p.text(tr!("Abrir escondido com o Windows"), rect(b + 56.0, y - 2.0, w - 56.0, 19.0), style(13.0, 550, pal.text, Align::Left));
+        p.text(tr!("As rotinas só rodam com o programa aberto"), rect(b + 56.0, y + 17.0, w - 56.0, 17.0), style(11.5, 450, pal.dim, Align::Left));
+        self.draw_end(p, ui, m, new, if new { tr!("Criar rotina") } else { tr!("Guardar") }, Act::DropRoutine(self.routine.id));
+    }
+    fn draw_bring(&mut self, p: &mut Painter, ui: &mut Ui<Act>, m: Rect) {
+        let pal = ui.pal;
+        self.draw_title(p, ui, m, tr!("Trazer do T3 Code"));
+        let (x, w) = (m.x + 22.0, m.w - 44.0);
+        p.text(tr!("A conversa continua daqui com a mesma memória. Nada muda no T3 Code."), rect(x, m.y + 44.0, w, 20.0), style(12.5, 450, pal.dim, Align::Left));
+        self.left[NAME] = ui.field(p, rect(x, m.y + 74.0, w, 38.0), '\u{E721}', tr!("Procurar por título ou projeto"), &self.fields[NAME], self.focus == NAME, Act::Field(NAME));
+        let v = rect(x, m.y + 124.0, w, m.h - 124.0 - 14.0);
+        let q = files::plain(&self.fields[NAME].string());
+        let all: Vec<usize> = (0..self.talks.len()).filter(|i| files::plain(&format!("{} {}", self.talks[*i].title, self.talks[*i].project)).contains(&q)).collect();
+        if all.is_empty() {
+            let s = if self.talks.is_empty() { tr!("Nenhuma conversa do Claude Code ou do Codex por lá") } else { tr!("Nada encontrado") };
+            p.text(s, rect(v.x, v.y + 40.0, v.w, 24.0), style(13.5, 500, pal.dim, Align::Center));
+        }
+        self.slack[2] = (all.len() as f32 * 54.0 - v.h).max(0.0);
+        self.slide[2] = self.slide[2].clamp(0.0, self.slack[2]);
+        p.clip(v);
+        for (n, i) in all.into_iter().enumerate() {
+            let q = rect(v.x, v.y + n as f32 * 54.0 - self.slide[2], v.w, 50.0);
+            if q.bottom() < v.y || q.y > v.bottom() {
+                continue;
+            }
+            let t = &self.talks[i];
+            let here = self.book.rooms.iter().any(|r| r.link == t.id);
+            p.fill(q, 12.0, pal.well);
+            face(p, rect(q.x + 10.0, q.y + 10.0, 30.0, 30.0), &t.project, hash(&t.project));
+            p.text(&t.title, rect(q.x + 52.0, q.y + 6.0, q.w - 200.0, 20.0), style(13.5, 600, pal.text, Align::Left));
+            p.text(&format!("{} · {}", t.project, brain_name(t.brain)), rect(q.x + 52.0, q.y + 26.0, q.w - 200.0, 17.0), style(11.5, 450, pal.dim, Align::Left));
+            let s = if here { tr!("já está aqui").to_string() } else { date(t.at, store::now()) };
+            p.text(&s, rect(q.right() - 142.0, q.y, 128.0, q.h), style(12.0, 500, if here { pal.accent } else { pal.dim }, Align::Right));
+            if seen(Some(v), q) {
+                ui.round(q, 12.0, Act::Talk(i));
+            }
+        }
+        p.unclip();
+    }
+    fn draw_end(&self, p: &Painter, ui: &mut Ui<Act>, m: Rect, new: bool, save: &str, drop: Act) {
+        let y = m.bottom() - 52.0;
+        ui.button(p, rect(m.right() - 22.0 - 140.0, y, 140.0, 38.0), save, Tone::Accent, Act::Save);
+        ui.button(p, rect(m.right() - 22.0 - 140.0 - 118.0, y, 110.0, 38.0), tr!("Cancelar"), Tone::Plain, Act::Cancel);
+        if !new {
+            ui.button(p, rect(m.x + 22.0, y, 110.0, 38.0), tr!("Apagar…"), Tone::Plain, drop);
+        }
+    }
+    fn draw_place(&mut self, p: &mut Painter, ui: &mut Ui<Act>, m: Rect) {
+        let pal = ui.pal;
+        let new = self.place.id == 0;
+        p.text(if new { tr!("Novo canal") } else { tr!("Editar o canal") }, rect(m.x + 22.0, m.y + 16.0, 300.0, 28.0), style(19.0, 700, pal.text, Align::Left));
+        ui.icon(p, rect(m.right() - 50.0, m.y + 14.0, 34.0, 34.0), '\u{E711}', false, tr!("Fechar (Esc)"), Act::Cancel);
+        let w = (m.w - 44.0).min(520.0);
+        let x = m.x + 22.0;
+        Self::label(p, &pal, x, m.y + 62.0, w, tr!("Nome do canal"));
+        self.left[NAME] = ui.field(p, rect(x, m.y + 82.0, w, 38.0), '\0', tr!("Ex.: site-da-padaria"), &self.fields[NAME], self.focus == NAME, Act::Field(NAME));
+        Self::label(p, &pal, x, m.y + 136.0, w, tr!("Quem participa"));
+        let v = rect(x, m.y + 158.0, w, m.bottom() - 66.0 - m.y - 158.0);
+        self.slack[2] = (self.book.agents.len() as f32 * 50.0 - v.h).max(0.0);
+        self.slide[2] = self.slide[2].clamp(0.0, self.slack[2]);
+        p.clip(v);
+        for (i, a) in self.book.agents.iter().enumerate() {
+            let q = rect(v.x, v.y + i as f32 * 50.0 - self.slide[2], v.w, 46.0);
+            if q.bottom() < v.y || q.y > v.bottom() {
+                continue;
+            }
+            let on = self.place.who.contains(&a.id);
+            p.fill(q, 12.0, if on { pal.accent.alpha(0.14) } else { pal.well });
+            face(p, rect(q.x + 9.0, q.y + 8.0, 30.0, 30.0), &a.name, a.id);
+            p.text(&a.name, rect(q.x + 50.0, q.y + 5.0, q.w - 100.0, 19.0), style(13.5, 600, pal.text, Align::Left));
+            p.text(if a.role.is_empty() { brain_name(a.brain) } else { &a.role }, rect(q.x + 50.0, q.y + 23.0, q.w - 100.0, 17.0), style(11.5, 450, pal.dim, Align::Left));
+            let c = rect(q.right() - 36.0, q.cy() - 11.0, 22.0, 22.0);
+            p.fill(c, 7.0, if on { pal.accent } else { pal.track });
+            if on {
+                p.icon('\u{E73E}', c, 12.0, pal.on_accent);
+            }
+            if seen(Some(v), q) {
+                ui.round(q, 12.0, Act::Member(a.id));
+            }
+        }
+        p.unclip();
+        self.draw_end(p, ui, m, new, if new { tr!("Criar canal") } else { tr!("Guardar") }, Act::DropRoom(self.place.id));
+    }
+}
+fn step_h(p: &Painter, s: &Step, w: f32) -> f32 {
+    if s.kind == Kind::Say { p.height(&s.text, 12.5, 450, w - 26.0).ceil() + 6.0 } else { 22.0 }
+}
+fn draw_step(p: &Painter, pal: &Palette, s: &Step, x: f32, y: f32, w: f32) -> f32 {
+    let h = step_h(p, s, w);
+    p.icon(if s.bad { '\u{E783}' } else { glyph(s.kind) }, rect(x, y, 18.0, 20.0), 11.5, if s.bad { pal.warn } else { pal.dim });
+    let t = if s.kind == Kind::Pic && s.text.is_empty() { tr!("Fazendo uma imagem") } else { &s.text };
+    p.text(t, rect(x + 26.0, y + 1.0, w - 26.0, h - 2.0), TextStyle { wrap: s.kind == Kind::Say, ..style(12.5, 450, pal.dim, Align::Left) });
+    h
+}
