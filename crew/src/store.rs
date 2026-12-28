@@ -65,6 +65,8 @@ pub struct Room {
     /// A conversa do T3 Code de que esta é a continuação, e a data da última mensagem que veio de lá.
     pub link: String,
     pub synced: String,
+    /// O espaço em que aparece; vazio é nenhum.
+    pub space: String,
 }
 /// Uma mensagem que se manda sozinha.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -75,15 +77,19 @@ pub struct Routine {
     pub text: String,
     /// Um bit por dia da semana, a partir do domingo.
     pub days: u8,
-    /// Minutos desde a meia-noite.
-    pub at: u16,
+    /// As horas em que roda, em minutos desde a meia-noite.
+    pub at: Vec<u16>,
     /// De tantos em tantos minutos; 0 é na hora marcada.
     pub every: u16,
     pub on: bool,
     /// Quando rodou, ou quando foi ligada.
     pub last: i64,
+    /// Sem nada de novo, não aparece na conversa.
+    pub quiet: bool,
+    /// Quando rodou e não havia nada de novo.
+    pub calm: i64,
 }
-/// A memória de um agente numa conversa: a sessão do programa dele e até onde já leu.
+/// O fio de um agente numa conversa: a sessão do programa dele e até onde já leu.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Lane {
     pub agent: u32,
@@ -98,6 +104,7 @@ pub struct Book {
     pub rooms: Vec<Room>,
     pub lanes: Vec<Lane>,
     pub routines: Vec<Routine>,
+    pub spaces: Vec<String>,
     pub next: u64,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -111,6 +118,8 @@ pub enum Kind {
     Web,
     /// Fez uma imagem.
     Pic,
+    /// Mexeu na própria memória.
+    Mind,
     Other,
 }
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -146,7 +155,7 @@ pub struct Msg {
 const BRAINS: [(Brain, &str); 2] = [(Brain::Claude, "claude"), (Brain::Codex, "codex")];
 const LEAVES: [(Leave, &str); 3] = [(Leave::Read, "ler"), (Leave::Ask, "perguntar"), (Leave::Edit, "editar")];
 const WEBS: [(Web, &str); 3] = [(Web::Ask, "perguntar"), (Web::Off, "nao"), (Web::Free, "sozinho")];
-const KINDS: [(Kind, &str); 7] = [(Kind::Say, "fala"), (Kind::Read, "leu"), (Kind::Edit, "mudou"), (Kind::Run, "rodou"), (Kind::Web, "web"), (Kind::Pic, "imagem"), (Kind::Other, "outro")];
+const KINDS: [(Kind, &str); 8] = [(Kind::Say, "fala"), (Kind::Read, "leu"), (Kind::Edit, "mudou"), (Kind::Run, "rodou"), (Kind::Web, "web"), (Kind::Pic, "imagem"), (Kind::Mind, "memoria"), (Kind::Other, "outro")];
 const STATES: [(State, &str); 3] = [(State::Good, ""), (State::Failed, "falhou"), (State::Stopped, "parou")];
 fn name<T: PartialEq + Copy>(all: &[(T, &'static str)], v: T) -> J {
     all.iter().find(|x| x.0 == v).map_or("", |x| x.1).into()
@@ -158,6 +167,14 @@ fn n(v: impl TryInto<u64>) -> J {
     J::Num(v.try_into().unwrap_or(0) as f64)
 }
 
+/// Até a 1.9 era uma hora só.
+fn hours(j: &J) -> Vec<u16> {
+    let v = j.list();
+    let mut v: Vec<u16> = if v.is_empty() { std::slice::from_ref(j) } else { v }.iter().map(|t| (t.num() as u16).min(1439)).collect();
+    v.sort();
+    v.dedup();
+    v
+}
 impl Agent {
     fn json(&self) -> J {
         J::map([
@@ -197,17 +214,17 @@ impl Book {
         let rooms = self.rooms.iter().map(|r| {
             J::map([
                 ("id", n(r.id)), ("nome", r.name.as_str().into()), ("quem", J::List(r.who.iter().map(|w| n(*w)).collect())), ("direta", r.direct.into()),
-                ("ultima", r.last.as_str().into()), ("quando", J::Num(r.at as f64)), ("novas", n(r.unread)), ("t3", r.link.as_str().into()), ("t3ate", r.synced.as_str().into()),
+                ("ultima", r.last.as_str().into()), ("quando", J::Num(r.at as f64)), ("novas", n(r.unread)), ("t3", r.link.as_str().into()), ("t3ate", r.synced.as_str().into()), ("espaco", r.space.as_str().into()),
             ])
         });
         let lanes = self.lanes.iter().map(|l| J::map([("agente", n(l.agent)), ("conversa", n(l.room)), ("topico", n(l.thread)), ("sessao", l.session.as_str().into()), ("leu", n(l.seen))]));
         let routines = self.routines.iter().map(|r| {
             J::map([
                 ("id", n(r.id)), ("nome", r.name.as_str().into()), ("conversa", n(r.room)), ("texto", r.text.as_str().into()), ("dias", n(r.days)),
-                ("hora", n(r.at)), ("cada", n(r.every)), ("ligada", r.on.into()), ("ultima", J::Num(r.last as f64)),
+                ("hora", J::List(r.at.iter().map(|t| n(*t)).collect())), ("cada", n(r.every)), ("ligada", r.on.into()), ("ultima", J::Num(r.last as f64)), ("calada", r.quiet.into()), ("semnada", J::Num(r.calm as f64)),
             ])
         });
-        J::map([("proximo", n(self.next)), ("agentes", J::List(self.agents.iter().map(Agent::json).collect())), ("conversas", J::List(rooms.collect())), ("sessoes", J::List(lanes.collect())), ("rotinas", J::List(routines.collect()))])
+        J::map([("proximo", n(self.next)), ("agentes", J::List(self.agents.iter().map(Agent::json).collect())), ("conversas", J::List(rooms.collect())), ("sessoes", J::List(lanes.collect())), ("rotinas", J::List(routines.collect())), ("espacos", J::List(self.spaces.iter().map(|s| s.as_str().into()).collect()))])
     }
     fn read(j: &J) -> Book {
         let u = |j: &J, k: &str| j.get(k).num() as u32;
@@ -215,9 +232,10 @@ impl Book {
         Book {
             next: j.get("proximo").num() as u64,
             agents: j.get("agentes").list().iter().map(Agent::read).collect(),
-            rooms: j.get("conversas").list().iter().map(|r| Room { id: u(r, "id"), name: s(r, "nome"), who: r.get("quem").list().iter().map(|w| w.num() as u32).collect(), direct: r.get("direta").yes(), last: s(r, "ultima"), at: r.get("quando").num() as i64, unread: u(r, "novas"), link: s(r, "t3"), synced: s(r, "t3ate") }).collect(),
+            rooms: j.get("conversas").list().iter().map(|r| Room { id: u(r, "id"), name: s(r, "nome"), who: r.get("quem").list().iter().map(|w| w.num() as u32).collect(), direct: r.get("direta").yes(), last: s(r, "ultima"), at: r.get("quando").num() as i64, unread: u(r, "novas"), link: s(r, "t3"), synced: s(r, "t3ate"), space: s(r, "espaco") }).collect(),
             lanes: j.get("sessoes").list().iter().map(|l| Lane { agent: u(l, "agente"), room: u(l, "conversa"), thread: l.get("topico").num() as u64, session: s(l, "sessao"), seen: l.get("leu").num() as u64 }).collect(),
-            routines: j.get("rotinas").list().iter().map(|r| Routine { id: u(r, "id"), name: s(r, "nome"), room: u(r, "conversa"), text: s(r, "texto"), days: u(r, "dias") as u8, at: (u(r, "hora") as u16).min(1439), every: u(r, "cada") as u16, on: r.get("ligada").yes(), last: r.get("ultima").num() as i64 }).collect(),
+            routines: j.get("rotinas").list().iter().map(|r| Routine { id: u(r, "id"), name: s(r, "nome"), room: u(r, "conversa"), text: s(r, "texto"), days: u(r, "dias") as u8, at: hours(r.get("hora")), every: u(r, "cada") as u16, on: r.get("ligada").yes(), last: r.get("ultima").num() as i64, quiet: r.get("calada").yes(), calm: r.get("semnada").num() as i64 }).collect(),
+            spaces: j.get("espacos").list().iter().map(|s| s.str().to_string()).filter(|s| !s.is_empty()).collect(),
         }
     }
     /// `None` quando o arquivo existe mas não dá para entender: não se grava por cima dele.
@@ -386,8 +404,10 @@ mod tests {
         assert_eq!(Book::load(&d), Some(Book::default()));
         let mut b = Book { next: 9, ..Book::default() };
         b.agents.push(Agent { id: 1, name: "Nina \"N\"".into(), text: "uma\nduas".into(), brain: Brain::Codex, leave: Leave::Edit, full: true, web: Web::Free, trust: vec!["mcp__loja__ver_pedidos".into()], ..Agent::default() });
-        b.rooms.push(Room { id: 2, name: "site".into(), who: vec![1], at: 1_800_000_000, unread: 3, link: "t".into(), synced: "2026".into(), ..Room::default() });
-        b.routines.push(Routine { id: 5, name: "manhã".into(), room: 2, text: "resuma".into(), days: 0b111110, at: 540, every: 0, on: true, last: 1_800_000_000 });
+        b.rooms.push(Room { id: 2, name: "site".into(), who: vec![1], at: 1_800_000_000, unread: 3, link: "t".into(), synced: "2026".into(), space: "Loja".into(), ..Room::default() });
+        b.routines.push(Routine { id: 5, name: "manhã".into(), room: 2, text: "resuma".into(), days: 0b111110, at: vec![540, 1080], every: 0, on: true, last: 1_800_000_000, quiet: true, calm: 9 });
+        b.spaces.push("Loja".into());
+        assert_eq!((hours(&J::Num(540.0)), hours(&J::List(vec![J::Num(9.0), J::Num(3.0), J::Num(9.0)]))), (vec![540], vec![3, 9]));
         b.lane(1, 2, 0).session = "abc".into();
         b.lane(1, 2, 0).seen = 7;
         assert!(b.save(&d));

@@ -5,6 +5,7 @@ mod draw;
 #[cfg(debug_assertions)]
 mod fake;
 mod json;
+mod mind;
 mod store;
 mod t3;
 mod team;
@@ -60,6 +61,10 @@ enum Look {
     Routine,
     /// As conversas do T3 Code.
     Bring,
+    /// O que um agente guardou.
+    Mind,
+    /// O nome de um espaço.
+    Space,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Say {
@@ -130,6 +135,22 @@ pub enum Act {
     Talk(usize),
     /// Abre a pasta de um agente no T3 Code.
     ToT3(u32),
+    Quiet,
+    Mind(u32),
+    DropNote(u64),
+    DropNoteNow(u64),
+    OpenSkill(usize),
+    DropSkill(usize),
+    DropSkillNow(usize),
+    Spaces,
+    /// `None` mostra tudo.
+    Space(Option<usize>),
+    /// Um espaço novo, já com esta conversa se não for 0.
+    NewSpace(u32),
+    RenameSpace,
+    DropSpace,
+    MoveMenu(u32),
+    Move(u32, Option<usize>),
 }
 struct Run {
     id: usize,
@@ -145,6 +166,8 @@ struct Run {
     pics: Vec<String>,
     asks: Vec<Ask>,
     start: Instant,
+    /// A mensagem da rotina calada que o chamou; 0 é nenhuma.
+    quiet: u64,
     ended: bool,
     stopped: bool,
     /// A sessão se perdeu, e ele vai recomeçar sem ela.
@@ -157,6 +180,7 @@ struct Wait {
     room: u32,
     thread: u64,
     hop: u8,
+    quiet: u64,
 }
 pub struct Crew {
     dir: PathBuf,
@@ -187,6 +211,14 @@ pub struct Crew {
     place: Room,
     routine: Routine,
     talks: Vec<t3::Talk>,
+    /// O espaço à vista; vazio mostra todos.
+    space: String,
+    /// O espaço a renomear (vazio é um novo), e a conversa que vai para ele.
+    naming: (String, u32),
+    /// De quem é a memória aberta, e ela.
+    mind: (u32, Vec<mind::Note>, Vec<mind::Skill>),
+    /// A altura de cada linha dela, para uma largura.
+    mind_h: (f32, Vec<f32>),
     /// O T3 Code está neste computador, e abrir algo nele avisa por aqui.
     t3: bool,
     opened: (Sender<bool>, Receiver<bool>),
@@ -288,7 +320,14 @@ impl Crew {
     fn load(&mut self) {
         (self.msgs, self.more) = store::tail(&self.dir, self.room, self.read);
     }
+    fn within(&self, r: &Room) -> bool {
+        self.space.is_empty() || r.space == self.space
+    }
     fn go(&mut self, d: &mut Desk<Self>, room: u32) {
+        // Uma conversa de outro espaço traz o espaço dela.
+        if let Some(s) = self.book.room(room).filter(|r| !self.within(r)).map(|r| r.space.clone()) {
+            self.space = s;
+        }
         let old = self.fields[SAY].string();
         self.drafts.insert(self.room, old);
         self.fields[SAY] = Field::new(&self.drafts.remove(&room).unwrap_or_default());
@@ -385,7 +424,8 @@ impl Crew {
         }
         let id = self.book.id();
         self.push(d, r.room, Msg { id, from: ME, at: r.last, text: r.text, by: r.name, ..Msg::default() });
-        self.queue(to.into_iter().map(|agent| Wait { agent, room: r.room, thread: 0, hop: 0 }));
+        let quiet = if r.quiet { id } else { 0 };
+        self.queue(to.into_iter().map(|agent| Wait { agent, room: r.room, thread: 0, hop: 0, quiet }));
         self.pump(d);
     }
     fn seen(&mut self, d: &Desk<Self>) {
@@ -427,13 +467,17 @@ impl Crew {
         self.fields[f] = Field::default();
         let (id, room) = (self.book.id(), self.room);
         self.push(d, room, Msg { id, from: ME, at: store::now(), text, thread, ..Msg::default() });
-        self.queue(to.into_iter().map(|agent| Wait { agent, room, thread, hop: 0 }));
+        self.queue(to.into_iter().map(|agent| Wait { agent, room, thread, hop: 0, quiet: 0 }));
         self.pump(d);
     }
     fn queue(&mut self, v: impl Iterator<Item = Wait>) {
         for w in v {
             match self.waits.iter_mut().find(|x| (x.agent, x.room, x.thread) == (w.agent, w.room, w.thread)) {
-                Some(x) => x.hop = x.hop.min(w.hop),
+                Some(x) => {
+                    x.hop = x.hop.min(w.hop);
+                    // Com uma pergunta da pessoa junto, há o que responder.
+                    x.quiet = if x.quiet == w.quiet { w.quiet } else { 0 };
+                }
                 None => self.waits.push(w),
             }
         }
@@ -464,16 +508,18 @@ impl Crew {
         if prompt.is_empty() {
             return;
         }
+        let prompt = if w.quiet > 0 { prompt + &team::hush() } else { prompt };
         self.count += 1;
         let id = self.count;
-        let mut run = Run { id, agent: w.agent, room: w.room, thread: w.thread, hop: w.hop, upto, line: None, text: String::new(), steps: vec![], pics: vec![], asks: vec![], start: Instant::now(), ended: false, stopped: false, again, wide: false };
+        let mut run = Run { id, agent: w.agent, room: w.room, thread: w.thread, hop: w.hop, quiet: w.quiet, upto, line: None, text: String::new(), steps: vec![], pics: vec![], asks: vec![], start: Instant::now(), ended: false, stopped: false, again, wide: false };
         let mut fail = None;
         if self.real {
             let _ = std::fs::create_dir_all(&agent.folder);
             let (tx, bell) = (self.tx.clone(), d.bell());
             let web = web::args(&self.profile(agent.id), agent.web, agent.leave == Leave::Read);
-            let system = team::system(&agent, &room, &self.team(&room));
-            match brain::start(brain::Job { agent, system, session: lane.session, prompt, web }, move |o| {
+            let system = team::system(&agent, &room, &self.team(&room)) + &mind::told(&mind::dir(&self.dir, agent.id));
+            let mind = mind::args(&self.dir, agent.id);
+            match brain::start(brain::Job { agent, system, session: lane.session, prompt, web, mind }, move |o| {
                 let _ = tx.send((id, o));
                 bell();
             }) {
@@ -561,7 +607,7 @@ impl Crew {
                         r.text = r.steps.remove(n).1.text;
                     }
                 }
-                let (hop, upto, secs) = (r.hop, r.upto, r.start.elapsed().as_secs() as u32);
+                let (hop, upto, secs, quiet) = (r.hop, r.upto, r.start.elapsed().as_secs() as u32, r.quiet);
                 let steps = std::mem::take(&mut r.steps).into_iter().map(|s| s.1).collect();
                 let pics = std::mem::take(&mut r.pics);
                 let mut text = std::mem::take(&mut r.text).trim().to_string();
@@ -574,6 +620,11 @@ impl Crew {
                     let l = self.book.lane(agent, room, thread);
                     l.seen = l.seen.max(upto);
                 }
+                if quiet > 0 && state == State::Good && pics.is_empty() && team::calm(&text) {
+                    self.hushed(d, room, quiet);
+                    self.status(d);
+                    return self.follow(d, was);
+                }
                 let mid = self.book.id();
                 let next: Vec<u32> = match self.book.room(room) {
                     Some(r) if !r.direct && state == State::Good && hop + 1 < team::HOPS => team::called(&text, &self.team(r), false).into_iter().filter(|a| *a != agent).collect(),
@@ -581,7 +632,7 @@ impl Crew {
                 };
                 let head = format!("{}: {}", self.name(agent), trim(if text.is_empty() && !pics.is_empty() { tr!("fez uma imagem") } else { &text }, 120));
                 self.push(d, room, Msg { id: mid, from: agent, at: store::now(), text, thread, steps, state, secs, pics, ..Msg::default() });
-                self.queue(next.into_iter().map(|agent| Wait { agent, room, thread, hop: hop + 1 }));
+                self.queue(next.into_iter().map(|agent| Wait { agent, room, thread, hop: hop + 1, quiet: 0 }));
                 if state != State::Stopped {
                     self.notify(d, room, &head);
                 }
@@ -592,13 +643,32 @@ impl Crew {
                 self.paras.remove(&id);
                 self.pages.retain(|k, _| k.0 != draw::live(id));
                 if r.again && !r.stopped {
-                    self.begin(d, Wait { agent, room, thread, hop: r.hop }, true);
+                    self.begin(d, Wait { agent, room, thread, hop: r.hop, quiet: r.quiet }, true);
                 }
                 self.pump(d);
             }
         }
         self.status(d);
         self.follow(d, was);
+    }
+    /// Uma rotina calada não achou nada: o pedido dela sai da conversa, se ninguém falou depois.
+    fn hushed(&mut self, d: &mut Desk<Self>, room: u32, id: u64) {
+        let v = store::tail(&self.dir, room, TAIL).0;
+        let Some(by) = v.iter().find(|m| m.id == id).map(|m| m.by.clone()) else { return };
+        for r in self.book.routines.iter_mut().filter(|r| r.room == room && r.name == by) {
+            r.calm = store::now();
+        }
+        self.later(d);
+        if v.last().is_some_and(|m| m.id == id) && store::drop(&self.dir, room, id) {
+            if let Some(r) = self.book.room_mut(room) {
+                let m = v.iter().rev().nth(1);
+                r.last = m.map_or(String::new(), |m| trim(&m.text.replace(['*', '`', '#'], ""), 80));
+                r.at = m.map_or(r.at, |m| m.at);
+            }
+            if room == self.room {
+                self.msgs.retain(|m| m.id != id);
+            }
+        }
     }
     fn status(&mut self, d: &mut Desk<Self>) {
         let asks = self.runs.iter().filter(|r| !r.asks.is_empty()).count();
@@ -681,7 +751,7 @@ impl Crew {
         if me == 0 {
             a.id = self.book.id() as u32;
             let id = self.book.id() as u32;
-            self.book.rooms.push(Room { id, who: vec![a.id], direct: true, at: store::now(), ..Room::default() });
+            self.book.rooms.push(Room { id, who: vec![a.id], direct: true, at: store::now(), space: self.space.clone(), ..Room::default() });
             self.book.agents.push(a);
             self.save(d);
             return self.go(d, id);
@@ -710,6 +780,7 @@ impl Crew {
         if r.id == 0 {
             r.id = self.book.id() as u32;
             r.at = store::now();
+            r.space = self.space.clone();
             let id = r.id;
             self.book.rooms.push(r);
             self.save(d);
@@ -726,20 +797,20 @@ impl Crew {
     }
     fn schedule(&mut self, r: Routine) {
         self.fields[NAME] = Field::new(&r.name);
-        self.fields[ROLE] = Field::new(&format!("{:02}:{:02}", r.at / 60, r.at % 60));
+        self.fields[ROLE] = Field::new(&when::listed(&r.at));
         self.fields[TEXT] = Field::new(&r.text);
         self.areas[TEXT] = Area::default();
         (self.routine, self.look, self.focus, self.thread, self.slide[2]) = (r, Look::Routine, NAME, None, 0.0);
     }
     fn keep_routine(&mut self, d: &mut Desk<Self>) {
         let s = |i: usize| self.fields[i].string().trim().to_string();
-        let (name, text, at) = (s(NAME), s(TEXT), smooth_base::moment::clock(&s(ROLE)));
+        let (name, text, at) = (s(NAME), s(TEXT), when::hours(&s(ROLE)));
         let wrong = if name.is_empty() {
             Some((NAME, tr!("Dê um nome à rotina")))
         } else if text.is_empty() {
             Some((TEXT, tr!("Escreva o que o agente deve fazer")))
         } else if self.routine.every == 0 && at.is_none() {
-            Some((ROLE, tr!("Escreva a hora assim: 09:00")))
+            Some((ROLE, tr!("Escreva a hora assim: 09:00, ou várias: 09:00, 18:00")))
         } else {
             None
         };
@@ -753,8 +824,10 @@ impl Crew {
         if !self.book.room(self.routine.room).is_some_and(|r| !r.who.is_empty()) {
             return d.say(tr!("Escolha em que conversa ela roda"));
         }
-        let at = at.map_or(self.routine.at, |t| t.wHour * 60 + t.wMinute);
-        let mut r = Routine { name, text, at, on: true, last: store::now(), ..self.routine.clone() };
+        let at = at.unwrap_or(self.routine.at.clone());
+        // Corrigir uma rotina desligada não a liga.
+        let on = self.routine.id == 0 || self.routine.on;
+        let mut r = Routine { name, text, at, on, last: store::now(), ..self.routine.clone() };
         if r.id == 0 {
             r.id = self.book.id() as u32;
             self.book.routines.push(r.clone());
@@ -764,9 +837,56 @@ impl Crew {
         (self.look, self.focus) = (Look::Chat, SAY);
         self.save(d);
         self.wind(d);
-        if let Some(t) = when::next(&r) {
+        if let Some(t) = when::next(&r).filter(|_| on) {
             d.say(tr!("Próxima vez: {}", format!("{}, {}", when::date(t, store::now()), when::clock(t))));
         }
+    }
+    /// Lê de novo a memória que está aberta.
+    fn remind(&mut self, id: u32) {
+        let p = mind::dir(&self.dir, id);
+        self.mind = (id, mind::notes(&p), mind::skills(&p));
+        self.mind_h.0 = 0.0;
+    }
+    fn skill(&self, i: usize) -> Option<PathBuf> {
+        mind::skill_file(&mind::dir(&self.dir, self.mind.0), &self.mind.2.get(i)?.name)
+    }
+    /// Os espaços como linhas de um menu.
+    fn spaces(&self, f: impl Fn(usize, &str) -> (bool, Act)) -> Vec<Row<Act>> {
+        self.book.spaces.iter().enumerate().map(|(i, s)| {
+            let (on, act) = f(i, s);
+            Row::Item(Item { icon: if on { '\u{E73E}' } else { ' ' }, text: s.clone().leak(), keys: "", on: true, red: false, act })
+        }).collect()
+    }
+    fn christen(&mut self, old: String, room: u32) {
+        self.fields[NAME] = Field::new(&old);
+        (self.naming, self.look, self.focus, self.thread) = ((old, room), Look::Space, NAME, None);
+    }
+    fn keep_space(&mut self, d: &mut Desk<Self>) {
+        let name = self.fields[NAME].string().trim().to_string();
+        let (old, room) = self.naming.clone();
+        if name.is_empty() {
+            return d.say(tr!("Dê um nome ao espaço"));
+        }
+        if self.book.spaces.iter().any(|s| *s != old && files::plain(s) == files::plain(&name)) {
+            return d.say(tr!("Já existe um espaço com esse nome"));
+        }
+        if old.is_empty() {
+            self.book.spaces.push(name.clone());
+        } else {
+            self.book.spaces.iter_mut().filter(|s| **s == old).for_each(|s| *s = name.clone());
+            self.book.rooms.iter_mut().filter(|r| r.space == old).for_each(|r| r.space = name.clone());
+        }
+        if let Some(r) = self.book.room_mut(room) {
+            r.space = name.clone();
+        }
+        (self.space, self.look, self.focus) = (name, Look::Chat, SAY);
+        if !self.here().is_some_and(|r| self.within(r)) {
+            if let Some(r) = self.shelf().first().copied() {
+                self.go(d, r);
+            }
+        }
+        self.save(d);
+        d.store();
     }
     fn drop_room(&mut self, id: u32) {
         self.halt(|_, r| r == id);
@@ -777,7 +897,7 @@ impl Crew {
         store::forget(&self.dir, id);
     }
     fn first(&mut self, d: &mut Desk<Self>) {
-        let id = self.book.rooms.first().map_or(0, |r| r.id);
+        let id = self.shelf().first().copied().or(self.book.rooms.first().map(|r| r.id)).unwrap_or(0);
         self.go(d, id);
     }
     /// A mensagem em cima da qual está o ponteiro.
@@ -804,7 +924,7 @@ impl Program for Crew {
         let mut s = Crew {
             broken: book.is_none(), book: book.unwrap_or_default(), dir, real, look: Look::Chat, room: 0, msgs: vec![], more: false, read: TAIL, thread: None, runs: vec![], waits: vec![], count: 0, always: HashSet::new(), tx, rx,
             fields: Default::default(), left: [0.0; FIELDS], areas: Default::default(), focus: SAY, held: false, drafts: HashMap::new(), agent: Agent::default(), place: Room::default(), pages: HashMap::new(), types: None, paras: HashMap::new(),
-            rows: Default::default(), tall: [0.0; 2], routine: Routine::default(), talks: vec![], t3: t3::here(), opened: channel(), pics: Default::default(), sizes: Default::default(), spots: Default::default(), open: HashSet::new(), slide: [0.0; 3], slack: [0.0; 3], say_h: [42.0; 2], high: 0.0, drawn: 0, over: None, active: true, called: None, tray: false, have: [Brain::Claude, Brain::Codex].map(|b| brain::exe(b).is_some()),
+            rows: Default::default(), tall: [0.0; 2], routine: Routine::default(), talks: vec![], space: d.saved("espaco").unwrap_or_default().to_string(), naming: Default::default(), mind: Default::default(), mind_h: Default::default(), t3: t3::here(), opened: channel(), pics: Default::default(), sizes: Default::default(), spots: Default::default(), open: HashSet::new(), slide: [0.0; 3], slack: [0.0; 3], say_h: [42.0; 2], high: 0.0, drawn: 0, over: None, active: true, called: None, tray: false, have: [Brain::Claude, Brain::Codex].map(|b| brain::exe(b).is_some()),
         };
         #[cfg(debug_assertions)]
         if !real {
@@ -813,10 +933,14 @@ impl Program for Crew {
                 s.book = fake::book();
                 s.t3 = true;
                 fake::pictures(&s.dir);
+                fake::mind(&s.dir);
                 fake::talk().iter().for_each(|m| _ = store::add(&s.dir, 10, m));
             }
         }
         let room = d.saved("conversa").and_then(|r| r.parse().ok()).filter(|r| s.book.room(*r).is_some());
+        if !s.book.spaces.contains(&s.space) {
+            s.space.clear();
+        }
         s.room = room.or(s.book.rooms.first().map(|r| r.id)).unwrap_or(0);
         s.load();
         d.jump(1e9);
@@ -839,7 +963,7 @@ impl Program for Crew {
         Ok(s)
     }
     fn keep(&self) -> Vec<(&'static str, String)> {
-        vec![("conversa", self.room.to_string())]
+        vec![("conversa", self.room.to_string()), ("espaco", self.space.clone())]
     }
     fn closing(&mut self, d: &mut Desk<Self>) -> bool {
         self.save(d);
@@ -909,12 +1033,14 @@ impl Program for Crew {
                         row('\u{E8B7}', tr!("Abrir a pasta dele"), true, false, Act::OpenFolder(who)),
                         row('\u{E774}', tr!("Abrir o navegador dele"), self.book.agent(who).is_some_and(|a| a.web != Web::Off), false, Act::Browser(who)),
                         row('\u{E8A7}', tr!("Abrir no T3 Code"), self.t3, false, Act::ToT3(who)),
+                        row('\u{E82D}', tr!("Ver a memória dele"), true, false, Act::Mind(who)),
+                        row('\u{E8DE}', tr!("Mover para outro espaço"), true, false, Act::MoveMenu(id)),
                         Row::Line,
                         row('\u{E74D}', tr!("Apagar esta conversa…"), !r.name.is_empty(), true, Act::DropRoom(id)),
                         row('\u{E74D}', tr!("Apagar o agente…"), true, true, Act::DropAgent(who)),
                     ]);
                 }
-                return d.menu(at, &[row('\u{E70F}', tr!("Editar o canal"), true, false, Act::EditRoom(id)), Row::Line, row('\u{E74D}', tr!("Apagar o canal…"), true, true, Act::DropRoom(id))]);
+                return d.menu(at, &[row('\u{E70F}', tr!("Editar o canal"), true, false, Act::EditRoom(id)), row('\u{E8DE}', tr!("Mover para outro espaço"), true, false, Act::MoveMenu(id)), Row::Line, row('\u{E74D}', tr!("Apagar o canal…"), true, true, Act::DropRoom(id))]);
             }
             Act::NewAgent => {
                 let brain = if self.have[0] || !self.have[1] { Brain::Claude } else { Brain::Codex };
@@ -934,10 +1060,11 @@ impl Program for Crew {
             Act::Save if self.look == Look::Agent => self.keep_agent(d),
             Act::Save if self.look == Look::Routine => self.keep_routine(d),
             Act::Save if self.look == Look::Room => self.keep_room(d),
+            Act::Save if self.look == Look::Space => self.keep_space(d),
             Act::Save => {}
             Act::Cancel => (self.look, self.focus) = (Look::Chat, SAY),
             Act::DropAgent(id) => {
-                let s = tr!("“{}” sai da equipe, e a conversa direta com ele é apagada. A pasta em que ele trabalha fica como está.", self.name(id));
+                let s = tr!("“{}” sai da equipe, e a conversa direta com ele e a memória dele são apagadas. A pasta em que ele trabalha fica como está.", self.name(id));
                 return d.ask(tr!("Apagar o agente?"), s, vec![Reply { text: tr!("Apagar"), tone: Tone::Red, act: Some(Act::DropAgentNow(id)) }, no()]);
             }
             Act::DropAgentNow(id) => {
@@ -947,9 +1074,10 @@ impl Program for Crew {
                 self.book.rooms.iter_mut().for_each(|r| r.who.retain(|a| *a != id));
                 self.book.lanes.retain(|l| l.agent != id);
                 self.book.agents.retain(|a| a.id != id);
-                // As contas em que ele entrou vão junto.
-                let p = self.profile(id);
-                std::thread::spawn(move || std::fs::remove_dir_all(p));
+                // As contas em que ele entrou e o que ele guardou vão junto.
+                for p in [self.profile(id), mind::dir(&self.dir, id)] {
+                    std::thread::spawn(move || std::fs::remove_dir_all(p));
+                }
                 self.save(d);
                 if self.here().is_none() || self.look != Look::Chat {
                     self.first(d);
@@ -1110,7 +1238,7 @@ impl Program for Crew {
             }
             Act::NewRoutine => {
                 let room = self.here().map_or(0, |r| r.id);
-                self.schedule(Routine { room, days: 0b0111110, at: 540, ..Routine::default() });
+                self.schedule(Routine { room, days: 0b0111110, at: vec![540], ..Routine::default() });
             }
             Act::EditRoutine(id) => {
                 if let Some(r) = self.book.routines.iter().find(|r| r.id == id).cloned() {
@@ -1181,6 +1309,83 @@ impl Program for Crew {
                     let _ = tx.send(t3::open(&f));
                     bell();
                 });
+            }
+            Act::Quiet => self.routine.quiet = !self.routine.quiet,
+            Act::Mind(id) => {
+                self.remind(id);
+                self.fields[NAME] = Field::default();
+                (self.look, self.focus, self.thread, self.slide[2]) = (Look::Mind, NAME, None, 0.0);
+            }
+            Act::DropNote(id) => {
+                let s = self.mind.1.iter().find(|n| n.id == id).map_or(String::new(), |n| trim(&n.text, 160));
+                return d.ask(tr!("Apagar esta nota?"), s, vec![Reply { text: tr!("Apagar"), tone: Tone::Red, act: Some(Act::DropNoteNow(id)) }, no()]);
+            }
+            Act::DropNoteNow(id) => {
+                if !mind::forget(&mind::dir(&self.dir, self.mind.0), id) {
+                    d.say(tr!("Não foi possível apagar"));
+                }
+                self.remind(self.mind.0);
+            }
+            Act::OpenSkill(i) => {
+                if let Some(p) = self.skill(i) {
+                    ops::open_in("", &p);
+                }
+            }
+            Act::DropSkill(i) => {
+                let s = self.mind.2.get(i).map_or(String::new(), |k| k.name.clone());
+                return d.ask(tr!("Apagar esta habilidade?"), s, vec![Reply { text: tr!("Apagar"), tone: Tone::Red, act: Some(Act::DropSkillNow(i)) }, no()]);
+            }
+            Act::DropSkillNow(i) => {
+                if !self.skill(i).is_some_and(|p| std::fs::remove_file(p).is_ok()) {
+                    d.say(tr!("Não foi possível apagar"));
+                }
+                self.remind(self.mind.0);
+            }
+            Act::Spaces => {
+                let here = !self.space.is_empty();
+                let mut v = vec![row(if here { ' ' } else { '\u{E73E}' }, tr!("Todos os espaços"), true, false, Act::Space(None))];
+                v.extend(self.spaces(|i, s| (s == self.space, Act::Space(Some(i)))));
+                v.extend([Row::Line, row('\u{E710}', tr!("Novo espaço…"), true, false, Act::NewSpace(0))]);
+                if here {
+                    v.extend([row('\u{E70F}', tr!("Renomear este espaço…"), true, false, Act::RenameSpace), row('\u{E74D}', tr!("Desfazer este espaço"), true, true, Act::DropSpace)]);
+                }
+                return d.menu(d.mouse.unwrap_or_default(), &v);
+            }
+            Act::Space(i) => {
+                self.space = i.and_then(|i| self.book.spaces.get(i).cloned()).unwrap_or_default();
+                self.slide[0] = 0.0;
+                if !self.here().is_some_and(|r| self.within(r)) || self.look != Look::Chat {
+                    if let Some(r) = self.shelf().first().copied() {
+                        self.go(d, r);
+                    }
+                }
+                d.store();
+            }
+            Act::NewSpace(room) => self.christen(String::new(), room),
+            Act::RenameSpace => self.christen(self.space.clone(), 0),
+            Act::DropSpace => {
+                // As conversas continuam, só que sem espaço.
+                let s = std::mem::take(&mut self.space);
+                self.book.spaces.retain(|x| *x != s);
+                self.book.rooms.iter_mut().filter(|r| r.space == s).for_each(|r| r.space.clear());
+                self.save(d);
+                d.say(tr!("Espaço desfeito. As conversas dele continuam aqui"));
+            }
+            Act::MoveMenu(id) => {
+                let now = self.book.room(id).map_or(String::new(), |r| r.space.clone());
+                let mut v = self.spaces(|i, s| (s == now, Act::Move(id, Some(i))));
+                if !now.is_empty() {
+                    v.push(row('\u{E711}', tr!("Tirar do espaço"), true, false, Act::Move(id, None)));
+                }
+                v.push(row('\u{E710}', tr!("Novo espaço…"), true, false, Act::NewSpace(id)));
+                return d.menu(d.mouse.unwrap_or_default(), &v);
+            }
+            Act::Move(id, i) => {
+                let s = i.and_then(|i| self.book.spaces.get(i).cloned()).unwrap_or_default();
+                if let Some(r) = self.book.room_mut(id) {
+                    r.space = s;
+                }
+                self.save(d);
             }
             Act::MsgMenu(id) => {
                 let Some(m) = self.msgs.iter().find(|m| m.id == id) else { return Ok(()) };
@@ -1295,7 +1500,7 @@ impl Program for Crew {
                 if let Some(i) = [SAY, REPLY, TEXT].into_iter().find(|i| self.areas[*i].room().contains(at.0, at.1) && self.areas[*i].slack().0 > 0.0) {
                     self.areas[i].wheel(n);
                 } else {
-                    let i = if at.0 < PAD + draw::SIDE { 0 } else if [Look::Room, Look::Routine, Look::Bring].contains(&self.look) { 2 } else { 1 };
+                    let i = if at.0 < PAD + draw::SIDE { 0 } else if [Look::Room, Look::Routine, Look::Bring, Look::Mind].contains(&self.look) { 2 } else { 1 };
                     self.slide[i] = (self.slide[i] - n as f32 / 120.0 * 66.0).clamp(0.0, self.slack[i]);
                 }
                 d.paint();
@@ -1331,7 +1536,7 @@ impl Crew {
         match self.look {
             Look::Chat => self.here().is_some() && (self.focus == SAY && !self.broken || self.focus == REPLY && self.thread.is_some()),
             Look::Agent => [NAME, ROLE, TEXT].contains(&self.focus),
-            Look::Room | Look::Bring => self.focus == NAME,
+            Look::Room | Look::Bring | Look::Mind | Look::Space => self.focus == NAME,
             Look::Routine => [NAME, ROLE, TEXT].contains(&self.focus),
         }
     }
@@ -1416,7 +1621,7 @@ impl Crew {
     /// Um pedido e uma resposta ao vivo inventados, para as fotos.
     #[cfg(debug_assertions)]
     fn demo(&mut self, d: &mut Desk<Self>) {
-        self.waits.push(Wait { agent: 1, room: 10, thread: 0, hop: 0 });
+        self.waits.push(Wait { agent: 1, room: 10, thread: 0, hop: 0, quiet: 0 });
         self.pump(d);
         let Some(id) = self.runs.first().map(|r| r.id) else { return };
         self.heard(d, id, Out::Text("Vou juntar os arquivos e mandar para o endereço de teste.".into()));
@@ -1443,7 +1648,7 @@ fn habit(a: &Ask) -> Option<String> {
 }
 
 fn main() {
-    if web::serve() {
+    if web::serve() || mind::serve() {
         return;
     }
     if win::hand_over(Crew::ABOUT.class, None) {

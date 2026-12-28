@@ -24,6 +24,8 @@ pub enum On {
     Room(u32),
     Routine(u32),
     Bring,
+    /// Que espaço está à vista.
+    Space,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum What {
@@ -64,6 +66,7 @@ fn glyph(k: Kind) -> char {
         Kind::Run => '\u{E756}',
         Kind::Web => '\u{E774}',
         Kind::Pic => '\u{EB9F}',
+        Kind::Mind => '\u{E82D}',
         Kind::Other => '\u{E90F}',
     }
 }
@@ -124,7 +127,7 @@ impl Crew {
     }
     /// As conversas na ordem em que aparecem: os canais, e depois as diretas.
     pub fn shelf(&self) -> Vec<u32> {
-        let (a, b): (Vec<&Room>, Vec<&Room>) = self.book.rooms.iter().partition(|r| !r.direct);
+        let (a, b): (Vec<&Room>, Vec<&Room>) = self.book.rooms.iter().filter(|r| self.within(r)).partition(|r| !r.direct);
         a.into_iter().chain(b).map(|r| r.id).collect()
     }
     /// Cada linha da esquerda, onde começa e a altura dela.
@@ -134,16 +137,19 @@ impl Crew {
             v.push((o, y, h));
             y += h + gap;
         };
+        if !self.book.spaces.is_empty() {
+            put(On::Space, 42.0, 0.0);
+        }
         for (i, direct) in [false, true].into_iter().enumerate() {
             put(On::Head(i as u8), 34.0, 0.0);
-            self.book.rooms.iter().filter(|r| r.direct == direct).for_each(|r| put(On::Room(r.id), ROW, 0.0));
+            self.book.rooms.iter().filter(|r| r.direct == direct && self.within(r)).for_each(|r| put(On::Room(r.id), ROW, 0.0));
             if direct && self.t3 {
                 put(On::Bring, 38.0, 0.0);
             }
         }
         if !self.book.rooms.is_empty() {
             put(On::Head(2), 34.0, 0.0);
-            self.book.routines.iter().for_each(|r| put(On::Routine(r.id), ROW, 0.0));
+            self.book.routines.iter().filter(|r| self.book.room(r.room).is_none_or(|r| self.within(r))).for_each(|r| put(On::Routine(r.id), ROW, 0.0));
         }
         v
     }
@@ -173,6 +179,14 @@ impl Crew {
         if self.look == Look::Routine {
             ui.card(p, m);
             return self.draw_routine(p, ui, m);
+        }
+        if self.look == Look::Mind {
+            ui.card(p, m);
+            return self.draw_mind(p, ui, m);
+        }
+        if self.look == Look::Space {
+            ui.card(p, m);
+            return self.draw_space(p, ui, m);
         }
         if self.look == Look::Bring {
             ui.card(p, m);
@@ -231,6 +245,21 @@ impl Crew {
                     }
                     continue;
                 }
+                On::Space => {
+                    p.fill(q, 11.0, pal.well);
+                    p.stroke(q, 11.0, 1.0, pal.line);
+                    let s = if self.space.is_empty() { tr!("Todos os espaços") } else { &self.space };
+                    p.text(s, rect(q.x + 12.0, q.y, q.w - 60.0, q.h), style(13.0, 650, pal.text, Align::Left));
+                    p.icon('\u{E70D}', rect(q.right() - 30.0, q.y, 20.0, q.h), 10.0, pal.dim);
+                    // Alguém chama de um espaço que não se vê.
+                    if self.book.rooms.iter().any(|r| !self.within(r) && (r.unread > 0 || self.runs.iter().any(|x| x.room == r.id && !x.asks.is_empty()))) {
+                        p.circle(q.right() - 40.0, q.cy(), 4.0, pal.accent);
+                    }
+                    if ok {
+                        ui.round(q, 11.0, Act::Spaces);
+                    }
+                    continue;
+                }
                 On::Bring => {
                     p.icon('\u{E8B5}', rect(q.x + 8.0, q.y, 30.0, q.h), 13.0, pal.dim);
                     p.text(tr!("Trazer do T3 Code"), rect(q.x + 46.0, q.y, q.w - 50.0, q.h), style(12.5, 550, pal.dim, Align::Left));
@@ -249,6 +278,7 @@ impl Crew {
                     p.icon('\u{E823}', c, 14.0, if t.on { pal.accent } else { pal.faint });
                     p.text(&t.name, rect(q.x + 46.0, q.y + 4.0, q.w - 54.0, 19.0), style(13.5, 550, if t.on { pal.text } else { pal.dim }, Align::Left));
                     let s = when::next(t).filter(|_| t.on).map_or(tr!("desligada").to_string(), |n| format!("{}, {}", date(n, store::now()), clock(n)));
+                    let s = if t.on && t.calm > 0 && t.calm >= t.last { format!("{s} · {}", tr!("sem novidade")) } else { s };
                     p.text(&s, rect(q.x + 46.0, q.y + 22.0, q.w - 54.0, 16.0), style(11.5, 450, pal.dim, Align::Left));
                     if ok {
                         ui.hit(q, Act::EditRoutine(id));
@@ -314,6 +344,8 @@ impl Crew {
             edit(ui, x, '\u{E70F}', tr!("Editar o agente"), Act::EditAgent(a.id));
             x -= 36.0;
             edit(ui, x, '\u{E8B7}', tr!("Abrir a pasta dele"), Act::OpenFolder(a.id));
+            x -= 36.0;
+            edit(ui, x, '\u{E82D}', tr!("Ver a memória dele"), Act::Mind(a.id));
             if self.t3 {
                 x -= 36.0;
                 edit(ui, x, '\u{E8A7}', tr!("Abrir no T3 Code"), Act::ToT3(a.id));
@@ -846,7 +878,7 @@ impl Crew {
         y += 66.0;
         if self.routine.every == 0 {
             Self::label(p, &pal, b, y, w, tr!("Que horas"));
-            self.left[ROLE] = ui.field(p, rect(b, y + 20.0, 110.0, 38.0), '\0', "09:00", &self.fields[ROLE], self.focus == ROLE, Act::Field(ROLE));
+            self.left[ROLE] = ui.field(p, rect(b, y + 20.0, w, 38.0), '\0', tr!("09:00, ou várias: 09:00, 18:00"), &self.fields[ROLE], self.focus == ROLE, Act::Field(ROLE));
         } else {
             Self::label(p, &pal, b, y, w, tr!("A cada"));
             let all = [(15, "15 min"), (30, "30 min"), (60, "1 h"), (180, "3 h"), (360, "6 h"), (720, "12 h")];
@@ -866,8 +898,8 @@ impl Crew {
         }
         y += 66.0;
         Self::label(p, &pal, b, y, w, tr!("Em que conversa"));
-        let v = rect(b, y + 20.0, w, end - y - 20.0 - 58.0);
-        self.slack[2] = (self.book.rooms.len() as f32 * 38.0 - v.h).max(0.0);
+        let v = rect(b, y + 20.0, w, end - y - 20.0 - 104.0);
+        self.slack[2] = (self.shelf().len() as f32 * 38.0 - v.h).max(0.0);
         self.slide[2] = self.slide[2].clamp(0.0, self.slack[2]);
         p.clip(v);
         for (i, id) in self.shelf().into_iter().enumerate() {
@@ -890,6 +922,10 @@ impl Crew {
             }
         }
         p.unclip();
+        let y = end - 90.0;
+        ui.switch(p, b, y + 4.0, self.routine.quiet, Act::Quiet);
+        p.text(tr!("Só falar quando houver novidade"), rect(b + 56.0, y - 2.0, w - 56.0, 19.0), style(13.0, 550, pal.text, Align::Left));
+        p.text(tr!("Sem nada novo, ela não aparece na conversa"), rect(b + 56.0, y + 17.0, w - 56.0, 17.0), style(11.5, 450, pal.dim, Align::Left));
         let y = end - 44.0;
         ui.switch(p, b, y + 4.0, boot::on(Self::ABOUT.folder), Act::Boot);
         p.text(tr!("Abrir escondido com o Windows"), rect(b + 56.0, y - 2.0, w - 56.0, 19.0), style(13.0, 550, pal.text, Align::Left));
@@ -930,6 +966,62 @@ impl Crew {
             }
         }
         p.unclip();
+    }
+    /// O que ele guardou: as notas e, depois, as habilidades.
+    fn draw_mind(&mut self, p: &mut Painter, ui: &mut Ui<Act>, m: Rect) {
+        let pal = ui.pal;
+        self.draw_title(p, ui, m, &tr!("Memória de {}", self.name(self.mind.0)));
+        let (x, w) = (m.x + 22.0, m.w - 44.0);
+        p.text(tr!("Vale em todas as conversas dele. Ele guarda sozinho, e você apaga o que quiser."), rect(x, m.y + 44.0, w, 20.0), style(12.5, 450, pal.dim, Align::Left));
+        self.left[NAME] = ui.field(p, rect(x, m.y + 74.0, w, 38.0), '\u{E721}', tr!("Procurar na memória"), &self.fields[NAME], self.focus == NAME, Act::Field(NAME));
+        let v = rect(x, m.y + 124.0, w, m.h - 124.0 - 14.0);
+        let (notes, skills) = (&self.mind.1, &self.mind.2);
+        let text = |i: usize| if i < notes.len() { &notes[i].text } else { &skills[i - notes.len()].when };
+        let tw = w - 74.0;
+        if self.mind_h.0 != tw {
+            self.mind_h = (tw, (0..notes.len() + skills.len()).map(|i| p.height(text(i), 13.0, 450, tw).ceil() + 42.0).collect());
+        }
+        let q = files::plain(&self.fields[NAME].string());
+        let name = |i: usize| if i < notes.len() { kind(&notes[i].kind) } else { &skills[i - notes.len()].name };
+        let all: Vec<usize> = (0..self.mind_h.1.len()).filter(|i| q.is_empty() || files::plain(&format!("{} {}", name(*i), text(*i))).contains(&q)).collect();
+        if all.is_empty() {
+            let s = if self.mind_h.1.is_empty() { tr!("Nada guardado ainda") } else { tr!("Nada encontrado") };
+            p.text(s, rect(v.x, v.y + 40.0, v.w, 24.0), style(13.5, 500, pal.dim, Align::Center));
+        }
+        self.slack[2] = (all.iter().map(|i| self.mind_h.1[*i] + 6.0).sum::<f32>() - v.h).max(0.0);
+        self.slide[2] = self.slide[2].clamp(0.0, self.slack[2]);
+        p.clip(v);
+        let mut y = v.y - self.slide[2];
+        for i in all {
+            let q = rect(v.x, y, v.w, self.mind_h.1[i]);
+            y = q.bottom() + 6.0;
+            if q.bottom() < v.y || q.y > v.bottom() {
+                continue;
+            }
+            p.fill(q, 12.0, pal.well);
+            let (skill, tip) = (i >= notes.len(), i.wrapping_sub(notes.len()));
+            let (head, more) = if skill { (tr!("habilidade · {}", skills[tip].name), String::new()) } else { (kind(&notes[i].kind).to_string(), if notes[i].sure { date(notes[i].at, store::now()) } else { format!("{} · {}", date(notes[i].at, store::now()), tr!("ele concluiu sozinho")) }) };
+            p.text(&head, rect(q.x + 14.0, q.y + 9.0, tw, 17.0), style(12.0, 650, pal.accent, Align::Left));
+            p.text(&more, rect(q.x + 14.0, q.y + 9.0, tw, 17.0), style(11.5, 450, pal.dim, Align::Right));
+            p.text(text(i), rect(q.x + 14.0, q.y + 29.0, tw, q.h - 40.0), TextStyle { wrap: true, ..style(13.0, 450, pal.text, Align::Left) });
+            let c = rect(q.right() - 42.0, q.y + 6.0, 32.0, 32.0);
+            if seen(Some(v), rect(q.x, q.y + 6.0, q.w, 32.0)) {
+                if skill {
+                    ui.round(q, 12.0, Act::OpenSkill(tip));
+                }
+                ui.icon(p, c, '\u{E74D}', false, tr!("Apagar"), if skill { Act::DropSkill(tip) } else { Act::DropNote(notes[i].id) });
+            }
+        }
+        p.unclip();
+    }
+    fn draw_space(&mut self, p: &mut Painter, ui: &mut Ui<Act>, m: Rect) {
+        let new = self.naming.0.is_empty();
+        self.draw_title(p, ui, m, if new { tr!("Novo espaço") } else { tr!("Renomear o espaço") });
+        let (x, w) = (m.x + 22.0, (m.w - 44.0).min(520.0));
+        Self::label(p, &ui.pal, x, m.y + 62.0, w, tr!("Nome do espaço"));
+        self.left[NAME] = ui.field(p, rect(x, m.y + 82.0, w, 38.0), '\0', tr!("Ex.: Trabalho"), &self.fields[NAME], self.focus == NAME, Act::Field(NAME));
+        p.text(tr!("Cada espaço mostra só os canais, os agentes e as rotinas dele."), rect(x + 3.0, m.y + 128.0, w, 20.0), style(12.5, 450, ui.pal.dim, Align::Left));
+        self.draw_end(p, ui, m, true, if new { tr!("Criar espaço") } else { tr!("Guardar") }, Act::Cancel);
     }
     fn draw_end(&self, p: &Painter, ui: &mut Ui<Act>, m: Rect, new: bool, save: &str, drop: Act) {
         let y = m.bottom() - 52.0;
@@ -974,6 +1066,17 @@ impl Crew {
         }
         p.unclip();
         self.draw_end(p, ui, m, new, if new { tr!("Criar canal") } else { tr!("Guardar") }, Act::DropRoom(self.place.id));
+    }
+}
+/// O tipo de uma nota, na língua da pessoa.
+fn kind(k: &str) -> &str {
+    match k {
+        "regra" => tr!("regra"),
+        "preferência" => tr!("preferência"),
+        "decisão" => tr!("decisão"),
+        "aprendizado" => tr!("aprendizado"),
+        "fato" => tr!("fato"),
+        _ => tr!("nota"),
     }
 }
 fn step_h(p: &Painter, s: &Step, w: f32) -> f32 {

@@ -110,7 +110,7 @@ struct Edge {
     /// Responder sim se a página perguntar "Tem certeza?".
     sure: bool,
 }
-type R<T> = Result<T, String>;
+pub type R<T> = Result<T, String>;
 fn pipe() -> Option<(HANDLE, HANDLE)> {
     let sa = SECURITY_ATTRIBUTES { nLength: size_of::<SECURITY_ATTRIBUTES>() as u32, bInheritHandle: true.into(), ..Default::default() };
     let (mut r, mut w) = Default::default();
@@ -435,7 +435,6 @@ const GONE: &str = "O navegador fechou.";
 const KEYS: [&str; 13] = ["Enter", "Tab", "Escape", "Backspace", "Delete", "PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
 
 fn tools(read: bool) -> J {
-    let kind = |t: &str, d: &str| J::map([("type", t.into()), ("description", d.into())]);
     let (site, num, name) = (("site", kind("string", "O site em que você está, como exemplo.com")), ("numero", kind("integer", "O número entre colchetes na última leitura")), ("nome", kind("string", "O nome entre aspas ao lado do número, igual ao da leitura")));
     let all: Vec<(&str, &str, Vec<(&str, J)>, usize)> = vec![
         ("abrir", "Abre um endereço no seu navegador e devolve a página em texto. Cada coisa em que dá para mexer vem com um número entre colchetes.", vec![("endereco", kind("string", "Um endereço http ou https"))], 1),
@@ -449,11 +448,7 @@ fn tools(read: bool) -> J {
         ("escolher", "Escolhe uma opção de uma lista.", vec![site.clone(), num, name, ("texto", kind("string", "A opção, igual à da leitura"))], 4),
         ("tecla", "Aperta uma tecla na página.", vec![site, ("tecla", J::map([("type", "string".into()), ("enum", J::List(KEYS.iter().map(|k| (*k).into()).collect()))]))], 2),
     ];
-    let v = all.into_iter().filter(|t| !read || LOOK.contains(&t.0)).map(|(n, d, props, must)| {
-        let need = J::List(props.iter().take(must).map(|p| p.0.into()).collect());
-        let props = J::Map(props.into_iter().map(|(k, j)| (k.to_string(), j)).collect());
-        J::map([("name", n.into()), ("description", d.into()), ("inputSchema", J::map([("type", "object".into()), ("properties", props), ("required", need)])), ("annotations", J::map([("readOnlyHint", LOOK.contains(&n).into())]))])
-    });
+    let v = all.into_iter().filter(|t| !read || LOOK.contains(&t.0)).map(|(n, d, props, must)| need(n, d, LOOK.contains(&n), props, must));
     J::List(v.collect())
 }
 struct Desk {
@@ -492,32 +487,56 @@ impl Desk {
         }
         r
     }
-    fn hear(&mut self, m: &J) -> Option<J> {
-        let id = m.get("id");
-        if matches!(id, J::Null) {
-            return None;
+}
+/// Como se descreve uma ferramenta: o que recebe, e quantos desses são obrigatórios.
+pub fn kind(t: &str, d: &str) -> J {
+    J::map([("type", t.into()), ("description", d.into())])
+}
+pub fn need(n: &str, d: &str, look: bool, props: Vec<(&str, J)>, must: usize) -> J {
+    let need = J::List(props.iter().take(must).map(|p| p.0.into()).collect());
+    let props = J::Map(props.into_iter().map(|(k, j)| (k.to_string(), j)).collect());
+    J::map([("name", n.into()), ("description", d.into()), ("inputSchema", J::map([("type", "object".into()), ("properties", props), ("required", need)])), ("annotations", J::map([("readOnlyHint", look.into())]))])
+}
+/// Uma mensagem do protocolo MCP e a resposta dela, se ela pede uma.
+fn hear(name: &str, tools: &impl Fn() -> J, run: &mut impl FnMut(&str, &J) -> R<J>, m: &J) -> Option<J> {
+    let id = m.get("id");
+    if matches!(id, J::Null) {
+        return None;
+    }
+    let p = m.get("params");
+    let r = match m.get("method").str() {
+        "initialize" => {
+            let v = p.get("protocolVersion").str();
+            J::map([("protocolVersion", if v.is_empty() { "2025-06-18" } else { v }.into()), ("capabilities", J::map([("tools", J::map([]))])), ("serverInfo", J::map([("name", name.into()), ("version", env!("CARGO_PKG_VERSION").into())]))])
         }
-        let p = m.get("params");
-        let r = match m.get("method").str() {
-            "initialize" => {
-                let v = p.get("protocolVersion").str();
-                J::map([("protocolVersion", if v.is_empty() { "2025-06-18" } else { v }.into()), ("capabilities", J::map([("tools", J::map([]))])), ("serverInfo", J::map([("name", NAME.into()), ("version", env!("CARGO_PKG_VERSION").into())]))])
+        "ping" => J::map([]),
+        "tools/list" => J::map([("tools", tools())]),
+        "tools/call" => {
+            let r = run(p.get("name").str(), p.get("arguments"));
+            let bad = r.is_err();
+            let c = match r {
+                Ok(J::Map(v)) => J::map([("type", "image".into()), ("mimeType", "image/jpeg".into()), ("data", v.into_iter().next().map_or(J::Null, |x| x.1))]),
+                Ok(j) => J::map([("type", "text".into()), ("text", j)]),
+                Err(e) => J::map([("type", "text".into()), ("text", e.into())]),
+            };
+            J::map([("content", J::List(vec![c])), ("isError", bad.into())])
+        }
+        _ => return Some(J::map([("jsonrpc", "2.0".into()), ("id", id.clone()), ("error", J::map([("code", (-32601.0).into()), ("message", "não existe".into())]))])),
+    };
+    Some(J::map([("jsonrpc", "2.0".into()), ("id", id.clone()), ("result", r)]))
+}
+/// Atende o agente até ele fechar a conversa.
+pub fn listen(name: &str, tools: impl Fn() -> J, mut run: impl FnMut(&str, &J) -> R<J>) {
+    let mut r = BufReader::new(std::io::stdin().lock().take(u64::MAX));
+    let mut b = vec![];
+    while matches!({ b.clear(); r.read_until(b'\n', &mut b) }, Ok(1..)) {
+        let Some(m) = J::read(String::from_utf8_lossy(&b).trim()) else { continue };
+        if let Some(j) = hear(name, &tools, &mut run, &m) {
+            let mut o = std::io::stdout().lock();
+            if o.write_all((j.write() + "\n").as_bytes()).and_then(|_| o.flush()).is_err() {
+                break;
             }
-            "ping" => J::map([]),
-            "tools/list" => J::map([("tools", tools(self.read))]),
-            "tools/call" => {
-                let r = self.run(p.get("name").str(), p.get("arguments"));
-                let bad = r.is_err();
-                let c = match r {
-                    Ok(J::Map(v)) => J::map([("type", "image".into()), ("mimeType", "image/jpeg".into()), ("data", v.into_iter().next().map_or(J::Null, |x| x.1))]),
-                    Ok(j) => J::map([("type", "text".into()), ("text", j)]),
-                    Err(e) => J::map([("type", "text".into()), ("text", e.into())]),
-                };
-                J::map([("content", J::List(vec![c])), ("isError", bad.into())])
-            }
-            _ => return Some(J::map([("jsonrpc", "2.0".into()), ("id", id.clone()), ("error", J::map([("code", (-32601.0).into()), ("message", "não existe".into())]))])),
-        };
-        Some(J::map([("jsonrpc", "2.0".into()), ("id", id.clone()), ("result", r)]))
+        }
     }
 }
 /// O programa como navegador de um agente. Devolve `false` quando não foi aberto para isso.
@@ -534,17 +553,7 @@ pub fn serve() -> bool {
         }
     }
     let mut d = Desk { browser: browser.into(), profile: profile.into(), read: mode != "usar", edge: None };
-    let mut r = BufReader::new(std::io::stdin().lock().take(u64::MAX));
-    let mut b = vec![];
-    while matches!({ b.clear(); r.read_until(b'\n', &mut b) }, Ok(1..)) {
-        let Some(m) = J::read(String::from_utf8_lossy(&b).trim()) else { continue };
-        if let Some(j) = d.hear(&m) {
-            let mut o = std::io::stdout().lock();
-            if o.write_all((j.write() + "\n").as_bytes()).and_then(|_| o.flush()).is_err() {
-                break;
-            }
-        }
-    }
+    listen(NAME, || tools(mode != "usar"), |n, a| d.run(n, a));
     if let Some(e) = d.edge.take() {
         e.close();
     }
@@ -576,6 +585,6 @@ mod tests {
         assert_eq!(tools(false).list().len(), LOOK.len() + TOUCH.len());
         let mut d = Desk { browser: PathBuf::new(), profile: PathBuf::new(), read: true, edge: None };
         assert!(d.run("clicar", &J::Null).is_err());
-        assert!(d.hear(&J::map([("method", "notifications/initialized".into())])).is_none());
+        assert!(hear(NAME, &|| tools(true), &mut |n, a| d.run(n, a), &J::map([("method", "notifications/initialized".into())])).is_none());
     }
 }

@@ -14,7 +14,12 @@ const LETTERS: usize = 24_000;
 /// Quem é chamado com `@nome`. O nome mais comprido ganha: `@Ana Paula` não chama a Ana.
 pub fn called(text: &str, team: &[&Agent], owner: bool) -> Vec<u32> {
     let text = plain(text);
-    let mut names: Vec<(String, u32)> = team.iter().map(|a| (plain(&a.name), a.id)).filter(|n| !n.0.is_empty()).collect();
+    let mut names: Vec<(String, u32)> = team.iter().flat_map(|a| {
+        // "Pão Doce" também atende por @pao-doce e @paodoce.
+        let n = plain(&a.name);
+        let w: Vec<String> = n.split_whitespace().map(|w| w.replace('-', "")).collect();
+        [w.join("-"), w.concat(), n].map(|n| (n, a.id))
+    }).filter(|n| !n.0.is_empty()).collect();
     names.sort_by_key(|n| std::cmp::Reverse(n.0.len()));
     let (mut out, mut before) = (vec![], ' ');
     let ends = |r: &str| !r.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_');
@@ -86,8 +91,17 @@ pub fn system(a: &Agent, room: &Room, team: &[&Agent]) -> String {
     if !a.text.trim().is_empty() {
         s += "\nSuas instruções:\n";
         s += a.text.trim();
+        s.push('\n');
     }
     s
+}
+/// O que uma rotina calada responde quando não há o que contar.
+const CALM: &str = "[sem novidade]";
+pub fn hush() -> String {
+    format!("\n\n(Esta é uma rotina que só fala quando há o que contar. Se não houver nada novo desde a última vez, e nada deu errado, responda só {CALM} e mais nada.)")
+}
+pub fn calm(text: &str) -> bool {
+    text.trim().trim_end_matches('.').eq_ignore_ascii_case(CALM)
 }
 /// A sessão guardada não existe mais do lado do programa.
 pub fn lost(e: &str) -> bool {
@@ -106,6 +120,11 @@ pub fn sorry(e: &str, claude: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn so_se_cala_sem_nada_a_dizer() {
+        assert!(calm(" [sem novidade]. ") && hush().contains(CALM));
+        assert!(!calm("[sem novidade] mas o site caiu") && !calm("") && !calm("sem novidade no fórum, mas veja isto"));
+    }
     fn agent(id: u32, name: &str) -> Agent {
         Agent { id, name: name.into(), role: "x".into(), ..Agent::default() }
     }
@@ -123,6 +142,10 @@ mod tests {
         assert_eq!(c("@todos: oi"), [1, 2, 3]);
         // Só a pessoa chama todo mundo de uma vez.
         assert!(called("@todos", &t, false).is_empty());
+        let two = [("Pão Doce", 7), ("E-mail Loja", 8), ("Pão", 9)].map(|(n, id)| Agent { id, name: n.into(), ..Agent::default() });
+        let two: Vec<&Agent> = two.iter().collect();
+        assert_eq!(called("@paodoce e @email-loja", &two, false), [7, 8]);
+        assert_eq!((called("@pão-doce", &two, false), called("@pao, veja", &two, false)), (vec![7], vec![9]));
         assert_eq!(c("@ana @ana"), [1]);
     }
     #[test]

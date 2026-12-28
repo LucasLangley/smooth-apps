@@ -38,7 +38,7 @@ Eles falam português e inglês, conforme a língua do Windows.
 | **Smooth Manage**: serviços, eventos, aparelhos, tarefas e mais | **Smooth Registry**: editor do Registro, com desfazer |
 | **Smooth Steps**: grava os passos de uma tarefa, com imagens | **Smooth Monitor**: o uso de cada peça, minuto a minuto |
 | **Smooth Night**: luz noturna, por horário ou com o sol | **Smooth Guard**: as proteções do Windows e a procura de vírus |
-| **Smooth Music**: o YouTube Music com a sua conta | **Smooth Crew**: equipe de agentes com o Claude Code e o Codex, com navegador e rotinas |
+| **Smooth Music**: o YouTube Music com a sua conta | **Smooth Crew**: equipe de agentes com o Claude Code e o Codex, com navegador, memória e rotinas |
 
 O **Smooth Look** (prévia com a barra de espaço), o **Smooth Rename** (renomear vários de uma vez) e o **Smooth Info** (Propriedades e Abrir com) trabalham dentro dos outros.
 

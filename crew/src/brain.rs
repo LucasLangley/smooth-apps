@@ -2,7 +2,7 @@
 //! responde e fecha. Parado, um agente não ocupa memória nenhuma.
 use crate::json::J;
 use crate::store::{Agent, Brain, Kind, Leave, Web};
-use crate::web;
+use crate::{mind, web};
 use smooth_base::tr;
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -26,6 +26,8 @@ pub struct Job {
     pub prompt: String,
     /// Como abrir o navegador dele, se ele tiver um.
     pub web: Option<Vec<String>>,
+    /// Como abrir a memória dele.
+    pub mind: Vec<String>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ask {
@@ -160,10 +162,19 @@ fn args(j: &Job) -> Vec<String> {
             if !a.full {
                 put(&["--setting-sources", "", "--strict-mcp-config"]);
             }
+            // O que é dele: a memória, sem perguntar, e o navegador, conforme o que a pessoa deixou.
+            let ours = |w: &[String]| J::map([("command", me().into()), ("args", J::List(w.iter().map(|s| s.as_str().into()).collect()))]);
+            let (mut own, mut free) = (vec![], vec![]);
+            if !j.mind.is_empty() {
+                own.push((mind::NAME.to_string(), ours(&j.mind)));
+                free.extend(mind::TOOLS.map(|t| format!("mcp__{}__{t}", mind::NAME)));
+            }
             if let Some(w) = &j.web {
-                let me = J::map([("command", me().into()), ("args", J::List(w.iter().map(|s| s.as_str().into()).collect()))]);
-                put(&["--mcp-config", &J::map([("mcpServers", J::map([(web::NAME, me)]))]).write()]);
-                put(&["--allowedTools", &web_free(a).iter().map(|t| format!("mcp__{}__{t}", web::NAME)).collect::<Vec<_>>().join(",")]);
+                own.push((web::NAME.into(), ours(w)));
+                free.extend(web_free(a).iter().map(|t| format!("mcp__{}__{t}", web::NAME)));
+            }
+            if !own.is_empty() {
+                put(&["--mcp-config", &J::map([("mcpServers", J::Map(own))]).write(), "--allowedTools", &free.join(",")]);
             }
             if !a.model.is_empty() {
                 put(&["--model", &a.model]);
@@ -184,9 +195,14 @@ fn args(j: &Job) -> Vec<String> {
                     put(&["-c", &format!("mcp_servers.{n}.enabled=false")]);
                 }
             }
+            // Um texto e uma lista em JSON se escrevem igual em TOML.
+            let me = J::from(me());
+            if !j.mind.is_empty() {
+                let w = J::List(j.mind.iter().map(|s| s.as_str().into()).collect());
+                let k = format!("mcp_servers.{}", mind::NAME);
+                put(&["-c", &format!("{k}.command={}", me.write()), "-c", &format!("{k}.args={}", w.write()), "-c", &format!("{k}.default_tools_approval_mode=\"approve\"")]);
+            }
             if let Some(w) = &j.web {
-                // Um texto e uma lista em JSON se escrevem igual em TOML.
-                let me = J::from(me());
                 let w = J::List(w.iter().map(|s| s.as_str().into()).collect());
                 let free = web_free(a);
                 let k = format!("mcp_servers.{}", web::NAME);
@@ -306,6 +322,9 @@ fn tool(name: &str, i: &J) -> (Kind, String) {
     if let Some(t) = name.strip_prefix("mcp__").and_then(|n| n.strip_prefix(web::NAME)).and_then(|n| n.strip_prefix("__")) {
         return (Kind::Web, browse(t, i));
     }
+    if let Some(t) = name.strip_prefix("mcp__").and_then(|n| n.strip_prefix(mind::NAME)).and_then(|n| n.strip_prefix("__")) {
+        return (Kind::Mind, recall(t, i));
+    }
     match name {
         "Read" => (Kind::Read, s("file_path")),
         "Glob" | "Grep" => (Kind::Read, s("pattern")),
@@ -335,6 +354,18 @@ fn browse(t: &str, i: &J) -> String {
         "escolher" => format!("{}\n\n{}", tr!("Escolher em \"{}\" · {}", what, on), s("texto")),
         "tecla" => tr!("Apertar {} · {}", s("tecla"), on),
         _ => format!("{t}\n\n{}", i.write()),
+    }
+}
+/// O que ele faz na própria memória.
+fn recall(t: &str, i: &J) -> String {
+    let s = |k: &str| i.get(k).str().replace('\n', " ");
+    match t {
+        "lembrar" => tr!("Guardar na memória: {}", s("texto")),
+        "procurar" => tr!("Procurar na memória: {}", s("texto")),
+        "esquecer" => tr!("Apagar uma nota da memória").into(),
+        "habilidade" => tr!("Ler a habilidade {}", s("nome")),
+        "guardar_habilidade" => tr!("Guardar a habilidade {}", s("nome")),
+        _ => t.into(),
     }
 }
 /// O nome da ferramenta, para "permitir sempre": no navegador, vale por site.
@@ -496,6 +527,7 @@ impl Ear {
                 Some((Kind::Edit, v.iter().map(|c| format!("{}\n\n{}", c.get("path").str(), c.get("diff").str().trim_end())).collect::<Vec<_>>().join("\n\n")))
             }
             "mcpToolCall" if i.get("server").str() == web::NAME => Some((Kind::Web, browse(i.get("tool").str(), i.get("arguments")))),
+            "mcpToolCall" if i.get("server").str() == mind::NAME => Some((Kind::Mind, recall(i.get("tool").str(), i.get("arguments")))),
             "mcpToolCall" => Some((Kind::Other, whole(format!("{} · {}", i.get("server").str(), i.get("tool").str()), i.get("arguments")))),
             "webSearch" => Some((Kind::Web, i.get("query").str().into())),
             "imageGeneration" => Some((Kind::Pic, i.get("revisedPrompt").str().into())),
@@ -579,7 +611,7 @@ impl Ear {
 /// Um pedido de permissão inventado, para as fotos.
 #[cfg(debug_assertions)]
 pub fn pretend(s: &str) -> Option<Ask> {
-    let job = Job { agent: Agent::default(), system: String::new(), session: String::new(), prompt: String::new(), web: None };
+    let job = Job { agent: Agent::default(), system: String::new(), session: String::new(), prompt: String::new(), web: None, mind: vec![] };
     Ear::new(job).hear(&J::read(s)?).0.into_iter().find_map(|o| if let Out::Ask(a) = o { Some(a) } else { None })
 }
 
@@ -587,7 +619,7 @@ pub fn pretend(s: &str) -> Option<Ask> {
 mod tests {
     use super::*;
     fn ear(b: Brain, leave: Leave, session: &str) -> Ear {
-        Ear::new(Job { agent: Agent { brain: b, leave, folder: "C:\\x".into(), ..Agent::default() }, system: "s".into(), session: session.into(), prompt: "oi".into(), web: None })
+        Ear::new(Job { agent: Agent { brain: b, leave, folder: "C:\\x".into(), ..Agent::default() }, system: "s".into(), session: session.into(), prompt: "oi".into(), web: None, mind: vec!["--memoria".into()] })
     }
     fn say(e: &mut Ear, s: &str) -> Vec<Out> {
         e.hear(&J::read(s).unwrap()).0
@@ -650,7 +682,7 @@ mod tests {
         assert!(k == Kind::Web && s == "Abrir a.com");
         // O Codex pede como um formulário, e a resposta tem de ser a de um formulário.
         let mut a = Agent { brain: Brain::Codex, ..Agent::default() };
-        let job = |a: &Agent| Job { agent: a.clone(), system: String::new(), session: String::new(), prompt: String::new(), web: Some(vec!["--navegador".into()]) };
+        let job = |a: &Agent| Job { agent: a.clone(), system: String::new(), session: String::new(), prompt: String::new(), web: Some(vec!["--navegador".into()]), mind: vec![] };
         let mut e = Ear::new(job(&a));
         let m = J::read(r#"{"id":7,"method":"mcpServer/elicitation/request","params":{"serverName":"navegador","_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"escrever","tool_params":{"site":"loja.com","nome":"Nome","texto":"Ana"}}}}"#).unwrap();
         let (v, _) = e.hear(&m);
@@ -712,6 +744,8 @@ mod tests {
         assert!(a(Brain::Claude, Leave::Edit).contains("--permission-mode acceptEdits"));
         assert!(a(Brain::Claude, Leave::Read).contains("--tools Read,Glob,Grep"));
         assert!(a(Brain::Claude, Leave::Ask).contains("--resume s1"));
+        // A memória é dele: não pede licença nos dois programas.
+        assert!(a(Brain::Claude, Leave::Ask).contains("--allowedTools mcp__memoria__lembrar,") && a(Brain::Codex, Leave::Ask).contains("mcp_servers.memoria.default_tools_approval_mode=\"approve\""));
         for l in [Leave::Read, Leave::Ask, Leave::Edit] {
             for b in [Brain::Claude, Brain::Codex] {
                 assert!(!a(b, l).to_lowercase().contains("bypass") && !a(b, l).contains("danger"));
@@ -730,7 +764,7 @@ mod tests {
             for (i, q) in ["Crie na pasta atual o arquivo ola.txt com a palavra oi. Depois responda só: pronto.", "Que palavra você escreveu no arquivo? Responda só com ela."].iter().enumerate() {
                 let (tx, rx) = std::sync::mpsc::channel();
                 let t = Instant::now();
-                let l = start(Job { agent: agent.clone(), system: "Responda em português, curto.".into(), session: session.clone(), prompt: q.to_string(), web: None }, move |o| drop(tx.send(o))).unwrap();
+                let l = start(Job { agent: agent.clone(), system: "Responda em português, curto.".into(), session: session.clone(), prompt: q.to_string(), web: None, mind: vec![] }, move |o| drop(tx.send(o))).unwrap();
                 let (mut text, mut asked) = (String::new(), 0);
                 loop {
                     match rx.recv_timeout(Duration::from_secs(90)).unwrap() {

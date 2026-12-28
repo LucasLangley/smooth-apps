@@ -3,17 +3,27 @@ use crate::store::*;
 
 pub fn book() -> Book {
     let a = |id, name: &str, role: &str, brain, model: &str, leave| Agent { id, name: name.into(), role: role.into(), brain, model: model.into(), leave, folder: "C:\\Projetos\\padaria".into(), text: "Prefira mudanças pequenas. Antes de mudar uma tela, diga em uma linha o que vai mudar.".into(), ..Agent::default() };
-    let r = |id, name: &str, who: &[u32], direct, last: &str, unread| Room { id, name: name.into(), who: who.to_vec(), direct, last: last.into(), at: now() - 60, unread, ..Room::default() };
+    let r = |id, name: &str, who: &[u32], direct, last: &str, unread| Room { id, name: name.into(), who: who.to_vec(), direct, last: last.into(), at: now() - 60, unread, space: if id == 11 || id == 15 { "Compras" } else { "Loja" }.into(), ..Room::default() };
     Book {
         next: 900,
         agents: vec![a(1, "Nina", "cuida do site", Brain::Claude, "opus", Leave::Ask), a(2, "Téo", "revisa o código", Brain::Codex, "", Leave::Read), a(3, "Lia", "escreve os textos", Brain::Claude, "sonnet", Leave::Edit), a(4, "Rui", "pesquisa preços", Brain::Claude, "haiku", Leave::Read)],
         rooms: vec![r(10, "site-da-padaria", &[1, 2, 3], false, "Nina: Troquei o carrinho…", 0), r(11, "lançamento", &[3, 4], false, "Lia: Três ideias de título", 2), r(12, "", &[1], true, "Pode deixar.", 0), r(13, "", &[2], true, "Li tudo, está certo.", 0), r(14, "", &[3], true, "", 0), r(15, "", &[4], true, "Separei cinco fornecedores.", 1)],
         lanes: vec![],
+        spaces: vec!["Loja".into(), "Compras".into()],
         routines: vec![
-            Routine { id: 20, name: "Bom dia, padaria".into(), room: 10, text: "@Nina veja se o site abriu bem durante a noite e conte em três linhas.".into(), days: 0b0111110, at: 540, every: 0, on: true, last: now() },
-            Routine { id: 21, name: "Preço da farinha".into(), room: 15, text: "Veja se o preço da farinha mudou.".into(), days: 127, at: 540, every: 360, on: false, last: now() },
+            Routine { id: 20, name: "Bom dia, padaria".into(), room: 10, text: "@Nina veja se o site abriu bem durante a noite e conte em três linhas.".into(), days: 0b0111110, at: vec![540, 1080], every: 0, on: true, last: now() - 60, quiet: true, calm: now() - 40 },
+            Routine { id: 21, name: "Preço da farinha".into(), room: 15, text: "Veja se o preço da farinha mudou.".into(), days: 127, at: vec![540], every: 360, on: false, last: now(), ..Routine::default() },
         ],
     }
+}
+/// O que a Nina aprendeu.
+pub fn mind(dir: &std::path::Path) {
+    let d = crate::mind::dir(dir, 1);
+    let _ = std::fs::create_dir_all(d.join("habilidades"));
+    let n = [("regra", "Nunca publicar o site na sexta depois das 17h.", true), ("preferência", "Textos curtos nos botões, com no máximo três palavras.", true), ("decisão", "O carrinho guarda os itens por sete dias, mesmo sem a pessoa entrar na conta.", true), ("aprendizado", "Depois de trocar uma foto do cardápio, a página inicial só mostra a nova quando a cópia guardada é apagada. O comando é npm run limpar.", false), ("fato", "O forno novo chega em 12 de janeiro, e a página de encomendas abre no mesmo dia.", false)];
+    let s: String = n.iter().enumerate().map(|(i, (k, t, c))| format!("{{\"id\":{},\"tipo\":\"{k}\",\"texto\":\"{t}\",\"quando\":{},\"certo\":{c}}}\n", i + 1, now() - 86_400 * i as i64)).collect();
+    let _ = std::fs::write(d.join("notas.jsonl"), s);
+    let _ = std::fs::write(d.join("habilidades").join("publicar-o-site.txt"), "Quando pedirem para colocar uma mudança no ar\n\n1. Rode os testes.\n2. Publique a versão de teste.\n");
 }
 pub fn talk() -> Vec<Msg> {
     let t = now();

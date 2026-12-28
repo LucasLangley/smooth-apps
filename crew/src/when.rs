@@ -43,7 +43,17 @@ pub fn next(r: &Routine) -> Option<i64> {
     }
     // Ao meio-dia, para a mudança de horário não trocar o dia.
     let noon = from_local(&SYSTEMTIME { wHour: 12, wMinute: 0, wSecond: 0, ..local(r.last) });
-    (0..=7).map(|d| from_local(&SYSTEMTIME { wHour: r.at / 60, wMinute: r.at % 60, wSecond: 0, ..local(noon + d * DAY) })).find(|t| *t > r.last && day(*t))
+    (0..=7).flat_map(|d| r.at.iter().map(move |at| from_local(&SYSTEMTIME { wHour: at / 60, wMinute: at % 60, wSecond: 0, ..local(noon + d * DAY) }))).find(|t| *t > r.last && day(*t))
+}
+/// "9:00, 18:30" em minutos, na ordem; `None` se alguma não é uma hora.
+pub fn hours(s: &str) -> Option<Vec<u16>> {
+    let mut v = s.split([',', ';', ' ']).filter(|x| !x.is_empty()).map(|x| smooth_base::moment::clock(x).map(|t| t.wHour * 60 + t.wMinute)).collect::<Option<Vec<u16>>>()?;
+    v.sort();
+    v.dedup();
+    (!v.is_empty()).then_some(v)
+}
+pub fn listed(v: &[u16]) -> String {
+    v.iter().map(|t| format!("{:02}:{:02}", t / 60, t % 60)).collect::<Vec<_>>().join(", ")
 }
 pub fn clock(at: i64) -> String {
     let t = local(at);
@@ -74,7 +84,7 @@ mod tests {
         // Uma quarta-feira, às 10h daqui.
         let wed = from_local(&SYSTEMTIME { wYear: 2026, wMonth: 12, wDay: 16, wHour: 10, ..Default::default() });
         assert_eq!((local(wed).wDayOfWeek, local(wed).wHour), (3, 10));
-        let r = |days, at, every| Routine { days, at, every, last: wed, ..Routine::default() };
+        let r = |days, at, every| Routine { days, at: vec![at], every, last: wed, ..Routine::default() };
         let go = |x: Routine| next(&x).map(|t| (local(t).wDay, local(t).wHour, local(t).wMinute));
         assert_eq!(go(r(127, 11 * 60 + 5, 0)), Some((16, 11, 5)), "ainda hoje");
         assert_eq!(go(r(127, 9 * 60, 0)), Some((17, 9, 0)), "já passou: amanhã");
@@ -83,6 +93,9 @@ mod tests {
         assert_eq!(go(r(127, 0, 90)), Some((16, 11, 30)));
         assert_eq!(go(r(0b1, 0, 60)), Some((20, 0, 0)), "de hora em hora, só no domingo");
         assert_eq!(go(r(0, 9 * 60, 0)), None);
+        assert_eq!(go(Routine { days: 127, at: vec![540, 780, 1260], last: wed, ..Routine::default() }), Some((16, 13, 0)), "a segunda hora do dia");
+        assert_eq!(hours("21:00; 9:00,13:00 9:00").map(|v| listed(&v)).as_deref(), Some("09:00, 13:00, 21:00"));
+        assert!(hours("9:00, meio-dia").is_none() && hours(" ").is_none());
         assert_eq!(iso("1970-01-02T00:00:05.250Z"), DAY + 5);
         assert_eq!(iso("nada"), 0);
     }
