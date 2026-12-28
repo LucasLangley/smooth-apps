@@ -83,14 +83,14 @@ dependencies = [
 
 [[package]]
 name = "smooth-ask"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "smooth-backup"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -104,7 +104,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-base"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-ask",
  "smooth-compose",
@@ -118,7 +118,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-bin"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -132,7 +132,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-board"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -146,7 +146,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-cal"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -160,7 +160,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-calc"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -174,7 +174,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-camera"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -188,7 +188,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-clean"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -202,7 +202,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-clip"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -217,7 +217,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-clock"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -231,7 +231,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-color"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -245,7 +245,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-compare"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -270,7 +270,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-crew"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -284,7 +284,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-desk"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -298,7 +298,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-dialog"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-ask",
  "windows",
@@ -307,7 +307,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-disk"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -321,7 +321,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-drives"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -335,7 +335,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-emoji"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -349,7 +349,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-files"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-ask",
  "smooth-base",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-find"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -379,7 +379,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-fonts"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -393,7 +393,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-games"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -407,7 +407,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-guard"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -419,7 +419,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-info"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -433,7 +433,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-keys"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -447,7 +447,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-lens"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -461,7 +461,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-look"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -476,7 +476,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-mail"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -490,7 +490,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-manage"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -504,7 +504,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-mixer"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -518,7 +518,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-monitor"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -536,7 +536,7 @@ version = "0.6.0"
 
 [[package]]
 name = "smooth-music"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -551,7 +551,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-net"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -565,7 +565,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-night"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -577,7 +577,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-notes"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -591,7 +591,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-paint"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -605,7 +605,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-pass"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -619,7 +619,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-pdf"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -634,7 +634,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-people"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -648,7 +648,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-photos"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -662,7 +662,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-play"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -676,7 +676,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-reg"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -690,7 +690,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-remap"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -704,7 +704,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-rename"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -718,7 +718,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-resize"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -732,7 +732,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-run"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -746,7 +746,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-saver"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -760,7 +760,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-scan"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -774,7 +774,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-send"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -788,7 +788,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-sets"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -809,7 +809,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-snip"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -823,7 +823,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-speak"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -837,7 +837,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-steps"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -851,7 +851,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-sticky"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -865,7 +865,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-store"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -879,7 +879,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-tasks"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -893,7 +893,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-term"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -907,7 +907,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-todo"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -921,7 +921,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-update"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -936,7 +936,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-voice"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -950,7 +950,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-weather"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -964,7 +964,7 @@ dependencies = [
 
 [[package]]
 name = "smooth-write"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",
@@ -979,14 +979,14 @@ dependencies = [
 
 [[package]]
 name = "smooth-zip"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "windows",
 ]
 
 [[package]]
 name = "smooth-zones"
-version = "1.8.1"
+version = "1.9.0"
 dependencies = [
  "smooth-base",
  "smooth-compose",

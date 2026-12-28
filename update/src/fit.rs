@@ -82,7 +82,7 @@ fn path(id: u32) -> Option<PathBuf> {
 }
 /// Os que trabalham no fundo: a pessoa espera que continuem depois.
 pub fn behind(open: &[(String, u32)]) -> Vec<String> {
-    let mut v: Vec<String> = open.iter().map(|o| o.0.clone()).filter(|n| ["Smooth Zones", "Smooth Desk", "Smooth Clock"].contains(&n.as_str())).collect();
+    let mut v: Vec<String> = open.iter().map(|o| o.0.clone()).filter(|n| ["Smooth Zones", "Smooth Desk", "Smooth Clock", "Smooth Crew"].contains(&n.as_str())).collect();
     v.sort();
     v.dedup();
     v
