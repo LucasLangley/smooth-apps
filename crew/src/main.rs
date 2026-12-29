@@ -51,7 +51,20 @@ struct Mark {
     from: Spot,
     to: Spot,
 }
+/// Uma conversa segurada na lista da esquerda.
+#[derive(Clone, Copy)]
+struct Lift {
+    room: u32,
+    /// Onde foi pega, onde o ponteiro está, e a que distância do alto da linha.
+    from: (f32, f32),
+    at: (f32, f32),
+    grab: f32,
+    moved: bool,
+    /// Desistiu com Esc: soltar não faz mais nada.
+    off: bool,
+}
 const TICK: usize = MINE;
+const HAUL: usize = MINE + 5;
 const TUG: usize = MINE + 3;
 const SAVE: usize = MINE + 1;
 const TIDY: usize = MINE + 40;
@@ -94,6 +107,8 @@ pub enum Act {
     Field(usize),
     Room(u32),
     RoomMenu(u32),
+    /// Fixa a conversa no alto da lista, ou solta.
+    Fix(u32),
     NewAgent,
     EditAgent(u32),
     Crown(u32),
@@ -293,6 +308,7 @@ pub struct Crew {
     /// Os trechos que cada uma cita, na ordem em que foram escolhidos: de quem é, e ele.
     quotes: HashMap<(u32, u64), Vec<(u32, String)>>,
     mark: Option<Mark>,
+    lift: Option<Lift>,
     /// Onde está o texto de cada balão à vista, no tópico ou fora dele.
     words: RefCell<Vec<(bool, u64, f32, f32)>>,
     /// O que se edita: um agente, ou um canal.
@@ -497,6 +513,52 @@ impl Crew {
         d.timer(TUG, 30);
         d.paint();
         Ok(())
+    }
+    /// Uma conversa segurada na lista: parada é um clique; andando, vai para onde for solta.
+    fn haul(&mut self, d: &mut Desk<Self>, room: u32, at: (f32, f32), end: bool) -> Result<()> {
+        let mut l = match self.lift.take().filter(|l| l.room == room) {
+            Some(l) => l,
+            None if end => return Ok(()),
+            None => {
+                let grab = self.row(room).map_or(0.0, |y| at.1 - y);
+                Lift { room, from: at, at, grab, moved: false, off: false }
+            }
+        };
+        l.at = at;
+        l.moved |= (at.1 - l.from.1).abs() > 5.0 || (at.0 - l.from.0).abs() > 12.0;
+        self.lift = Some(l);
+        if !end {
+            if l.moved {
+                self.nudge(d);
+            }
+            return Ok(());
+        }
+        d.stop(HAUL);
+        let v = self.siblings(room);
+        self.lift = None;
+        if l.off {
+            return Ok(());
+        }
+        if !l.moved {
+            return self.act(d, Act::Room(room));
+        }
+        if v != self.siblings(room) {
+            self.book.arrange(&v);
+            self.save(d);
+        }
+        Ok(())
+    }
+    /// Arrastando perto da borda, a lista anda junto.
+    fn nudge(&mut self, d: &mut Desk<Self>) {
+        let s = self.shelf_rect(d.size);
+        let by = self.lift.filter(|l| l.moved && !l.off).map_or(0.0, |l| (l.at.1 - s.bottom() + 34.0).max(0.0) - (s.y + 34.0 - l.at.1).max(0.0));
+        let to = (self.slide[0] + by.clamp(-60.0, 60.0) * 0.25).clamp(0.0, self.slack[0]);
+        if by == 0.0 || to == self.slide[0] {
+            return d.stop(HAUL);
+        }
+        self.slide[0] = to;
+        d.timer(HAUL, 30);
+        d.paint();
     }
     fn mention(&mut self, id: u32) {
         let (f, name) = (self.focus, self.name(id));
@@ -1438,7 +1500,8 @@ impl Crew {
         }
         let (id, who) = (r.id, r.who.clone());
         if let Some(x) = self.book.room_mut(id) {
-            *x = r;
+            // Pode ter sido fixada enquanto se editava.
+            *x = Room { fixed: x.fixed, ..r };
         }
         self.halt(|a, r| r == id && !who.contains(&a));
         self.look = Look::Chat;
@@ -1573,7 +1636,7 @@ impl Program for Crew {
         let book = Book::load(&dir);
         let mut s = Crew {
             broken: book.is_none(), book: book.unwrap_or_default(), dir, real, look: Look::Chat, room: 0, msgs: vec![], more: false, read: TAIL, thread: None, runs: vec![], waits: vec![], owed: vec![], holds: vec![], stage: None, knock: Default::default(), count: 0, always: HashSet::new(), tx, rx,
-            fields: Default::default(), left: [0.0; FIELDS], areas: Default::default(), focus: SAY, held: false, drafts: HashMap::new(), clips: HashMap::new(), quotes: HashMap::new(), mark: None, words: Default::default(), agent: Agent::default(), place: Room::default(), pages: HashMap::new(), types: None, paras: HashMap::new(),
+            fields: Default::default(), left: [0.0; FIELDS], areas: Default::default(), focus: SAY, held: false, drafts: HashMap::new(), clips: HashMap::new(), quotes: HashMap::new(), mark: None, lift: None, words: Default::default(), agent: Agent::default(), place: Room::default(), pages: HashMap::new(), types: None, paras: HashMap::new(),
             rows: Default::default(), tall: [0.0; 2], routine: Routine::default(), talks: vec![], space: d.saved("espaco").unwrap_or_default().to_string(), naming: Default::default(), mind: Default::default(), mind_h: Default::default(), t3: t3::here(), opened: channel(), pics: Default::default(), sizes: Default::default(), spots: Default::default(), open: HashSet::new(), spread: HashSet::new(), told: HashSet::new(), slide: [0.0; 3], slack: [0.0; 3], say_h: [42.0; 2], high: 0.0, drawn: 0, over: None, active: true, called: None, tray: false, have: [Brain::Claude, Brain::Codex].map(|b| brain::exe(b).is_some()),
         };
         #[cfg(debug_assertions)]
@@ -1677,6 +1740,9 @@ impl Program for Crew {
         self.paint_feed(p, ui, false, (0.0, 0.0), None);
     }
     fn drag(&mut self, d: &mut Desk<Self>, a: Act, at: (f32, f32), end: bool) -> Result<()> {
+        if let Act::Room(id) = a {
+            return self.haul(d, id, at, end);
+        }
         if let Act::Words(id, side) = a {
             if end && !self.held {
                 // Soltou o segundo clique: a palavra já está marcada.
@@ -1719,8 +1785,10 @@ impl Program for Crew {
                 let Some(r) = self.book.room(id) else { return Ok(()) };
                 let at = d.mouse.unwrap_or_default();
                 let who = r.who.first().copied().unwrap_or(0);
+                let pin = if r.fixed { row('\u{E77A}', tr!("Desafixar"), true, false, Act::Fix(id)) } else { row('\u{E718}', tr!("Fixar no topo"), true, false, Act::Fix(id)) };
                 if r.direct {
                     return d.menu(at, &[
+                        pin,
                         row('\u{E70F}', tr!("Editar o agente"), true, false, Act::EditAgent(who)),
                         row('\u{E8B7}', tr!("Abrir a pasta dele"), true, false, Act::OpenFolder(who)),
                         row('\u{E774}', tr!("Abrir o navegador dele"), self.book.agent(who).is_some_and(|a| a.web != Web::Off), false, Act::Browser(who)),
@@ -1733,7 +1801,13 @@ impl Program for Crew {
                         row('\u{E74D}', tr!("Apagar o agente…"), true, true, Act::DropAgent(who)),
                     ]);
                 }
-                return d.menu(at, &[row('\u{E70F}', tr!("Editar o canal"), true, false, Act::EditRoom(id)), row('\u{E8DE}', tr!("Mover para outro espaço"), true, false, Act::MoveMenu(id)), Row::Line, row('\u{E74D}', tr!("Apagar o canal…"), true, true, Act::DropRoom(id))]);
+                return d.menu(at, &[pin, row('\u{E70F}', tr!("Editar o canal"), true, false, Act::EditRoom(id)), row('\u{E8DE}', tr!("Mover para outro espaço"), true, false, Act::MoveMenu(id)), Row::Line, row('\u{E74D}', tr!("Apagar o canal…"), true, true, Act::DropRoom(id))]);
+            }
+            Act::Fix(id) => {
+                if let Some(r) = self.book.room_mut(id) {
+                    r.fixed = !r.fixed;
+                }
+                self.save(d);
             }
             Act::NewAgent => {
                 let brain = if self.have[0] || !self.have[1] { Brain::Claude } else { Brain::Codex };
@@ -2264,6 +2338,7 @@ impl Program for Crew {
             Ev::Timer(STAGE) | Ev::Size(..) | Ev::Covered => self.stand(d),
             Ev::Timer(SAVE) => self.save(d),
             Ev::Timer(TUG) => return self.tug(d),
+            Ev::Timer(HAUL) => self.nudge(d),
             Ev::Down(..) if self.mark.take().is_some() => d.paint(),
             Ev::Active(on) => {
                 self.active = on;
@@ -2321,6 +2396,7 @@ impl Program for Crew {
                 }
                 d.paint();
             }
+            Ev::Right(..) if self.lift.is_some() => {}
             Ev::Right(..) => {
                 if let Some((_, id)) = self.under(d) {
                     return self.act(d, Act::MsgMenu(id));
@@ -2371,6 +2447,7 @@ impl Crew {
         let long = [SAY, REPLY, TEXT].contains(&f);
         d.paint();
         match k {
+            VK_ESCAPE if self.lift.is_some() => self.lift = self.lift.map(|l| Lift { off: true, ..l }),
             VK_ESCAPE if self.mark.take().is_some() => {}
             VK_C if ctrl && self.mark.is_some() => return self.act(d, Act::CopyMark),
             VK_ESCAPE if self.look != Look::Chat => return self.act(d, Act::Cancel),

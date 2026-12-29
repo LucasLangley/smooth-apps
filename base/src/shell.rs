@@ -149,6 +149,10 @@ impl<A: Copy> Ui<A> {
     pub fn drag(&mut self, r: Rect, a: A) {
         self.push(r, a, Way::Still, true, "");
     }
+    /// Um botão que também se arrasta: `Program::drag` recebe tudo, até o clique parado.
+    pub fn pull(&mut self, r: Rect, radius: f32, a: A) {
+        self.push(r, a, Way::Glow(radius), true, "");
+    }
     /// Um botão qualquer que explica o que faz.
     pub fn push_tip(&mut self, r: Rect, a: A, tip: &'static str) {
         self.push(r, a, Way::Glow(10.0), false, tip);

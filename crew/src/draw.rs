@@ -216,8 +216,25 @@ impl Crew {
     }
     /// As conversas na ordem em que aparecem: os canais, e depois as diretas.
     pub fn shelf(&self) -> Vec<u32> {
-        let (a, b): (Vec<&Room>, Vec<&Room>) = self.book.rooms.iter().filter(|r| self.within(r)).partition(|r| !r.direct);
-        a.into_iter().chain(b).map(|r| r.id).collect()
+        [false, true].into_iter().flat_map(|direct| self.order(direct)).map(|r| r.id).collect()
+    }
+    /// Os canais ou as diretas à vista, com as fixadas antes.
+    fn order(&self, direct: bool) -> Vec<&Room> {
+        let mut v: Vec<&Room> = self.book.rooms.iter().filter(|r| r.direct == direct && self.within(r)).collect();
+        v.sort_by_key(|r| !r.fixed);
+        v
+    }
+    /// A parte da lista em que esta conversa está, na ordem em que aparece agora.
+    pub fn siblings(&self, room: u32) -> Vec<u32> {
+        let direct = self.book.room(room).is_some_and(|r| r.direct);
+        self.lines().into_iter().filter_map(|l| match l.0 {
+            On::Room(r) if self.book.room(r).is_some_and(|r| r.direct == direct) => Some(r),
+            _ => None,
+        }).collect()
+    }
+    /// Onde a linha desta conversa começa, na janela.
+    pub fn row(&self, room: u32) -> Option<f32> {
+        self.lines().iter().find(|l| l.0 == On::Room(room)).map(|l| BAR + 4.0 + l.1 - self.slide[0])
     }
     /// Cada linha da esquerda, onde começa e a altura dela.
     fn lines(&self) -> Vec<(On, f32, f32)> {
@@ -225,24 +242,41 @@ impl Crew {
         let mut put = |o, h: f32, gap: f32| {
             v.push((o, y, h));
             y += h + gap;
+            y
         };
         if !self.book.spaces.is_empty() {
             put(On::Space, 42.0, 0.0);
         }
         for (i, direct) in [false, true].into_iter().enumerate() {
-            put(On::Head(i as u8), 34.0, 0.0);
-            self.book.rooms.iter().filter(|r| r.direct == direct && self.within(r)).for_each(|r| put(On::Room(r.id), ROW, 0.0));
+            let y0 = put(On::Head(i as u8), 34.0, 0.0);
+            let mut all = self.order(direct);
+            if let Some((l, from)) = self.lift.filter(|l| l.moved && !l.off).and_then(|l| Some((l, all.iter().position(|r| r.id == l.room)?))) {
+                // A que se arrasta abre lugar onde vai cair: fixada entre as fixadas, e as outras depois.
+                let r = all.remove(from);
+                let pins = all.iter().filter(|r| r.fixed).count();
+                let top = self.lift_top(l) - (BAR + 4.0) + self.slide[0];
+                let to = ((top + ROW / 2.0 - y0) / ROW).max(0.0) as usize;
+                all.insert(if r.fixed { to.min(pins) } else { to.clamp(pins, all.len()) }, r);
+            }
+            for r in all {
+                put(On::Room(r.id), ROW, 0.0);
+            }
             if direct && self.t3 {
                 put(On::Bring, 38.0, 0.0);
             }
         }
         if !self.book.rooms.is_empty() {
             put(On::Head(2), 34.0, 0.0);
-            self.book.routines.iter().filter(|r| self.book.room(r.room).is_none_or(|r| self.within(r))).for_each(|r| put(On::Routine(r.id), ROW, 0.0));
+            self.book.routines.iter().filter(|r| self.book.room(r.room).is_none_or(|r| self.within(r))).for_each(|r| {
+                put(On::Routine(r.id), ROW, 0.0);
+            });
         }
         v
     }
-    fn shelf_rect(&self, (_, h): (f32, f32)) -> Rect {
+    fn lift_top(&self, l: Lift) -> f32 {
+        l.at.1 - l.grab
+    }
+    pub fn shelf_rect(&self, (_, h): (f32, f32)) -> Rect {
         rect(PAD, BAR + 4.0, SIDE, h - BAR - 4.0 - PAD)
     }
     pub fn shelf_at(&self, size: (f32, f32), (x, y): (f32, f32)) -> Option<On> {
@@ -320,6 +354,7 @@ impl Crew {
         let tall = v.last().map_or(0.0, |l| l.1 + l.2);
         self.slack[0] = (tall - s.h).max(0.0);
         self.slide[0] = self.slide[0].clamp(0.0, self.slack[0]);
+        let held = self.lift.filter(|l| l.moved && !l.off);
         p.clip(s);
         for (line, y, h) in v {
             let r = rect(s.x, s.y + y - self.slide[0], s.w, h);
@@ -328,7 +363,7 @@ impl Crew {
             }
             let ok = seen(Some(s), r);
             let q = rect(r.x, r.y + 1.0, r.w, h - 3.0);
-            let room = match line {
+            match line {
                 On::Head(i) => {
                     let i = i as usize;
                     p.text([tr!("Canais"), tr!("Agentes"), tr!("Rotinas")][i], rect(r.x + 10.0, r.y + 6.0, 150.0, 24.0), style(12.0, 650, pal.dim, Align::Left));
@@ -378,54 +413,73 @@ impl Crew {
                     }
                     continue;
                 }
-                On::Room(i) => match self.book.room(i) {
-                    Some(r) => r,
-                    None => continue,
-                },
-            };
-            let direct = room.direct;
-            let on = room.id == self.room && self.look == Look::Chat;
-            if on {
-                p.fill(q, 12.0, pal.raised);
-            }
-            let name = self.title(room);
-            let c = rect(q.x + 8.0, q.cy() - 15.0, 30.0, 30.0);
-            if direct {
-                self.face_of(p, c, room.who.first().copied().unwrap_or(0));
-            } else {
-                p.fill(c, 10.0, pal.track);
-                p.text("#", c, style(15.0, 650, if on { pal.accent } else { pal.dim }, Align::Center));
-            }
-            let run = self.runs.iter().find(|x| x.room == room.id && !x.ended);
-            let asks = self.runs.iter().any(|x| x.room == room.id && !x.asks.is_empty());
-            // À direita: quem pede algo vem antes de quem trabalha, e de quantas não se leu.
-            let end = if asks || room.unread > 0 { 30.0 } else if run.is_some() { 24.0 } else { 8.0 };
-            let w = q.w - 46.0 - end;
-            let role = room.who.first().and_then(|a| self.book.agent(*a)).filter(|_| direct).map_or("", |a| if room.name.is_empty() { a.role.as_str() } else { a.name.as_str() });
-            let calls = self.runs.iter().any(|x| x.room == room.id && !x.ended && x.hand.0 == web::Hand::Call);
-            let sub = if asks { tr!("pede a sua permissão") } else if calls { tr!("precisa de você no navegador") } else if run.is_some() { tr!("trabalhando…") } else if !role.is_empty() { role } else { room.last.as_str() };
-            let bold = if room.unread > 0 || on { 650 } else { 550 };
-            if sub.is_empty() {
-                p.text(&name, rect(q.x + 46.0, q.y, w, q.h), style(13.5, bold, pal.text, Align::Left));
-            } else {
-                p.text(&name, rect(q.x + 46.0, q.y + 4.0, w, 19.0), style(13.5, bold, pal.text, Align::Left));
-                p.text(sub, rect(q.x + 46.0, q.y + 22.0, w, 16.0), style(11.5, 450, if asks || calls { pal.warn } else { pal.dim }, Align::Left));
-            }
-            let b = rect(q.right() - 28.0, q.cy() - 9.0, 18.0, 18.0);
-            if asks {
-                p.circle(b.cx(), b.cy(), 9.0, pal.warn);
-                p.text("!", b, style(12.0, 800, pal.solid.alpha(1.0), Align::Center));
-            } else if room.unread > 0 {
-                p.fill(b, 9.0, pal.accent);
-                p.text(&room.unread.min(99).to_string(), b.inset(-6.0, 0.0), style(11.0, 700, pal.on_accent, Align::Center));
-            } else if run.is_some() {
-                p.circle(b.cx(), b.cy(), 4.0, pal.good);
-            }
-            if ok {
-                ui.hit(q, Act::Room(room.id));
+                On::Room(i) if held.is_some_and(|l| l.room == i) => p.fill(q, 12.0, pal.track.alpha(pal.track.a * 0.5)),
+                On::Room(i) => {
+                    if let Some(r) = self.book.room(i) {
+                        self.draw_room(p, ui, r, q, ok);
+                    }
+                }
             }
         }
+        // A que se arrasta vai com o ponteiro, por cima das outras.
+        if let Some((l, r)) = held.and_then(|l| Some((l, self.book.room(l.room)?))) {
+            let q = rect(s.x, self.lift_top(l).clamp(s.y, (s.bottom() - ROW).max(s.y)) + 1.0, s.w, ROW - 3.0);
+            p.fill(q, 12.0, pal.solid);
+            self.draw_room(p, ui, r, q, false);
+            p.stroke(q, 12.0, 1.2, pal.accent.alpha(0.7));
+        }
         p.unclip();
+    }
+    /// Uma conversa na lista; `ok` se dá para clicar nela.
+    fn draw_room(&self, p: &Painter, ui: &mut Ui<Act>, room: &Room, q: Rect, ok: bool) {
+        let pal = ui.pal;
+        let direct = room.direct;
+        let on = room.id == self.room && self.look == Look::Chat;
+        if on {
+            p.fill(q, 12.0, pal.raised);
+        }
+        let name = self.title(room);
+        let c = rect(q.x + 8.0, q.cy() - 15.0, 30.0, 30.0);
+        if direct {
+            self.face_of(p, c, room.who.first().copied().unwrap_or(0));
+        } else {
+            p.fill(c, 10.0, pal.track);
+            p.text("#", c, style(15.0, 650, if on { pal.accent } else { pal.dim }, Align::Center));
+        }
+        let run = self.runs.iter().find(|x| x.room == room.id && !x.ended);
+        let asks = self.runs.iter().any(|x| x.room == room.id && !x.asks.is_empty());
+        // À direita: quem pede algo vem antes de quem trabalha, e de quantas não se leu.
+        let end = if asks || room.unread > 0 { 30.0 } else if run.is_some() { 24.0 } else { 8.0 };
+        let end = if room.fixed {
+            p.icon('\u{E718}', rect(q.right() - end - 16.0, q.cy() - 9.0, 16.0, 18.0), 10.5, pal.dim);
+            end + 20.0
+        } else {
+            end
+        };
+        let w = q.w - 46.0 - end;
+        let role = room.who.first().and_then(|a| self.book.agent(*a)).filter(|_| direct).map_or("", |a| if room.name.is_empty() { a.role.as_str() } else { a.name.as_str() });
+        let calls = self.runs.iter().any(|x| x.room == room.id && !x.ended && x.hand.0 == web::Hand::Call);
+        let sub = if asks { tr!("pede a sua permissão") } else if calls { tr!("precisa de você no navegador") } else if run.is_some() { tr!("trabalhando…") } else if !role.is_empty() { role } else { room.last.as_str() };
+        let bold = if room.unread > 0 || on { 650 } else { 550 };
+        if sub.is_empty() {
+            p.text(&name, rect(q.x + 46.0, q.y, w, q.h), style(13.5, bold, pal.text, Align::Left));
+        } else {
+            p.text(&name, rect(q.x + 46.0, q.y + 4.0, w, 19.0), style(13.5, bold, pal.text, Align::Left));
+            p.text(sub, rect(q.x + 46.0, q.y + 22.0, w, 16.0), style(11.5, 450, if asks || calls { pal.warn } else { pal.dim }, Align::Left));
+        }
+        let b = rect(q.right() - 28.0, q.cy() - 9.0, 18.0, 18.0);
+        if asks {
+            p.circle(b.cx(), b.cy(), 9.0, pal.warn);
+            p.text("!", b, style(12.0, 800, pal.solid.alpha(1.0), Align::Center));
+        } else if room.unread > 0 {
+            p.fill(b, 9.0, pal.accent);
+            p.text(&room.unread.min(99).to_string(), b.inset(-6.0, 0.0), style(11.0, 700, pal.on_accent, Align::Center));
+        } else if run.is_some() {
+            p.circle(b.cx(), b.cy(), 4.0, pal.good);
+        }
+        if ok {
+            ui.pull(q, 10.0, Act::Room(room.id));
+        }
     }
     fn draw_head(&mut self, p: &mut Painter, ui: &mut Ui<Act>, m: Rect, room: &Room) {
         let pal = ui.pal;

@@ -79,6 +79,8 @@ pub struct Room {
     pub synced: String,
     /// O espaço em que aparece; vazio é nenhum.
     pub space: String,
+    /// Fica no alto da lista, antes das outras.
+    pub fixed: bool,
 }
 /// Uma mensagem que se manda sozinha.
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -236,11 +238,19 @@ impl Book {
         });
         &mut self.lanes[i]
     }
+    /// Põe estas conversas nesta ordem, nos lugares que já eram delas: as que não estão à vista não saem de onde estão.
+    pub fn arrange(&mut self, v: &[u32]) {
+        let spots: Vec<usize> = (0..self.rooms.len()).filter(|i| v.contains(&self.rooms[*i].id)).collect();
+        let new: Vec<Room> = v.iter().filter_map(|id| self.room(*id).cloned()).collect();
+        if new.len() == spots.len() {
+            spots.into_iter().zip(new).for_each(|(i, r)| self.rooms[i] = r);
+        }
+    }
     fn json(&self) -> J {
         let rooms = self.rooms.iter().map(|r| {
             J::map([
                 ("id", n(r.id)), ("nome", r.name.as_str().into()), ("quem", J::List(r.who.iter().map(|w| n(*w)).collect())), ("direta", r.direct.into()),
-                ("ultima", r.last.as_str().into()), ("quando", J::Num(r.at as f64)), ("novas", n(r.unread)), ("t3", r.link.as_str().into()), ("t3ate", r.synced.as_str().into()), ("espaco", r.space.as_str().into()),
+                ("ultima", r.last.as_str().into()), ("quando", J::Num(r.at as f64)), ("novas", n(r.unread)), ("t3", r.link.as_str().into()), ("t3ate", r.synced.as_str().into()), ("espaco", r.space.as_str().into()), ("fixa", r.fixed.into()),
             ])
         });
         let lanes = self.lanes.iter().map(|l| J::map([("agente", n(l.agent)), ("conversa", n(l.room)), ("topico", n(l.thread)), ("sessao", l.session.as_str().into()), ("leu", n(l.seen))]));
@@ -259,7 +269,7 @@ impl Book {
             next: j.get("proximo").num() as u64,
             led: j.get("teve_principal").yes(),
             agents: j.get("agentes").list().iter().map(Agent::read).collect(),
-            rooms: j.get("conversas").list().iter().map(|r| Room { id: u(r, "id"), name: s(r, "nome"), who: r.get("quem").list().iter().map(|w| w.num() as u32).collect(), direct: r.get("direta").yes(), last: s(r, "ultima"), at: r.get("quando").num() as i64, unread: u(r, "novas"), link: s(r, "t3"), synced: s(r, "t3ate"), space: s(r, "espaco") }).collect(),
+            rooms: j.get("conversas").list().iter().map(|r| Room { id: u(r, "id"), name: s(r, "nome"), who: r.get("quem").list().iter().map(|w| w.num() as u32).collect(), direct: r.get("direta").yes(), last: s(r, "ultima"), at: r.get("quando").num() as i64, unread: u(r, "novas"), link: s(r, "t3"), synced: s(r, "t3ate"), space: s(r, "espaco"), fixed: r.get("fixa").yes() }).collect(),
             lanes: j.get("sessoes").list().iter().map(|l| Lane { agent: u(l, "agente"), room: u(l, "conversa"), thread: l.get("topico").num() as u64, session: s(l, "sessao"), seen: l.get("leu").num() as u64 }).collect(),
             routines: j.get("rotinas").list().iter().map(|r| Routine { id: u(r, "id"), name: s(r, "nome"), room: u(r, "conversa"), text: s(r, "texto"), days: u(r, "dias") as u8, at: hours(r.get("hora")), every: u(r, "cada") as u16, on: r.get("ligada").yes(), last: r.get("ultima").num() as i64, quiet: r.get("calada").yes(), calm: r.get("semnada").num() as i64 }).collect(),
             spaces: j.get("espacos").list().iter().map(|s| s.str().to_string()).filter(|s| !s.is_empty()).collect(),
@@ -503,7 +513,7 @@ mod tests {
         assert_eq!(Book::load(&d), Some(Book::default()));
         let mut b = Book { next: 9, ..Book::default() };
         b.agents.push(Agent { id: 1, name: "Nina \"N\"".into(), text: "uma\nduas".into(), brain: Brain::Codex, leave: Leave::Edit, full: true, web: Web::Free, trust: vec!["mcp__loja__ver_pedidos".into()], ..Agent::default() });
-        b.rooms.push(Room { id: 2, name: "site".into(), who: vec![1], at: 1_800_000_000, unread: 3, link: "t".into(), synced: "2026".into(), space: "Loja".into(), ..Room::default() });
+        b.rooms.push(Room { id: 2, name: "site".into(), who: vec![1], at: 1_800_000_000, unread: 3, link: "t".into(), synced: "2026".into(), space: "Loja".into(), fixed: true, ..Room::default() });
         b.routines.push(Routine { id: 5, name: "manhã".into(), room: 2, text: "resuma".into(), days: 0b111110, at: vec![540, 1080], every: 0, on: true, last: 1_800_000_000, quiet: true, calm: 9 });
         b.spaces.push("Loja".into());
         assert_eq!((hours(&J::Num(540.0)), hours(&J::List(vec![J::Num(9.0), J::Num(3.0), J::Num(9.0)]))), (vec![540], vec![3, 9]));
@@ -520,6 +530,18 @@ mod tests {
         let m = Msg { id: 3, chats: vec![Chat { with: 2, room: 9, msg: 1, sent: "oi \"você\"\n1".into(), said: String::new() }, Chat { with: 4, room: 8, msg: 2, sent: "e aí".into(), said: "tudo".into() }], ..Msg::default() };
         assert_eq!(Msg::read(&m.json()), m);
         assert!(Msg::read(&Msg { id: 1, ..Msg::default() }.json()).chats.is_empty(), "as mensagens de antes não têm");
+    }
+    #[test]
+    fn a_ordem_so_muda_entre_as_que_se_ve() {
+        let mut b = Book { rooms: (1..=5).map(|id| Room { id, ..Room::default() }).collect(), ..Book::default() };
+        let ids = |b: &Book| b.rooms.iter().map(|r| r.id).collect::<Vec<_>>();
+        b.arrange(&[5, 2, 3]);
+        assert_eq!(ids(&b), [1, 5, 2, 4, 3]);
+        // Uma que já foi apagada, ou repetida, não estraga a lista.
+        b.arrange(&[9, 3, 1]);
+        assert_eq!(ids(&b), [3, 5, 2, 4, 1]);
+        b.arrange(&[3, 3, 1]);
+        assert_eq!(ids(&b), [3, 5, 2, 4, 1]);
     }
     #[test]
     fn as_imagens_vao_com_a_mensagem() {
