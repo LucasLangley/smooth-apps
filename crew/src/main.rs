@@ -34,12 +34,14 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use store::{Agent, Book, Brain, Kind, Leave, Msg, Room, Routine, State, Step, Web, ME};
 use text::{Click, Page, Spot};
 use windows::core::Result;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::PostQuitMessage;
+use windows::Win32::Foundation::{HWND, POINT, RECT};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindow, PostQuitMessage};
 
 /// O que se marcou no texto de um balão.
 #[derive(Clone, Copy, PartialEq)]
@@ -54,6 +56,7 @@ const TUG: usize = MINE + 3;
 const SAVE: usize = MINE + 1;
 const TIDY: usize = MINE + 40;
 const CLOCK: usize = MINE + 2;
+const STAGE: usize = MINE + 4;
 /// Quantos trabalham ao mesmo tempo; os outros esperam a vez.
 const MOST: usize = 3;
 /// O quanto da conversa se lê ao abrir.
@@ -129,6 +132,8 @@ pub enum Act {
     Zoom(usize),
     /// A pessoa assume o navegador dele, devolve, ou diz que não vai.
     Hand(usize, web::Order),
+    /// Tira o navegador da conversa.
+    Fold,
     Steps(u64),
     Thread(u64),
     CloseThread,
@@ -225,6 +230,16 @@ struct Wait {
     /// Foi a pessoa que escreveu agora: só assim o principal muda a equipe.
     mine: bool,
 }
+/// O navegador de um agente, que está com a pessoa, dentro da conversa.
+struct Stage {
+    agent: u32,
+    room: u32,
+    since: Instant,
+    /// A janela que já se viu.
+    win: Option<HWND>,
+    /// O agente parou com ela na mão: abre um comum no lugar, assim que o dele fechar.
+    again: bool,
+}
 /// Uma mensagem do principal a um colega, e o que ele respondeu.
 struct Owed {
     run: usize,
@@ -257,6 +272,7 @@ pub struct Crew {
     waits: Vec<Wait>,
     owed: Vec<Owed>,
     holds: Vec<Hold>,
+    stage: Option<Stage>,
     /// Chegou um pedido na pasta deles.
     knock: Arc<AtomicBool>,
     count: usize,
@@ -760,6 +776,11 @@ impl Crew {
         }
         for (agent, room, h) in new {
             match h {
+                web::Hand::Agent if self.stage.as_ref().is_some_and(|s| s.agent == agent) => self.fold(d, false),
+                web::Hand::Loose | web::Hand::Person if self.stage.is_none() => self.unfold(d, agent, room),
+                _ => {}
+            }
+            match h {
                 // Quem abre é esta janela: a do navegador continua aberta mesmo se ele terminar.
                 web::Hand::Loose if !web::held(&self.profile(agent)) && !web::show(&self.profile(agent)) => d.say(tr!("O navegador não abriu")),
                 web::Hand::Call => {
@@ -772,6 +793,81 @@ impl Crew {
         self.status(d);
         self.follow(d, was);
         d.paint();
+    }
+    /// Abre lugar na conversa para o navegador de um agente.
+    fn unfold(&mut self, d: &mut Desk<Self>, agent: u32, room: u32) {
+        if self.stage.as_ref().is_some_and(|s| s.agent != agent) {
+            self.fold(d, true);
+        }
+        if self.stage.is_none() {
+            self.stage = Some(Stage { agent, room, since: Instant::now(), win: None, again: false });
+        }
+        d.timer(STAGE, 100);
+        d.paint();
+    }
+    /// Quem trabalha e deixou o navegador com a pessoa.
+    fn lent(&self, agent: u32) -> Option<&Run> {
+        self.runs.iter().find(|r| r.agent == agent && !r.ended && matches!(r.hand.0, web::Hand::Loose | web::Hand::Person))
+    }
+    /// Tira o navegador da conversa. Com `back`, a pessoa o devolve a quem trabalha, ou o fecha.
+    fn fold(&mut self, d: &mut Desk<Self>, back: bool) {
+        let Some(s) = self.stage.take() else { return };
+        win::guest(d.hwnd, None);
+        d.stop(STAGE);
+        // A janela do próprio agente continua com ele; a comum se fecha.
+        let own = self.lent(s.agent).filter(|r| !r.hand.1.is_empty()).map(|r| r.id);
+        if let Some(h) = web::window(&self.profile(s.agent)) {
+            web::release(h, back && own.is_none());
+        }
+        if let Some(id) = own.filter(|_| back) {
+            web::tell(&web::view(&self.dir, &pass(id)), web::Order::Give);
+        }
+        d.paint();
+    }
+    /// A conversa à vista é a do navegador aberto.
+    fn staged(&self) -> Option<&Stage> {
+        self.stage.as_ref().filter(|s| self.look == Look::Chat && s.room == self.room)
+    }
+    /// Mantém a janela do navegador no lugar dela, ou longe quando se vê outra coisa.
+    fn stand(&mut self, d: &mut Desk<Self>) {
+        let Some(agent) = self.stage.as_ref().map(|s| s.agent) else { return };
+        let p = self.profile(agent);
+        let lent = self.lent(agent).is_some();
+        let r = self.pit(d.size);
+        let on = self.staged().is_some() && !self.tray && !self.shut(d.size.0) && !d.over().is_some_and(|o| o.x < r.right() && o.right() > r.x && o.y < r.bottom() && o.bottom() > r.y) && !unsafe { IsIconic(d.hwnd) }.as_bool();
+        let Some(s) = &mut self.stage else { return };
+        if let Some(h) = web::window(&p) {
+            if s.win != Some(h) {
+                s.win = Some(h);
+                d.paint();
+            }
+            if !on {
+                win::guest(d.hwnd, None);
+                return web::aside(h);
+            }
+            let k = d.k;
+            let mut o = POINT::default();
+            let _ = unsafe { ClientToScreen(d.hwnd, &mut o) };
+            let at = |x: f32, o: i32| (x * k).round() as i32 + o;
+            web::dock(h, d.hwnd, RECT { left: at(r.x, o.x), top: at(r.y, o.y), right: at(r.right(), o.x), bottom: at(r.bottom(), o.y) });
+            return win::guest(d.hwnd, Some(h));
+        }
+        win::guest(d.hwnd, None);
+        if s.again {
+            if !web::busy(&p) {
+                (s.again, s.win, s.since) = (false, None, Instant::now());
+                web::show(&p);
+            }
+        } else if s.win.is_some_and(|h| !unsafe { IsWindow(Some(h)) }.as_bool()) && !lent {
+            // Ela fechou a janela.
+            self.stage = None;
+            d.stop(STAGE);
+            d.paint();
+        } else if s.win.is_none() && s.since.elapsed() > Duration::from_secs(30) {
+            self.stage = None;
+            d.stop(STAGE);
+            d.say(tr!("O navegador não abriu"));
+        }
     }
     /// Põe para trabalhar quem está na fila, um por conversa de cada agente.
     fn pump(&mut self, d: &mut Desk<Self>) {
@@ -1150,6 +1246,11 @@ impl Crew {
                 self.paras.remove(&id);
                 self.pages.retain(|k, _| k.0 != draw::live(id));
                 web::clean(&web::view(&self.dir, &pass(id)));
+                if r.hand.0 == web::Hand::Person && !r.hand.1.is_empty() {
+                    if let Some(s) = self.stage.as_mut().filter(|s| s.agent == agent) {
+                        (s.again, s.since) = (true, Instant::now());
+                    }
+                }
                 if r.again && !r.stopped {
                     self.begin(d, Wait { agent, room, thread, hop: r.hop, quiet: r.quiet, mine: r.mine }, true);
                 }
@@ -1435,7 +1536,7 @@ impl Program for Crew {
         let real = cfg!(not(debug_assertions)) || std::env::var_os("SMOOTH_CREW_REAL").is_some();
         let book = Book::load(&dir);
         let mut s = Crew {
-            broken: book.is_none(), book: book.unwrap_or_default(), dir, real, look: Look::Chat, room: 0, msgs: vec![], more: false, read: TAIL, thread: None, runs: vec![], waits: vec![], owed: vec![], holds: vec![], knock: Default::default(), count: 0, always: HashSet::new(), tx, rx,
+            broken: book.is_none(), book: book.unwrap_or_default(), dir, real, look: Look::Chat, room: 0, msgs: vec![], more: false, read: TAIL, thread: None, runs: vec![], waits: vec![], owed: vec![], holds: vec![], stage: None, knock: Default::default(), count: 0, always: HashSet::new(), tx, rx,
             fields: Default::default(), left: [0.0; FIELDS], areas: Default::default(), focus: SAY, held: false, drafts: HashMap::new(), clips: HashMap::new(), quotes: HashMap::new(), mark: None, words: Default::default(), agent: Agent::default(), place: Room::default(), pages: HashMap::new(), types: None, paras: HashMap::new(),
             rows: Default::default(), tall: [0.0; 2], routine: Routine::default(), talks: vec![], space: d.saved("espaco").unwrap_or_default().to_string(), naming: Default::default(), mind: Default::default(), mind_h: Default::default(), t3: t3::here(), opened: channel(), pics: Default::default(), sizes: Default::default(), spots: Default::default(), open: HashSet::new(), slide: [0.0; 3], slack: [0.0; 3], say_h: [42.0; 2], high: 0.0, drawn: 0, over: None, active: true, called: None, tray: false, have: [Brain::Claude, Brain::Codex].map(|b| brain::exe(b).is_some()),
         };
@@ -1534,7 +1635,7 @@ impl Program for Crew {
         self.drawn += 1;
     }
     fn body(&mut self, size: (f32, f32)) -> Option<(Rect, f32)> {
-        (self.look == Look::Chat && self.here().is_some() && !self.shut(size.0)).then(|| (self.feed(size), self.tall[0].max(1.0)))
+        (self.look == Look::Chat && self.here().is_some() && !self.shut(size.0) && self.staged().is_none()).then(|| (self.feed(size), self.tall[0].max(1.0)))
     }
     fn draw_body(&mut self, p: &mut Painter, ui: &mut Ui<Act>) {
         self.paint_feed(p, ui, false, (0.0, 0.0), None);
@@ -1705,27 +1806,37 @@ impl Program for Crew {
             }),
             Act::Browser(id) => {
                 let p = self.profile(id);
+                if self.stage.as_ref().is_some_and(|s| s.agent == id) {
+                    let room = self.stage.as_ref().map_or(self.room, |s| s.room);
+                    if room != self.room || self.look != Look::Chat {
+                        self.go(d, room);
+                    }
+                    return Ok(());
+                }
+                self.unfold(d, id, self.room);
                 if web::held(&p) {
-                    web::front(&p);
+                    return Ok(());
                 } else if web::busy(&p) {
                     // Ele está numa página agora: é essa que vem para a tela.
                     self.runs.iter().filter(|r| r.agent == id && !r.ended).for_each(|r| web::tell(&web::view(&self.dir, &pass(r.id)), web::Order::Take));
-                    d.say(tr!("Trazendo a página em que ele está"));
-                } else if self.real && !web::show(&p) {
+                } else if !self.real || !web::show(&p) {
+                    self.fold(d, false);
                     d.say(tr!("O navegador não abriu"));
-                } else {
-                    d.say(tr!("Faça o que ele precisa e feche a janela"));
                 }
             }
+            Act::Fold => self.fold(d, true),
             Act::Hand(id, o) => {
-                let Some(r) = self.runs.iter().find(|r| r.id == id) else { return Ok(()) };
+                let Some((agent, room, h)) = self.runs.iter().find(|r| r.id == id).map(|r| (r.agent, r.room, r.hand.0)) else { return Ok(()) };
                 match o {
-                    web::Order::Give => web::give(&self.profile(r.agent)),
-                    web::Order::Take if r.hand.0 == web::Hand::Person => web::front(&self.profile(r.agent)),
+                    web::Order::Give => self.fold(d, true),
+                    web::Order::Take => {
+                        self.unfold(d, agent, room);
+                        if h == web::Hand::Person {
+                            return self.act(d, Act::Browser(agent));
+                        }
+                        web::tell(&web::view(&self.dir, &pass(id)), o);
+                    }
                     _ => web::tell(&web::view(&self.dir, &pass(id)), o),
-                }
-                if o == web::Order::Take && r.hand.0 != web::Hand::Person {
-                    d.say(tr!("Trazendo a página em que ele está"));
                 }
             }
             Act::OpenFolder(id) => {
@@ -2101,6 +2212,7 @@ impl Program for Crew {
                 self.peek(d);
                 d.paint();
             }
+            Ev::Timer(STAGE) | Ev::Size(..) | Ev::Covered => self.stand(d),
             Ev::Timer(SAVE) => self.save(d),
             Ev::Timer(TUG) => return self.tug(d),
             Ev::Down(..) if self.mark.take().is_some() => d.paint(),
@@ -2127,6 +2239,7 @@ impl Program for Crew {
                 match i {
                     Some(0) => app.show(d),
                     Some(_) => {
+                        app.fold(d, true);
                         app.save(d);
                         win::tray(d.hwnd, None);
                         unsafe { PostQuitMessage(0) };
@@ -2197,7 +2310,7 @@ impl Crew {
     /// Se há onde escrever.
     fn ready(&self) -> bool {
         match self.look {
-            Look::Chat => self.here().is_some() && (self.focus == SAY && !self.broken || self.focus == REPLY && self.thread.is_some()),
+            Look::Chat => self.here().is_some() && (self.staged().is_none() || self.focus == REPLY) && (self.focus == SAY && !self.broken || self.focus == REPLY && self.thread.is_some()),
             Look::Agent => [NAME, ROLE, TEXT].contains(&self.focus),
             Look::Room | Look::Bring | Look::Mind | Look::Space => self.focus == NAME,
             Look::Routine => [NAME, ROLE, TEXT].contains(&self.focus),

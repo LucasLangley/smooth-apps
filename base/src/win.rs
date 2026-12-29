@@ -86,6 +86,8 @@ thread_local! {
     static QUEUE: RefCell<VecDeque<Ev>> = const { RefCell::new(VecDeque::new()) };
     /// O número da mensagem do volume, e o que responder a quem pergunta.
     static DIAL: Cell<(u32, usize)> = const { Cell::new((0, 0)) };
+    /// A janela de outro programa que acompanha esta, e a que distância do canto dela.
+    static GUEST: Cell<Option<(HWND, i32, i32)>> = const { Cell::new(None) };
     static WATCHED: Cell<bool> = const { Cell::new(false) };
     static HIGH: Cell<u16> = const { Cell::new(0) };
     static ALT: Cell<bool> = const { Cell::new(false) };
@@ -391,6 +393,14 @@ unsafe fn message(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 show_cursor();
                 return LRESULT(1);
             }
+            WM_MOVE => {
+                if let Some((g, dx, dy)) = GUEST.get().filter(|_| !IsIconic(h).as_bool()) {
+                    let mut p = POINT::default();
+                    let _ = ClientToScreen(h, &mut p);
+                    let _ = SetWindowPos(g, None, p.x + dx, p.y + dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+                }
+                return DefWindowProcW(h, m, w, l);
+            }
             WM_SIZE => {
                 if w.0 as u32 != SIZE_MINIMIZED {
                     push(Ev::Size(x & 0xffff, y & 0xffff));
@@ -473,6 +483,15 @@ unsafe fn message(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
 
 /// Diz à barra do Smooth o volume deste programa, e passa a aceitar o que ela pedir (`Ev::Dial`). O volume vai em centésimos
 /// mais um, para que zero seja só uma pergunta, e com mil a mais quando está sem som.
+/// A janela de outro programa passa a andar junto com esta, a partir de onde está agora.
+pub fn guest(h: HWND, g: Option<HWND>) {
+    let mut p = POINT::default();
+    let mut r = RECT::default();
+    unsafe {
+        let _ = ClientToScreen(h, &mut p);
+    }
+    GUEST.set(g.filter(|g| unsafe { GetWindowRect(*g, &mut r) }.is_ok()).map(|g| (g, r.left - p.x, r.top - p.y)));
+}
 pub fn dial(volume: f32, mute: bool) {
     let id = match DIAL.get().0 {
         0 => unsafe { RegisterWindowMessageW(w!("SmoothMusicVolume")) },

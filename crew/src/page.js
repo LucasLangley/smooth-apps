@@ -6,7 +6,19 @@ globalThis.crew ??= (() => {
   const SKIP = ["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "SVG", "HEAD", "CANVAS", "OBJECT"];
   const clean = (s, n) => { s = (s || "").replace(/\s+/g, " ").trim(); return s.length > n ? s.slice(0, n) + "…" : s; };
   const role = e => (e.getAttribute("role") || "").toLowerCase();
-  const acts = e => e.tagName === "A" && e.hasAttribute("href") || e.tagName === "INPUT" && e.type !== "hidden" || ["BUTTON", "SELECT", "TEXTAREA", "SUMMARY"].includes(e.tagName) || ROLES.includes(role(e)) || e.hasAttribute("onclick") || e.isContentEditable && !e.parentElement?.isContentEditable;
+  // Muitos sites fazem botões de um texto comum: o que os entrega é a mãozinha do ponteiro. Vale
+  // o elemento de fora, e um cartão inteiro, cheio de texto, não é um botão.
+  const hand = e => {
+    if (e.nodeType !== 1 || ["LABEL", "BODY", "HTML", "IFRAME"].includes(e.tagName)) return false;
+    const w = e.ownerDocument.defaultView, on = x => x && w.getComputedStyle(x).cursor === "pointer";
+    if (!on(e) || on(e.parentElement || e.getRootNode().host)) return false;
+    const r = e.getBoundingClientRect();
+    return r.width > 1 && r.height > 1 && (e.textContent || "").trim().length <= 120;
+  };
+  // O rótulo é o que se clica quando a caixa dele fica escondida.
+  const stand = e => e.tagName === "LABEL" && e.control && ["checkbox", "radio"].includes(e.control.type) && !shown(e.control);
+  const acts = e => stand(e) || real(e) || hand(e);
+  const real = e => e.tagName === "A" && e.hasAttribute("href") || e.tagName === "INPUT" && e.type !== "hidden" || ["BUTTON", "SELECT", "TEXTAREA", "SUMMARY"].includes(e.tagName) || ROLES.includes(role(e)) || e.hasAttribute("onclick") || e.isContentEditable && !e.parentElement?.isContentEditable;
   const field = e => e.tagName === "INPUT" && !["button", "submit", "reset", "image", "checkbox", "radio", "file"].includes(e.type) || e.tagName === "TEXTAREA" || e.isContentEditable;
   const shown = e => { const c = e.ownerDocument.defaultView.getComputedStyle(e); return c.display !== "none" && c.visibility !== "hidden"; };
   // O texto de um rótulo, sem o do campo que está dentro dele.
@@ -15,15 +27,17 @@ globalThis.crew ??= (() => {
     const by = (e.getAttribute("aria-labelledby") || "").split(/\s+/).map(i => i && e.getRootNode().getElementById?.(i)?.textContent || "").join(" ");
     const own = field(e) || e.tagName === "SELECT" ? "" : e.innerText || e.textContent;
     const press = ["submit", "button", "reset"].includes(e.type) && e.tagName === "INPUT" ? e.value : "";
-    return clean(e.getAttribute("aria-label") || by || tag(e.labels?.[0]) || own || press || e.placeholder || e.title || e.querySelector?.("img[alt]")?.alt || e.getAttribute("alt") || e.name || "", 120);
+    return clean(e.getAttribute("aria-label") || by || tag(e.labels?.[0]) || own || press || e.placeholder || e.title || e.querySelector?.("img[alt]")?.alt || e.getAttribute("alt") || e.name || e.dataset?.tooltip || e.dataset?.title || (field(e) ? "" : bare(e)), 120);
   };
+  // Um ícone sem nome ainda diz algo pelas classes dele.
+  const bare = e => { const c = [e, ...e.querySelectorAll("*")].map(x => x.getAttribute("class") || "").find(c => c.trim()); return c ? "sem nome: " + clean(c, 60) : ""; };
   const line = e => {
-    const kind = field(e) ? "campo" : e.type === "checkbox" ? "caixa" : e.type === "radio" ? "opção" : e.type === "file" ? "arquivo" : KIND[e.tagName] || role(e) || "botão";
+    const kind = stand(e) ? (e.control.type === "radio" ? "opção" : "caixa") : field(e) ? "campo" : e.type === "checkbox" ? "caixa" : e.type === "radio" ? "opção" : e.type === "file" ? "arquivo" : KIND[e.tagName] || role(e) || "botão";
     let s = `[${els.push(e)}] ${kind} "${name(e)}"`;
     if (e.tagName === "A") { const h = e.href; if (/^https?:/.test(h)) s += " → " + clean(h.startsWith(location.origin) ? h.slice(location.origin.length) : h, 140); }
     if (field(e)) { const v = e.type === "password" ? (e.value ? "•••" : "") : e.isContentEditable ? e.innerText : e.value; if (v) s += ` = "${clean(v, 200)}"`; if (e.type === "password") s += " (senha)"; }
     if (e.tagName === "SELECT") s += ` = "${clean(e.selectedOptions[0]?.text, 80)}" de ${JSON.stringify([...e.options].slice(0, 30).map(o => clean(o.text, 60)))}`;
-    if (e.checked || e.getAttribute("aria-checked") === "true") s += " (marcada)";
+    if (e.checked || stand(e) && e.control.checked || e.getAttribute("aria-checked") === "true") s += " (marcada)";
     if (e.getAttribute("aria-expanded")) s += e.getAttribute("aria-expanded") === "true" ? " (aberta)" : " (fechada)";
     if (e.getAttribute("aria-selected") === "true") s += " (escolhida)";
     if (e.disabled || e.getAttribute("aria-disabled") === "true") s += " (desligado)";
@@ -36,12 +50,12 @@ globalThis.crew ??= (() => {
     const flush = () => { const s = cur.replace(/[ \t\n]+/g, " ").trim(); if (s) out.push(s); cur = ""; };
     const walk = (n, deep) => {
       if (deep > 250 || els.length > 3000) return;
-      if (n.nodeType === 3) { const c = n.parentElement?.closest("label")?.control; if (!c || !acts(c) || !shown(c)) cur += n.data; return; }
+      if (n.nodeType === 3) { const c = n.parentElement?.closest("label")?.control; if (!c || !real(c) || !shown(c)) cur += n.data; return; }
       if (n.nodeType !== 1 && n.nodeType !== 11 && n.nodeType !== 9) return;
       if (n.nodeType === 1) {
         // O campo de arquivo costuma ficar escondido atrás de um botão bonito.
         if (n.tagName === "INPUT" && n.type === "file" && !shown(n)) { flush(); out.push(line(n)); return; }
-        if (SKIP.includes(n.tagName.toUpperCase()) || n.getAttribute("aria-hidden") === "true" && !acts(n) || !shown(n)) return;
+        if (SKIP.includes(n.tagName.toUpperCase()) && !(/^svg$/i.test(n.tagName) && hand(n)) || n.getAttribute("aria-hidden") === "true" && !acts(n) || !shown(n)) return;
         if (n.tagName === "IFRAME") {
           flush();
           let d = null; try { d = n.contentDocument; } catch {}
@@ -50,9 +64,9 @@ globalThis.crew ??= (() => {
           flush(); return;
         }
         if (n.tagName === "BR") { flush(); return; }
-        if (n.tagName === "IMG") { if (n.alt) cur += ` (imagem: ${clean(n.alt, 100)}) `; return; }
+        if (n.tagName === "IMG" && !hand(n)) { if (n.alt) cur += ` (imagem: ${clean(n.alt, 100)}) `; return; }
         if (acts(n)) {
-          const inner = !field(n) && n.tagName !== "SELECT" && [...n.querySelectorAll("a[href],button,input,select,textarea,[role]")].some(acts);
+          const inner = !field(n) && n.tagName !== "SELECT" && [...n.querySelectorAll("a[href],button,input,select,textarea,[role]")].some(c => acts(c) && shown(c));
           flush(); out.push(line(n));
           if (!inner) return;
         }

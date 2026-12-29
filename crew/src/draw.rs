@@ -59,6 +59,8 @@ fn window(r: &Run, w: f32) -> Option<(f32, f32)> {
     let w = if r.big { w } else { w.min(460.0) };
     Some((w, ADDRESS + ((w - 2.0) * v.pic.h as f32 / v.pic.w.max(1) as f32).round() + 1.0))
 }
+/// A faixa de cima do navegador que está com a pessoa.
+const STRIP: f32 = 46.0;
 /// A altura do aviso de que o navegador está com a pessoa.
 const HANDS: f32 = 50.0;
 pub fn live(run: usize) -> u64 {
@@ -128,6 +130,40 @@ impl Crew {
     fn panel(&self, (w, h): (f32, f32)) -> Rect {
         let y = BAR + 4.0;
         if self.shut(w) { self.main((w, h)) } else { rect(w - PAD - THREAD, y, THREAD, h - y - PAD) }
+    }
+    /// Onde fica o navegador de um agente, quando está com a pessoa.
+    pub fn pit(&self, size: (f32, f32)) -> Rect {
+        let m = self.main(size);
+        rect(m.x + 6.0, m.y + HEAD + STRIP, m.w - 12.0, m.h - HEAD - STRIP - 8.0)
+    }
+    fn draw_stage(&self, p: &Painter, ui: &mut Ui<Act>, m: Rect, s: &Stage) {
+        let pal = ui.pal;
+        let r = rect(m.x + 12.0, m.y + HEAD, m.w - 24.0, STRIP);
+        let own = self.lent(s.agent);
+        let mut all = vec![];
+        if let Some(l) = own.filter(|l| !l.hand.1.is_empty()) {
+            all.push((tr!("O captcha não passa?"), Tone::Plain, Act::Hand(l.id, web::Order::Plain), tr!("Reabre a página num navegador comum. O que não foi salvo nela se perde.")));
+        }
+        all.push(if own.is_some() { (tr!("Devolver o controle"), Tone::Accent, Act::Fold, tr!("Ele continua desta página")) } else { (tr!("Fechar o navegador"), Tone::Plain, Act::Fold, tr!("As contas em que você entrou ficam guardadas")) });
+        let mut x = r.right();
+        for (t, tone, act, tip) in all.into_iter().rev() {
+            let w = p.measure(t, 13.0, 600) + 26.0;
+            x -= w;
+            let c = rect(x, r.y + 7.0, w, 32.0);
+            ui.button(p, c, t, tone, act.clone());
+            ui.push_tip(c, act, tip);
+            x -= 6.0;
+        }
+        let name = self.name(s.agent);
+        let t = if own.is_some() { tr!("O navegador está com você, e {} espera", name) } else { tr!("O navegador de {}", name) };
+        p.text(&t, rect(r.x + 4.0, r.y, x - r.x - 8.0, STRIP), style(13.0, 600, if own.is_some() { pal.warn } else { pal.text }, Align::Left));
+        let q = self.pit(ui.size);
+        p.fill(q, 8.0, pal.track);
+        if s.win.is_some() {
+            return;
+        }
+        p.icon('\u{E774}', rect(q.x, q.cy() - 26.0, q.w, 24.0), 20.0, pal.dim);
+        p.text(tr!("Abrindo o navegador…"), rect(q.x, q.cy() + 4.0, q.w, 20.0), style(13.0, 600, pal.dim, Align::Center));
     }
     fn chips(&self, f: usize) -> f32 {
         if self.hint(f).is_empty() { 0.0 } else { 38.0 }
@@ -216,9 +252,13 @@ impl Crew {
         if !self.shut(ui.size.0) {
             ui.card(p, m);
             self.draw_head(p, ui, m, &room);
-            self.draw_say(p, ui, m, SAY, &room);
-            let w = self.feed(ui.size).w;
-            self.lay(p, false, w);
+            if let Some(s) = self.staged() {
+                self.draw_stage(p, ui, m, s);
+            } else {
+                self.draw_say(p, ui, m, SAY, &room);
+                let w = self.feed(ui.size).w;
+                self.lay(p, false, w);
+            }
         }
         if self.thread.is_some() {
             let m = self.panel(ui.size);
@@ -370,7 +410,7 @@ impl Crew {
             }
             if a.web != Web::Off {
                 x -= 36.0;
-                edit(ui, x, '\u{E774}', tr!("Abrir o navegador dele"), Act::Browser(a.id));
+                edit(ui, x, '\u{E774}', if self.staged().is_some() { "" } else { tr!("Abrir o navegador dele") }, Act::Browser(a.id));
             }
             let s = [if room.name.is_empty() { &a.role } else { &a.name }, &model(a)].into_iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" · ");
             if room.link.is_empty() { s } else { format!("{s} · {}", tr!("veio do T3 Code")) }
