@@ -150,7 +150,7 @@ pub enum Act {
     QuoteMark,
     /// Cita a mensagem inteira, e desiste de citar.
     Quote(u64, bool),
-    Unquote(usize),
+    Unquote(usize, usize),
     DropMsg(u64),
     DropMsgNow(u64),
     Pic(u64, u8),
@@ -290,8 +290,8 @@ pub struct Crew {
     drafts: HashMap<u32, String>,
     /// O que vai junto da próxima mensagem de cada conversa e tópico.
     clips: HashMap<(u32, u64), Vec<PathBuf>>,
-    /// O trecho que cada uma cita: de quem é, e ele.
-    quotes: HashMap<(u32, u64), (u32, String)>,
+    /// Os trechos que cada uma cita, na ordem em que foram escolhidos: de quem é, e ele.
+    quotes: HashMap<(u32, u64), Vec<(u32, String)>>,
     mark: Option<Mark>,
     /// Onde está o texto de cada balão à vista, no tópico ou fora dele.
     words: RefCell<Vec<(bool, u64, f32, f32)>>,
@@ -414,13 +414,21 @@ impl Crew {
     }
     /// Quem responde ao que está escrito neste campo. Citar um agente num canal é falar com ele.
     fn aims(&self, f: usize, text: &str, thread: u64) -> Vec<u32> {
-        match (self.here(), self.quote(f)) {
-            (Some(r), Some((from, _))) if !r.direct && r.who.contains(from) && team::called(text, &self.team(r), true).is_empty() => vec![*from],
-            _ => self.targets(text, thread),
+        if let Some(r) = self.here().filter(|r| !r.direct && team::called(text, &self.team(r), true).is_empty()) {
+            let mut who = vec![];
+            for (from, _) in self.quotes(f) {
+                if r.who.contains(from) && !who.contains(from) {
+                    who.push(*from);
+                }
+            }
+            if !who.is_empty() {
+                return who;
+            }
         }
+        self.targets(text, thread)
     }
-    fn quote(&self, f: usize) -> Option<&(u32, String)> {
-        self.quotes.get(&(self.room, if f == REPLY { self.thread.unwrap_or(0) } else { 0 }))
+    fn quotes(&self, f: usize) -> &[(u32, String)] {
+        self.quotes.get(&(self.room, if f == REPLY { self.thread.unwrap_or(0) } else { 0 })).map_or(&[], |v| v)
     }
     fn cite(&mut self, d: &mut Desk<Self>, id: u64, side: bool, s: String) {
         let (at, n) = draw::part(id).map_or((id, None), |(m, n)| (m, Some(n)));
@@ -432,9 +440,12 @@ impl Crew {
         let s = s.replace('\t', " · ");
         let s = if s.chars().count() > 3000 { s.chars().take(3000).collect::<String>() + "…" } else { s };
         let (was, f) = (self.stuck(d), if side { REPLY } else { SAY });
-        if self.quotes.insert((self.room, if side { self.thread.unwrap_or(0) } else { 0 }), (from, s)).is_none() {
+        let high = self.tower(d.size, side);
+        let v = self.quotes.entry((self.room, if side { self.thread.unwrap_or(0) } else { 0 })).or_default();
+        if !v.iter().any(|q| q.0 == from && q.1 == s) {
+            v.push((from, s));
             // A caixa cresce, e quem estava no fim da conversa continua no fim.
-            self.say_h[side as usize] += draw::QUOTE;
+            self.say_h[side as usize] += self.tower(d.size, side) - high;
         }
         self.focus = f;
         self.follow(d, was);
@@ -678,13 +689,9 @@ impl Crew {
         clips.iter().for_each(|p| unstick(p));
         self.clips.remove(&(room, thread));
         let to = self.aims(f, &text, thread);
-        let text = match self.quotes.remove(&(room, thread)) {
-            Some((from, s)) => {
-                let name = if from == ME || self.here().is_some_and(|r| r.direct) { String::new() } else { self.name(from) };
-                team::quoted(&name, &s, &text)
-            }
-            None => text,
-        };
+        let direct = self.here().is_some_and(|r| r.direct);
+        let cited: Vec<(String, String)> = self.quotes.remove(&(room, thread)).unwrap_or_default().into_iter().map(|(from, s)| (if from == ME || direct { String::new() } else { self.name(from) }, s)).collect();
+        let text = team::quoted(&cited, &text);
         self.fields[f] = Field::default();
         self.push(d, room, Msg { id, from: ME, at: store::now(), text, thread, files, ..Msg::default() });
         self.queue(to.into_iter().map(|agent| Wait { agent, room, thread, hop: 0, quiet: 0, mine: true }));
@@ -2190,8 +2197,10 @@ impl Program for Crew {
                     self.cite(d, id, side, s);
                 }
             }
-            Act::Unquote(f) => {
-                self.quotes.remove(&(self.room, if f == REPLY { self.thread.unwrap_or(0) } else { 0 }));
+            Act::Unquote(f, i) => {
+                if let Some(v) = self.quotes.get_mut(&(self.room, if f == REPLY { self.thread.unwrap_or(0) } else { 0 })).filter(|v| i < v.len()) {
+                    v.remove(i);
+                }
                 self.focus = f;
             }
             Act::DropMsg(id) => {

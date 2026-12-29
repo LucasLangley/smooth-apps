@@ -15,11 +15,14 @@ const LETTERS: usize = 24_000;
 pub fn own(text: &str) -> String {
     text.lines().filter(|l| !l.trim_start().starts_with('>')).collect::<Vec<_>>().join("\n")
 }
-/// A mensagem com o trecho citado em cima.
-pub fn quoted(name: &str, what: &str, text: &str) -> String {
-    let name = if name.is_empty() { String::new() } else { format!("**{name}:** ") };
-    let q: Vec<String> = format!("{name}{}", what.trim()).lines().map(|l| format!("> {l}")).collect();
-    format!("{}\n\n{text}", q.join("\n")).trim_end().into()
+/// A mensagem com os trechos citados em cima, cada um com o nome de quem o escreveu.
+pub fn quoted(all: &[(String, String)], text: &str) -> String {
+    let mut out: Vec<String> = all.iter().map(|(name, what)| {
+        let name = if name.is_empty() { String::new() } else { format!("**{name}:** ") };
+        format!("{name}{}", what.trim()).lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n")
+    }).collect();
+    out.push(text.into());
+    out.join("\n\n").trim_end().into()
 }
 /// O que se junta ao pedido quando a pessoa escreve `@Nome` de um colega que não está na conversa.
 pub fn nudge(names: &[String]) -> String {
@@ -176,9 +179,13 @@ mod tests {
         assert_eq!(c("@todos: oi"), [1, 2, 3]);
         // Só a pessoa chama todo mundo de uma vez.
         assert!(called("@todos", &t, false).is_empty());
-        let q = quoted("Ana", "fale com @Rui\nhoje", "pode ser?");
+        let one = |n: &str, s: &str| (n.to_string(), s.to_string());
+        let q = quoted(&[one("Ana", "fale com @Rui\nhoje")], "pode ser?");
         assert_eq!((q.as_str(), own(&q).trim()), ("> **Ana:** fale com @Rui\n> hoje\n\npode ser?", "pode ser?"));
         assert!(called(&q, &t, true).is_empty() && called("> @todos", &t, true).is_empty());
+        let q = quoted(&[one("Ana", "um\n\ndois @joao"), one("", "três")], "e @ana?");
+        assert_eq!((q.as_str(), own(&q).trim()), ("> **Ana:** um\n> \n> dois @joao\n\n> três\n\ne @ana?", "e @ana?"));
+        assert_eq!((called(&q, &t, true), quoted(&[], "só isto")), (vec![1], "só isto".to_string()));
         let two = [("Pão Doce", 7), ("E-mail Loja", 8), ("Pão", 9)].map(|(n, id)| Agent { id, name: n.into(), ..Agent::default() });
         let two: Vec<&Agent> = two.iter().collect();
         assert_eq!(called("@paodoce e @email-loja", &two, false), [7, 8]);

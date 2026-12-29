@@ -18,8 +18,16 @@ const WIDE: f32 = 760.0;
 const COLUMN: f32 = 1120.0;
 /// A folga do texto dentro do balão.
 const GAP: (f32, f32) = (14.0, 9.0);
-/// O trecho citado, em cima do que se escreve.
-pub const QUOTE: f32 = 50.0;
+/// Como `n` trechos citados cabem em cima do que se escreve, numa conversa de altura `h`: quantos ficam de fora, a altura de cada um e a de todos.
+fn stack(n: usize, h: f32) -> (usize, f32, f32) {
+    // De três em diante cada um ocupa uma linha só, para sobrar conversa à vista.
+    let each = if n > 2 { 28.0 } else { 42.0 };
+    let skip = n.saturating_sub(((h * 0.4 / (each + 4.0)) as usize).max(1));
+    let high = if n == 0 { 0.0 } else { (n - skip) as f32 * (each + 4.0) + 4.0 + if skip > 0 { ABOVE } else { 0.0 } };
+    (skip, each, high)
+}
+/// A linha que diz quantos trechos não couberam.
+const ABOVE: f32 = 20.0;
 /// Quantas linhas de um pedido aparecem antes de pedir para ver tudo.
 const LINES: usize = 12;
 
@@ -187,6 +195,11 @@ impl Crew {
         }
         p.icon('\u{E774}', rect(q.x, q.cy() - 26.0, q.w, 24.0), 20.0, pal.dim);
         p.text(tr!("Abrindo o navegador…"), rect(q.x, q.cy() + 4.0, q.w, 20.0), style(13.0, 600, pal.dim, Align::Center));
+    }
+    /// O quanto os trechos citados aumentam a caixa em que se escreve.
+    pub fn tower(&self, size: (f32, f32), side: bool) -> f32 {
+        let (m, f) = if side { (self.panel(size), REPLY) } else { (self.main(size), SAY) };
+        stack(self.quotes(f).len(), m.h).2
     }
     fn chips(&self, f: usize) -> f32 {
         if self.hint(f).is_empty() { 0.0 } else { 38.0 }
@@ -466,8 +479,7 @@ impl Crew {
             spots.push(rect(at.0, at.1, q, 30.0));
             at.0 += q + 6.0;
         }
-        let quote = self.quote(f).cloned();
-        let high = if quote.is_some() { QUOTE } else { 0.0 };
+        let (skip, each, high) = stack(self.quotes(f).len(), m.h);
         let top = high + if names.is_empty() { 0.0 } else { at.1 + 38.0 };
         self.say_h[i] = rows.clamp(1, 8) as f32 * 20.0 + 22.0 + top;
         let r = rect(m.x + 12.0, m.bottom() - self.say_h[i] - 30.0, m.w - 24.0, self.say_h[i]);
@@ -490,13 +502,27 @@ impl Crew {
             draw_file(p, &pal, rect(q.x, q.y, q.w, q.h), name);
             ui.icon(p, rect(q.right() - 27.0, q.y + 3.0, 24.0, 24.0), '\u{E711}', false, tr!("Tirar"), Act::Unclip(f, n));
         }
-        if let Some((from, s)) = quote {
-            let q = rect(r.x + 10.0, r.y + 9.0, r.w - 20.0, QUOTE - 8.0);
+        let mut y = r.y + 9.0;
+        if skip > 0 {
+            p.text(&tr!("Mais {} acima", skip), rect(r.x + 14.0, y - 2.0, r.w - 28.0, 18.0), style(11.5, 550, pal.dim, Align::Left));
+            y += ABOVE;
+        }
+        for (n, (from, s)) in self.quotes(f).iter().enumerate().skip(skip) {
+            let q = rect(r.x + 10.0, y, r.w - 20.0, each);
+            y += each + 4.0;
             p.fill(q, 10.0, pal.track);
             p.fill(rect(q.x + 9.0, q.y + 7.0, 3.0, q.h - 14.0), 1.5, pal.accent);
-            p.text(&self.name(from), rect(q.x + 21.0, q.y + 3.0, q.w - 60.0, 18.0), style(12.0, 650, pal.accent, Align::Left));
-            p.text(&trim(&s, 240), rect(q.x + 21.0, q.y + 20.0, q.w - 60.0, 18.0), style(12.5, 450, pal.dim, Align::Left));
-            ui.icon(p, rect(q.right() - 32.0, q.y + 8.0, 26.0, 26.0), '\u{E711}', false, tr!("Não citar"), Act::Unquote(f));
+            let (name, w) = (self.name(*from), q.w - 60.0);
+            // Num só andar, o trecho vem depois do nome; em dois, embaixo dele.
+            let (a, b) = if each < 40.0 {
+                let n = (p.measure(&name, 12.0, 650) + 10.0).min(w * 0.35);
+                (rect(q.x + 21.0, q.y + 5.0, n - 8.0, 18.0), rect(q.x + 21.0 + n, q.y + 5.0, w - n, 18.0))
+            } else {
+                (rect(q.x + 21.0, q.y + 3.0, w, 18.0), rect(q.x + 21.0, q.y + 20.0, w, 18.0))
+            };
+            p.text(&name, a, style(12.0, 650, pal.accent, Align::Left));
+            p.text(&trim(s, 240), b, style(12.5, 450, pal.dim, Align::Left));
+            ui.icon(p, rect(q.right() - 31.0, q.cy() - 12.0, 24.0, 24.0), '\u{E711}', false, tr!("Não citar"), Act::Unquote(f, n));
         }
         ui.icon(p, rect(r.right() - 72.0, r.bottom() - 36.0, 30.0, 30.0), '\u{E723}', false, tr!("Anexar arquivos (ou arraste e cole aqui)"), Act::Clip(f));
         let b = rect(r.right() - 38.0, r.bottom() - 36.0, 30.0, 30.0);

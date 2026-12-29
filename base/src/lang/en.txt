@@ -5322,6 +5322,7 @@
 "Citar o trecho" = "Quote the passage"
 "Citar" = "Quote"
 "Não citar" = "Don't quote"
+"Mais {} acima" = "{} more above"
 "{} fala com: {}" = "{} will talk to: {}"
 "{} é de outro espaço: só o principal fala com ele" = "{} is in another space: only the main agent can talk to them"
 "Mensagem para {}, use @ para citar outro agente" = "Message {}, use @ to mention another agent"
