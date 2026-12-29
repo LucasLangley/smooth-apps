@@ -127,6 +127,8 @@ pub enum Act {
     Wide(usize),
     /// O navegador de quem trabalha, maior ou menor.
     Zoom(usize),
+    /// A pessoa assume o navegador dele, devolve, ou diz que não vai.
+    Hand(usize, web::Order),
     Steps(u64),
     Thread(u64),
     CloseThread,
@@ -210,6 +212,8 @@ struct Run {
     view: Option<web::View>,
     lens: RefCell<Option<(u32, Rc<Bitmap>)>>,
     big: bool,
+    /// Com quem está o navegador dele, e o que ele pediu à pessoa.
+    hand: (web::Hand, String),
 }
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Wait {
@@ -740,10 +744,39 @@ impl Crew {
             self.follow(d, was);
         }
     }
+    /// Vê quem passou o navegador para a pessoa ou precisa dela.
+    fn hands(&mut self, d: &mut Desk<Self>) {
+        let was = self.stuck(d);
+        let mut new = vec![];
+        for r in self.runs.iter_mut().filter(|r| !r.ended) {
+            let h = web::hand(&web::view(&self.dir, &pass(r.id)));
+            if h != r.hand {
+                r.hand = h;
+                new.push((r.agent, r.room, r.hand.0));
+            }
+        }
+        if new.is_empty() {
+            return;
+        }
+        for (agent, room, h) in new {
+            match h {
+                // Quem abre é esta janela: a do navegador continua aberta mesmo se ele terminar.
+                web::Hand::Loose if !web::held(&self.profile(agent)) && !web::show(&self.profile(agent)) => d.say(tr!("O navegador não abriu")),
+                web::Hand::Call => {
+                    let s = tr!("{} precisa de você no navegador", self.name(agent));
+                    self.notify(d, room, &s);
+                }
+                _ => {}
+            }
+        }
+        self.status(d);
+        self.follow(d, was);
+        d.paint();
+    }
     /// Põe para trabalhar quem está na fila, um por conversa de cada agente.
     fn pump(&mut self, d: &mut Desk<Self>) {
         // Quem só espera, pela pessoa ou por um colega, não ocupa lugar.
-        while self.runs.iter().filter(|r| r.asks.is_empty() && !self.holds.iter().any(|h| h.run == r.id)).count() < MOST {
+        while self.runs.iter().filter(|r| r.asks.is_empty() && r.hand.0 == web::Hand::Agent && !self.holds.iter().any(|h| h.run == r.id)).count() < MOST {
             let busy = |w: &Wait| self.runs.iter().any(|r| (r.agent, r.room, r.thread) == (w.agent, w.room, w.thread));
             let Some(i) = self.waits.iter().position(|w| !busy(w)) else { break };
             let w = self.waits.remove(i);
@@ -784,7 +817,7 @@ impl Crew {
         let prompt = out.map_or(prompt.clone(), |n| prompt + &team::outside(&n));
         self.count += 1;
         let id = self.count;
-        let mut run = Run { id, agent: w.agent, room: w.room, thread: w.thread, hop: w.hop, quiet: w.quiet, mine: w.mine, upto, line: None, text: String::new(), steps: vec![], pics: vec![], asks: vec![], start: Instant::now(), ended: false, stopped: false, again, wide: false, view: None, lens: Default::default(), big: false };
+        let mut run = Run { id, agent: w.agent, room: w.room, thread: w.thread, hop: w.hop, quiet: w.quiet, mine: w.mine, upto, line: None, text: String::new(), steps: vec![], pics: vec![], asks: vec![], start: Instant::now(), ended: false, stopped: false, again, wide: false, view: None, lens: Default::default(), big: false, hand: Default::default() };
         let mut fail = None;
         if self.real {
             let _ = std::fs::create_dir_all(&agent.folder);
@@ -1116,7 +1149,7 @@ impl Crew {
                 let r = self.runs.remove(i);
                 self.paras.remove(&id);
                 self.pages.retain(|k, _| k.0 != draw::live(id));
-                let _ = std::fs::remove_file(web::view(&self.dir, &pass(id)));
+                web::clean(&web::view(&self.dir, &pass(id)));
                 if r.again && !r.stopped {
                     self.begin(d, Wait { agent, room, thread, hop: r.hop, quiet: r.quiet, mine: r.mine }, true);
                 }
@@ -1150,6 +1183,7 @@ impl Crew {
         let asks = self.runs.iter().filter(|r| !r.asks.is_empty()).count();
         let n = self.runs.iter().filter(|r| !r.ended).count();
         d.sub = match (asks, n) {
+            (0, _) if self.runs.iter().any(|r| !r.ended && r.hand.0 != web::Hand::Agent) => tr!("Esperando você").into(),
             (0, 0) => tr!("Ninguém trabalhando").into(),
             (0, 1) => tr!("1 trabalhando").into(),
             (0, _) => tr!("{} trabalhando", n),
@@ -1670,12 +1704,28 @@ impl Program for Crew {
                 Ok(())
             }),
             Act::Browser(id) => {
-                if self.runs.iter().any(|r| r.agent == id) {
-                    d.say(tr!("Espere ele terminar o que está fazendo"));
-                } else if self.real && !web::show(&self.profile(id)) {
+                let p = self.profile(id);
+                if web::held(&p) {
+                    web::front(&p);
+                } else if web::busy(&p) {
+                    // Ele está numa página agora: é essa que vem para a tela.
+                    self.runs.iter().filter(|r| r.agent == id && !r.ended).for_each(|r| web::tell(&web::view(&self.dir, &pass(r.id)), web::Order::Take));
+                    d.say(tr!("Trazendo a página em que ele está"));
+                } else if self.real && !web::show(&p) {
                     d.say(tr!("O navegador não abriu"));
                 } else {
-                    d.say(tr!("Faça o que ele precisa e feche a janela para ele continuar"));
+                    d.say(tr!("Faça o que ele precisa e feche a janela"));
+                }
+            }
+            Act::Hand(id, o) => {
+                let Some(r) = self.runs.iter().find(|r| r.id == id) else { return Ok(()) };
+                match o {
+                    web::Order::Give => web::give(&self.profile(r.agent)),
+                    web::Order::Take if r.hand.0 == web::Hand::Person => web::front(&self.profile(r.agent)),
+                    _ => web::tell(&web::view(&self.dir, &pass(id)), o),
+                }
+                if o == web::Order::Take && r.hand.0 != web::Hand::Person {
+                    d.say(tr!("Trazendo a página em que ele está"));
                 }
             }
             Act::OpenFolder(id) => {
@@ -2047,6 +2097,7 @@ impl Program for Crew {
             Ev::Timer(TICK) => {
                 self.orders(d);
                 self.deliver();
+                self.hands(d);
                 self.peek(d);
                 d.paint();
             }

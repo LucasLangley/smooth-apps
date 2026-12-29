@@ -14,16 +14,18 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant, SystemTime};
-use windows::Win32::Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAGS, HANDLE_FLAG_INHERIT};
+use windows::core::BOOL;
+use windows::Win32::Foundation::{SetHandleInformation, HANDLE, HANDLE_FLAGS, HANDLE_FLAG_INHERIT, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Security::SECURITY_ATTRIBUTES;
 use windows::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
 use windows::Win32::System::Pipes::CreatePipe;
+use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const FLAG: &str = "--navegador";
 /// Como o servidor se chama para os dois programas.
 pub const NAME: &str = "navegador";
 /// As que só olham e as que mexem na página.
-pub const LOOK: [&str; 6] = ["abrir", "ler", "rolar", "voltar", "esperar", "foto"];
+pub const LOOK: [&str; 7] = ["abrir", "ler", "rolar", "voltar", "esperar", "foto", "pedir_pessoa"];
 pub const TOUCH: [&str; 5] = ["clicar", "escrever", "escolher", "tecla", "enviar_arquivo"];
 const JS: &str = include_str!("page.js");
 /// Quantas letras de uma página vão de cada vez: ao ler, e depois de mexer.
@@ -87,7 +89,7 @@ fn command(browser: &Path, profile: &Path) -> Command {
     prepare(profile);
     let mut c = Command::new(browser);
     c.arg(format!("--user-data-dir={}", profile.display()));
-    c.args(["--no-first-run", "--no-default-browser-check", "--disable-sync", "--edge-skip-compat-layer-relaunch", "--disable-features=msImplicitSignin,msForceBrowserSignIn,msEdgeSidebarV2,msUndersideButton"]);
+    c.args(["--no-first-run", "--no-default-browser-check", "--disable-sync", "--edge-skip-compat-layer-relaunch", "--disable-features=msImplicitSignin,msForceBrowserSignIn,msEdgeSidebarV2,msUndersideButton,CalculateNativeWinOcclusion"]);
     c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     c
 }
@@ -97,10 +99,121 @@ fn last(profile: &Path) -> Option<String> {
     let s = std::fs::read_to_string(profile.join(LAST)).ok()?;
     Some(s).filter(|s| s.contains("://")).and_then(|s| address(&s))
 }
-/// Abre o navegador do agente na tela, onde ele parou, para a pessoa entrar nas contas ou
-/// resolver o que ele não conseguiu.
+/// O Edge volta com as páginas de antes, e nelas o que estava preenchido.
+const AGAIN: [&str; 2] = ["--restore-last-session", "--hide-crash-restore-bubble"];
+/// Existe desde que a pessoa usou este navegador; enquanto está com ela, diz o número do processo.
+const HELD: &str = "com-a-pessoa.txt";
+/// Abre o navegador do agente na tela, na página em que ele está, para a pessoa entrar nas contas
+/// ou resolver o que ele não conseguiu.
 pub fn show(profile: &Path) -> bool {
-    browser().is_some_and(|b| command(&b, profile).arg("--new-window").arg(last(profile).unwrap_or("about:blank".into())).spawn().is_ok())
+    let Some(b) = browser() else { return false };
+    let mut c = command(&b, profile);
+    c.args(["--window-position=60,40", &format!("--window-size={},{}", SIZE.0 + EDGE, SIZE.1)]);
+    if last(profile).is_some() { c.args(AGAIN) } else { c.arg("about:blank") };
+    c.spawn().is_ok_and(|p| std::fs::write(profile.join(HELD), p.id().to_string()).is_ok())
+}
+/// O navegador dele está na tela, com a pessoa.
+pub fn held(profile: &Path) -> bool {
+    std::fs::metadata(profile.join(HELD)).is_ok_and(|m| m.len() > 0) && busy(profile)
+}
+/// As janelas de um navegador que aparecem na tela.
+fn windows(pid: u32) -> Vec<HWND> {
+    unsafe extern "system" fn each(h: HWND, p: LPARAM) -> BOOL {
+        let (pid, v) = unsafe { &mut *(p.0 as *mut (u32, Vec<HWND>)) };
+        let mut at = 0;
+        unsafe { GetWindowThreadProcessId(h, Some(&mut at)) };
+        if at == *pid && unsafe { IsWindowVisible(h) }.as_bool() {
+            v.push(h);
+        }
+        true.into()
+    }
+    let mut a = (pid, vec![]);
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut a as *mut _ as isize)) };
+    a.1
+}
+fn theirs(profile: &Path) -> Vec<HWND> {
+    let pid = std::fs::read_to_string(profile.join(HELD)).ok().and_then(|s| s.trim().parse().ok()).filter(|_| held(profile));
+    pid.map_or(vec![], windows).into_iter().filter(|h| unsafe { GetWindowTextLengthW(*h) } > 0).collect()
+}
+/// Põe na frente a janela que já está com a pessoa.
+pub fn front(profile: &Path) {
+    if let Some(h) = theirs(profile).first() {
+        unsafe {
+            if IsIconic(*h).as_bool() {
+                let _ = ShowWindow(*h, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(*h);
+        }
+    }
+}
+/// A pessoa devolve: a janela dela se fecha como se ela tocasse no X.
+pub fn give(profile: &Path) {
+    for h in theirs(profile) {
+        let _ = unsafe { PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+    }
+}
+/// Onde fica a janela com que o agente segue depois da pessoa: longe da tela.
+const AWAY: i32 = -20_000;
+/// Leva para longe a janela do agente e esconde os balões que o navegador abre por conta própria.
+fn tuck(pid: u32) {
+    for h in windows(pid) {
+        let mut r = RECT::default();
+        unsafe {
+            let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+            let main = GetWindowTextLengthW(h) > 0;
+            if GetWindowRect(h, &mut r).is_err() || r.right <= r.left || main && ex & WS_EX_TOOLWINDOW.0 as isize != 0 || !main && r.right < AWAY / 2 {
+                continue;
+            }
+            // Escondida por um instante, ela solta o foco e sai da barra de tarefas.
+            let _ = ShowWindow(h, SW_HIDE);
+            if main {
+                SetWindowLongPtrW(h, GWL_EXSTYLE, ex & !(WS_EX_APPWINDOW.0 as isize) | WS_EX_TOOLWINDOW.0 as isize);
+                let _ = SetWindowPos(h, None, AWAY, 0, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+            }
+        }
+    }
+}
+
+/// Com quem está o navegador de quem trabalha.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Hand {
+    #[default]
+    Agent,
+    /// Ele precisa da pessoa: um captcha, um login.
+    Call,
+    /// Já largou, e falta abrir na tela.
+    Loose,
+    Person,
+}
+const HANDS: [(&str, Hand); 3] = [("pede", Hand::Call), ("solto", Hand::Loose), ("pessoa", Hand::Person)];
+/// O que a pessoa responde.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Order {
+    Take,
+    Give,
+    No,
+}
+fn beside(view: &Path, end: &str) -> PathBuf {
+    let mut s = view.as_os_str().to_owned();
+    s.push(end);
+    s.into()
+}
+/// Com quem está, e o que ele pediu.
+pub fn hand(view: &Path) -> (Hand, String) {
+    let s = std::fs::read_to_string(beside(view, STATE)).unwrap_or_default();
+    let (k, why) = s.split_once('\n').unwrap_or((&s, ""));
+    HANDS.iter().find(|h| h.0 == k).map_or_else(Default::default, |h| (h.1, why.into()))
+}
+const STATE: &str = ".estado";
+const ORDER: &str = ".mao";
+/// A pessoa quer o navegador, ou não vai atender ao pedido dele.
+pub fn tell(view: &Path, o: Order) {
+    swap(&beside(view, ORDER), if o == Order::Take { b"assumir" } else { b"nao" });
+}
+/// O que sobra de quem terminou.
+pub fn clean(view: &Path) {
+    [view.to_path_buf(), beside(view, STATE), beside(view, ORDER)].iter().for_each(|p| _ = std::fs::remove_file(p));
 }
 
 /// Só páginas da internet: nem arquivos do computador, nem as telas do próprio navegador.
@@ -212,15 +325,24 @@ fn mine(h: HANDLE) {
     let _ = unsafe { SetHandleInformation(h, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0)) };
 }
 impl Edge {
-    fn open(browser: &Path, profile: &Path, view: &Path) -> R<Edge> {
+    /// `back` é seguir de onde a pessoa deixou, com o que ela fez. Depois que ela usou este navegador
+    /// uma vez, ele abre sempre com janela, só que longe da tela: sem janela, os sites veriam outro
+    /// navegador e pediriam a ela tudo de novo.
+    fn open(browser: &Path, profile: &Path, view: &Path, back: bool) -> R<Edge> {
+        let window = back || profile.join(HELD).is_file();
         const NO: &str = "O navegador não abriu.";
         let (theirs_in, ours_out) = pipe().ok_or(NO)?;
         let (ours_in, theirs_out) = pipe().ok_or(NO)?;
         mine(ours_out);
         mine(ours_in);
         let mut c = command(browser, profile);
-        c.args(["--headless=new", "--remote-debugging-pipe", &format!("--window-size={},{}", SIZE.0 + EDGE, SIZE.1), "--mute-audio", "--disable-gpu", "--disable-extensions", "--disable-background-networking", "--disable-component-update"]);
-        c.arg(format!("--remote-debugging-io-pipes={},{}", theirs_in.0 as usize, theirs_out.0 as usize)).arg("about:blank").creation_flags(0x0800_0000);
+        c.args(["--remote-debugging-pipe", &format!("--window-size={},{}", SIZE.0 + EDGE, SIZE.1), "--mute-audio", "--disable-extensions", "--disable-background-networking", "--disable-component-update"]);
+        c.arg(format!("--remote-debugging-io-pipes={},{}", theirs_in.0 as usize, theirs_out.0 as usize)).creation_flags(0x0800_0000);
+        if window { c.arg(format!("--window-position={AWAY},0")) } else { c.args(["--headless=new", "--disable-gpu"]) };
+        if back { c.args(AGAIN) } else { c.arg("about:blank") };
+        if window {
+            let _ = std::fs::write(profile.join(HELD), "");
+        }
         let child = c.spawn();
         // As pontas dele ficam só com ele; assim, se ele cair, a leitura aqui termina.
         let (to, mut read) = unsafe {
@@ -229,6 +351,13 @@ impl Edge {
             (File::from_raw_handle(ours_out.0), BufReader::with_capacity(1 << 16, File::from_raw_handle(ours_in.0)))
         };
         let child = child.map_err(|e| format!("{NO} {e}"))?;
+        if window {
+            let pid = child.id();
+            std::thread::spawn(move || (0..400).for_each(|_| {
+                tuck(pid);
+                std::thread::sleep(Duration::from_millis(10));
+            }));
+        }
         let (tx, from) = channel();
         std::thread::spawn(move || {
             let mut b = vec![];
@@ -243,9 +372,26 @@ impl Edge {
         let mut e = Edge { child, to, from, id: 0, tab: String::new(), session: String::new(), fresh: None, notes: vec![], world: None, chooser: None, sure: false, profile: profile.into(), last: String::new(), view: view.into(), shot: None, mark: None };
         e.call("Browser.setDownloadBehavior", J::map([("behavior", "deny".into())]))?;
         e.call("Target.setDiscoverTargets", J::map([("discover", true.into())]))?;
-        let tab = e.pages()?.into_iter().next().ok_or(NO)?;
-        e.enter(tab)?;
+        // As páginas que voltam demoram um instante para existir.
+        let end = Instant::now() + Duration::from_secs(8);
+        let mut all = e.pages()?;
+        while all.is_empty() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(100));
+            all = e.pages()?;
+        }
+        // A pessoa pode ter deixado mais de uma aba: vale a que ela estava vendo.
+        for t in all.iter().take(if all.len() > 1 { 12 } else { 0 }) {
+            e.tab.clear();
+            if e.enter(t.clone()).is_ok() && e.js("document.visibilityState").is_ok_and(|v| v.str() == "visible") {
+                return Ok(e);
+            }
+        }
+        e.tab.clear();
+        e.enter(all.into_iter().next().ok_or(NO)?)?;
         Ok(e)
+    }
+    fn wanted(&self) -> bool {
+        beside(&self.view, ORDER).is_file()
     }
     fn send(&mut self, method: &str, params: J) -> R<u32> {
         self.id += 1;
@@ -383,7 +529,7 @@ impl Edge {
             };
             let up = now.list().first().map(J::str) == Some("complete");
             still = if up && now == last { still + 1 } else { 0 };
-            if still >= 2 {
+            if still >= 2 || self.wanted() {
                 break;
             }
             last = now;
@@ -531,7 +677,7 @@ impl Edge {
             }
             "esperar" => {
                 let end = Instant::now() + Duration::from_secs(a.get("segundos").num().clamp(1.0, 30.0) as u64);
-                while Instant::now() < end {
+                while Instant::now() < end && !self.wanted() {
                     if !text.is_empty() && self.js(&format!("(document.body?.innerText || '').toLowerCase().includes({}.toLowerCase())", J::from(text).write())).is_ok_and(|r| r.yes()) {
                         break;
                     }
@@ -599,6 +745,7 @@ fn tools(read: bool) -> J {
         ("voltar", "Volta para a página anterior.", vec![], 0),
         ("esperar", "Espera um texto aparecer na página, ou só o tempo passar.", vec![("texto", kind("string", "O texto esperado")), ("segundos", kind("integer", "No máximo quanto, até 30"))], 1),
         ("foto", "Uma foto da parte visível da página. A pessoa a vê logo abaixo da sua resposta. Use quando o texto não bastar ou quando ela pedir para ver.", vec![], 0),
+        ("pedir_pessoa", "Chama a pessoa para resolver, na mesma página em que você está, o que só ela pode fazer: provar que não é um robô, entrar na conta, digitar uma senha ou um código. Ela assume o navegador, faz e devolve; você espera e recebe a página como ficou. Use assim que topar com uma dessas coisas, sem tentar resolver sozinho. Se ela demorar, chame de novo.", vec![("motivo", kind("string", "O que ela precisa fazer, em uma frase curta"))], 1),
         ("clicar", "Clica em algo da última leitura.", vec![site.clone(), num.clone(), name.clone(), ("aceitar", kind("boolean", "Responde sim se a página perguntar se tem certeza. Só quando a pessoa pediu exatamente isso"))], 3),
         ("escrever", "Troca o que está escrito num campo.", vec![site.clone(), num.clone(), name.clone(), ("texto", kind("string", "O que escrever")), ("enter", kind("boolean", "Aperta Enter depois"))], 4),
         ("enviar_arquivo", "Envia arquivos do computador para a página: fotos, vídeos, documentos. Aponte o botão ou o campo que pede o arquivo (\"Selecionar do computador\", \"Anexar\"), sem clicar nele antes: esta ferramenta clica e entrega os arquivos. Envio grande demora: depois, use esperar ou ler até a página mostrar que recebeu, sem enviar de novo.", vec![site.clone(), num.clone(), name.clone(), ("arquivos", J::map([("type", "array".into()), ("items", J::map([("type", "string".into())])), ("description", "O caminho inteiro de cada arquivo, na ordem".into())]))], 4),
@@ -616,11 +763,110 @@ struct Desk {
     /// As pastas de que ele envia arquivos; `None` é qualquer uma.
     from: Option<Vec<PathBuf>>,
     edge: Option<Edge>,
+    hand: Hand,
+    /// Quando passou para a pessoa, e se a janela dela já apareceu.
+    since: Instant,
+    seen: bool,
+    /// A pessoa mexeu, e ele ainda não sabe.
+    moved: bool,
+    /// Desde quando ele chama a pessoa.
+    calls: Option<Instant>,
 }
+/// Quanto ele espera a pessoa em cada chamada, e quanto ao todo se ela não vem.
+const WAIT: Duration = crate::chief::PATIENCE;
+const GIVE_UP: Duration = Duration::from_secs(600);
+/// Quanto a janela da pessoa tem para aparecer.
+const RISE: Duration = Duration::from_secs(25);
 impl Desk {
+    fn pass(&mut self, h: Hand, why: &str) {
+        self.hand = h;
+        let p = beside(&self.view, STATE);
+        match HANDS.iter().find(|x| x.1 == h) {
+            Some(x) => _ = swap(&p, format!("{}\n{why}", x.0).as_bytes()),
+            None => _ = std::fs::remove_file(p),
+        }
+    }
+    /// Olha se a pessoa quer o navegador ou se já o devolveu. Diz se ela recusou o pedido dele.
+    fn tick(&mut self) -> bool {
+        let p = beside(&self.view, ORDER);
+        if let Ok(s) = std::fs::read_to_string(&p) {
+            let _ = std::fs::remove_file(p);
+            if s != "assumir" {
+                return true;
+            }
+            if let Some(mut e) = self.edge.take() {
+                if let Ok(u) = e.url() {
+                    let _ = address(&u).is_some_and(|u| swap(&self.profile.join(LAST), u.as_bytes()));
+                }
+                e.close();
+                (self.since, self.seen) = (Instant::now(), false);
+                self.pass(Hand::Loose, "");
+            }
+        }
+        if matches!(self.hand, Hand::Loose | Hand::Person) {
+            if held(&self.profile) {
+                if self.hand == Hand::Loose || !self.seen {
+                    self.pass(Hand::Person, "");
+                }
+                self.seen = true;
+            } else if self.seen || self.since.elapsed() > RISE {
+                self.moved = true;
+                self.calls = None;
+                self.edge = Edge::open(&self.browser, &self.profile, &self.view, true).ok();
+                if let Some(e) = &mut self.edge {
+                    let _ = e.settle(6);
+                    e.show();
+                }
+                self.pass(Hand::Agent, "");
+            }
+        }
+        false
+    }
+    /// Espera a pessoa vir e devolver.
+    fn wait(&mut self, note: &str) -> R<J> {
+        let end = Instant::now() + WAIT;
+        while self.hand != Hand::Agent {
+            if self.tick() && self.hand == Hand::Call {
+                self.calls = None;
+                self.pass(Hand::Agent, "");
+                return Ok("A pessoa não vai fazer isso agora. Termine dizendo a ela o que ficou faltando.".into());
+            }
+            if self.hand == Hand::Call && self.calls.is_some_and(|t| t.elapsed() > GIVE_UP) {
+                self.calls = None;
+                self.pass(Hand::Agent, "");
+                return Ok("A pessoa não apareceu. Termine dizendo a ela o que ficou faltando.".into());
+            }
+            if Instant::now() > end {
+                return Ok(if self.hand == Hand::Call { "A pessoa ainda não veio. Chame pedir_pessoa de novo para continuar esperando." } else { "A pessoa ainda está com o navegador. Chame pedir_pessoa de novo para continuar esperando, e não use outro." }.into());
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        self.moved = false;
+        let e = self.edge.as_mut().ok_or("A pessoa devolveu o navegador, mas ele não abriu de novo. Use abrir.")?;
+        Ok(format!("A pessoa assumiu o navegador e devolveu. {note}A página está assim:\n{}", e.page(0, BRIEF)?).as_str().into())
+    }
     fn run(&mut self, name: &str, a: &J) -> R<J> {
         if self.read && !LOOK.contains(&name) {
             return Err("Você só pode olhar páginas, sem mexer nelas.".into());
+        }
+        self.tick();
+        // Ela já estava com a janela aberta quando ele começou.
+        if self.edge.is_none() && self.hand == Hand::Agent && held(&self.profile) {
+            (self.since, self.seen) = (Instant::now(), true);
+            self.pass(Hand::Person, "");
+        }
+        if matches!(self.hand, Hand::Loose | Hand::Person) || self.moved {
+            return self.wait(if name == "pedir_pessoa" { "" } else { "O que você pediu agora não foi feito. " });
+        }
+        if name == "pedir_pessoa" && self.edge.is_some() {
+            self.calls.get_or_insert_with(Instant::now);
+            let why = a.get("motivo").str().split_whitespace().collect::<Vec<_>>().join(" ");
+            self.pass(Hand::Call, &if why.chars().count() > 110 { why.chars().take(109).chain(['…']).collect() } else { why });
+            return self.wait("");
+        }
+        if self.hand == Hand::Call {
+            self.calls = None;
+            self.pass(Hand::Agent, "");
         }
         if self.edge.is_none() {
             if name != "abrir" {
@@ -630,7 +876,7 @@ impl Desk {
             let end = Instant::now() + Duration::from_secs(15);
             self.edge = Some(loop {
                 if !busy(&self.profile) {
-                    break Edge::open(&self.browser, &self.profile, &self.view)?;
+                    break Edge::open(&self.browser, &self.profile, &self.view, false)?;
                 }
                 if Instant::now() < end {
                     std::thread::sleep(Duration::from_millis(500));
@@ -649,6 +895,13 @@ impl Desk {
         if r.as_ref().is_err_and(|e| e == GONE) {
             if let Some(e) = self.edge.take() {
                 e.close();
+            }
+        }
+        // Ela pediu o navegador no meio do que ele fazia: a resposta é a página que ela devolver.
+        if self.edge.as_ref().is_some_and(|e| e.wanted()) {
+            self.tick();
+            if self.hand != Hand::Agent {
+                return self.wait("Foi no meio do que você pediu, que pode não ter terminado. ");
             }
         }
         r
@@ -705,6 +958,34 @@ pub fn listen(name: &str, tools: impl Fn() -> J, mut run: impl FnMut(&str, &J) -
         }
     }
 }
+/// Como `listen`, mas acorda de tempos em tempos para ver se a pessoa quer o navegador.
+fn attend(d: &mut Desk) {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let mut r = BufReader::new(std::io::stdin().lock());
+        let mut b = vec![];
+        while matches!({ b.clear(); r.read_until(b'\n', &mut b) }, Ok(1..)) {
+            if J::read(String::from_utf8_lossy(&b).trim()).is_some_and(|m| tx.send(m).is_err()) {
+                break;
+            }
+        }
+    });
+    let read = d.read;
+    loop {
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(m) => {
+                if let Some(j) = hear(NAME, &|| tools(read), &mut |n, a| d.run(n, a), &m) {
+                    let mut o = std::io::stdout().lock();
+                    if o.write_all((j.write() + "\n").as_bytes()).and_then(|_| o.flush()).is_err() {
+                        break;
+                    }
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => _ = d.tick(),
+            Err(_) => break,
+        }
+    }
+}
 /// O programa como navegador de um agente. Devolve `false` quando não foi aberto para isso.
 pub fn serve() -> bool {
     let a: Vec<String> = std::env::args().skip(1).collect();
@@ -718,8 +999,8 @@ pub fn serve() -> bool {
             mine(h);
         }
     }
-    let mut d = Desk { browser: browser.into(), profile: profile.into(), view: view.into(), read: mode == "ler", from: (mode != ALL).then(|| from.iter().map(PathBuf::from).collect()), edge: None };
-    listen(NAME, || tools(mode == "ler"), |n, a| d.run(n, a));
+    let mut d = Desk { browser: browser.into(), profile: profile.into(), view: view.into(), read: mode == "ler", from: (mode != ALL).then(|| from.iter().map(PathBuf::from).collect()), edge: None, hand: Hand::Agent, since: Instant::now(), seen: false, moved: false, calls: None };
+    attend(&mut d);
     if let Some(e) = d.edge.take() {
         e.close();
     }
@@ -781,7 +1062,7 @@ mod tests {
     fn quem_so_le_nao_recebe_o_que_mexe() {
         assert_eq!(tools(true).list().len(), LOOK.len());
         assert_eq!(tools(false).list().len(), LOOK.len() + TOUCH.len());
-        let mut d = Desk { browser: PathBuf::new(), profile: PathBuf::new(), view: PathBuf::new(), read: true, from: None, edge: None };
+        let mut d = Desk { browser: PathBuf::new(), profile: PathBuf::new(), view: PathBuf::new(), read: true, from: None, edge: None, hand: Hand::Agent, since: Instant::now(), seen: false, moved: false, calls: None };
         assert!(d.run("clicar", &J::Null).is_err());
         assert!(hear(NAME, &|| tools(true), &mut |n, a| d.run(n, a), &J::map([("method", "notifications/initialized".into())])).is_none());
     }

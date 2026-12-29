@@ -226,7 +226,7 @@ fn args(j: &Job) -> Vec<String> {
                 let w = J::List(w.iter().map(|s| s.as_str().into()).collect());
                 let free = web_free(a);
                 let k = format!("mcp_servers.{}", web::NAME);
-                put(&["-c", &format!("{k}.command={}", me.write()), "-c", &format!("{k}.args={}", w.write()), "-c", &format!("{k}.default_tools_approval_mode=\"{}\"", if a.web == Web::Free || a.leave == Leave::All { "approve" } else { "prompt" })]);
+                put(&["-c", &format!("{k}.command={}", me.write()), "-c", &format!("{k}.args={}", w.write()), "-c", &format!("{k}.tool_timeout_sec={}", chief::PATIENCE.as_secs() + 60), "-c", &format!("{k}.default_tools_approval_mode=\"{}\"", if a.web == Web::Free || a.leave == Leave::All { "approve" } else { "prompt" })]);
                 for t in free {
                     put(&["-c", &format!("{k}.tools.{t}.approval_mode=\"approve\"")]);
                 }
@@ -383,6 +383,7 @@ fn browse(t: &str, i: &J) -> String {
         "voltar" => tr!("Voltar uma página").into(),
         "esperar" => tr!("Esperar a página").into(),
         "foto" => tr!("Fotografar a página").into(),
+        "pedir_pessoa" => tr!("Pedir a sua ajuda: {}", s("motivo")),
         "clicar" if i.get("aceitar").yes() => tr!("Clicar em \"{}\" e confirmar · {}", what, on),
         "clicar" => tr!("Clicar em \"{}\" · {}", what, on),
         "escrever" => format!("{}\n\n{}{}", tr!("Escrever em \"{}\" · {}", what, on), s("texto"), if i.get("enter").yes() { " ⏎" } else { "" }),

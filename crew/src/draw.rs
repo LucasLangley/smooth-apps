@@ -59,6 +59,8 @@ fn window(r: &Run, w: f32) -> Option<(f32, f32)> {
     let w = if r.big { w } else { w.min(460.0) };
     Some((w, ADDRESS + ((w - 2.0) * v.pic.h as f32 / v.pic.w.max(1) as f32).round() + 1.0))
 }
+/// A altura do aviso de que o navegador está com a pessoa.
+const HANDS: f32 = 50.0;
 pub fn live(run: usize) -> u64 {
     run as u64 | 1 << 63
 }
@@ -324,13 +326,14 @@ impl Crew {
             let end = if asks || room.unread > 0 { 30.0 } else if run.is_some() { 24.0 } else { 8.0 };
             let w = q.w - 46.0 - end;
             let role = room.who.first().and_then(|a| self.book.agent(*a)).filter(|_| direct).map_or("", |a| if room.name.is_empty() { a.role.as_str() } else { a.name.as_str() });
-            let sub = if asks { tr!("pede a sua permissão") } else if run.is_some() { tr!("trabalhando…") } else if !role.is_empty() { role } else { room.last.as_str() };
+            let calls = self.runs.iter().any(|x| x.room == room.id && !x.ended && x.hand.0 == web::Hand::Call);
+            let sub = if asks { tr!("pede a sua permissão") } else if calls { tr!("precisa de você no navegador") } else if run.is_some() { tr!("trabalhando…") } else if !role.is_empty() { role } else { room.last.as_str() };
             let bold = if room.unread > 0 || on { 650 } else { 550 };
             if sub.is_empty() {
                 p.text(&name, rect(q.x + 46.0, q.y, w, q.h), style(13.5, bold, pal.text, Align::Left));
             } else {
                 p.text(&name, rect(q.x + 46.0, q.y + 4.0, w, 19.0), style(13.5, bold, pal.text, Align::Left));
-                p.text(sub, rect(q.x + 46.0, q.y + 22.0, w, 16.0), style(11.5, 450, if asks { pal.warn } else { pal.dim }, Align::Left));
+                p.text(sub, rect(q.x + 46.0, q.y + 22.0, w, 16.0), style(11.5, 450, if asks || calls { pal.warn } else { pal.dim }, Align::Left));
             }
             let b = rect(q.right() - 28.0, q.cy() - 9.0, 18.0, 18.0);
             if asks {
@@ -519,7 +522,7 @@ impl Crew {
             }
             let pics = self.pics_h(&self.made(r), tw);
             h += pics + if pics > 0.0 || !r.text.trim().is_empty() { GAP.1 * 2.0 + 4.0 } else { 0.0 };
-            h += window(r, tw).map_or(0.0, |v| v.1 + 8.0);
+            h += window(r, tw).map_or(0.0, |v| v.1 + 8.0) + if r.hand.0 == web::Hand::Agent { 0.0 } else { HANDS + 8.0 };
             if let Some(a) = r.asks.first() {
                 let e = paras.entry(r.id);
                 let made = match e {
@@ -791,7 +794,10 @@ impl Crew {
         p.fill(r, 12.0, pal.track);
         p.icon('\u{E774}', rect(r.x + 10.0, r.y, 18.0, ADDRESS), 12.0, pal.dim);
         let url = v.url.split_once("://").map_or(v.url.as_str(), |x| x.1).trim_start_matches("www.").trim_end_matches('/');
-        p.text(url, rect(r.x + 34.0, r.y, r.w - 74.0, ADDRESS), style(12.0, 500, pal.text, Align::Left));
+        let mine = l.hand.0 != web::Hand::Agent;
+        let take = tr!("Assumir o controle");
+        let tw = if mine { 0.0 } else { p.measure(take, 11.5, 600) + 20.0 };
+        p.text(url, rect(r.x + 34.0, r.y, r.w - 78.0 - tw, ADDRESS), style(12.0, 500, pal.text, Align::Left));
         p.icon(if l.big { '\u{E73F}' } else { '\u{E740}' }, rect(r.right() - 32.0, r.y, 24.0, ADDRESS), 11.0, pal.dim);
         let q = rect(r.x + 1.0, r.y + ADDRESS, r.w - 2.0, r.h - ADDRESS - 1.0);
         let (w, h) = ((q.w * p.scale).round() as u32, (q.h * p.scale).round() as u32);
@@ -799,11 +805,15 @@ impl Crew {
         if lens.as_ref().is_none_or(|x| x.0 != w) {
             *lens = Some((w, if w < v.pic.w { v.pic.resize(w.max(1), h.max(1)).map_or_else(|_| v.pic.bitmap(), |i| i.bitmap()) } else { v.pic.bitmap() }));
         }
-        if let Some((_, b)) = &*lens {
+        if matches!(l.hand.0, web::Hand::Loose | web::Hand::Person) {
+            // A última foto não mostra mais onde a página está.
+            p.icon('\u{E77B}', rect(q.x, q.cy() - 26.0, q.w, 24.0), 20.0, pal.dim);
+            p.text(tr!("O navegador está com você"), rect(q.x, q.cy() + 4.0, q.w, 20.0), style(13.0, 600, pal.dim, Align::Center));
+        } else if let Some((_, b)) = &*lens {
             p.image(b, q, 11.0, 1.0);
         }
         p.stroke(r, 12.0, 1.0, pal.line);
-        if let Some((x, y)) = v.mark {
+        if let Some((x, y)) = v.mark.filter(|_| !mine) {
             // Onde ele clicou.
             let k = q.w / web::SIZE.0;
             let (x, y) = (q.x + x * k, q.y + y * k);
@@ -814,6 +824,39 @@ impl Crew {
         }
         if seen(view, r) {
             ui.push_tip(r, Act::Zoom(l.id), if l.big { tr!("Diminuir") } else { tr!("Aumentar") });
+        }
+        if !mine {
+            let c = rect(r.right() - 38.0 - tw, r.y + (ADDRESS - 22.0) / 2.0, tw, 22.0);
+            p.fill(c, 7.0, pal.accent.alpha(0.18));
+            p.text(take, c, style(11.5, 600, pal.accent, Align::Center));
+            if seen(view, c) {
+                ui.round(c, 7.0, Act::Hand(l.id, web::Order::Take));
+            }
+        }
+    }
+    /// O aviso de que ele espera a pessoa no navegador, com o que ela pode fazer.
+    fn draw_hands(&self, p: &Painter, ui: &mut Ui<Act>, l: &Run, r: Rect, view: Option<Rect>) {
+        let pal = ui.pal;
+        p.fill(r, 13.0, pal.warn.alpha(0.09));
+        p.stroke(r, 13.0, 1.2, pal.warn.alpha(0.55));
+        let call = l.hand.0 == web::Hand::Call;
+        let all: &[(&str, Tone, web::Order)] = if call { &[(tr!("Agora não"), Tone::Plain, web::Order::No), (tr!("Assumir o controle"), Tone::Accent, web::Order::Take)] } else { &[(tr!("Ver a janela"), Tone::Plain, web::Order::Take), (tr!("Devolver o controle"), Tone::Accent, web::Order::Give)] };
+        let w: Vec<f32> = all.iter().map(|b| p.measure(b.0, 13.0, 600) + 26.0).collect();
+        let mut x = r.right() - 9.0 - w.iter().sum::<f32>() - 6.0;
+        let s = match (&l.hand, call) {
+            ((_, why), true) if !why.is_empty() => why.as_str(),
+            (_, true) => tr!("Ele precisa de você"),
+            _ => tr!("Ele espera você devolver"),
+        };
+        let tw = x - r.x - 24.0;
+        let h = if p.measure(s, 12.5, 550) > tw { 36.0 } else { 18.0 };
+        p.text(s, rect(r.x + 14.0, r.cy() - h / 2.0, tw, h), TextStyle { wrap: true, ..style(12.5, 550, pal.text, Align::Left) });
+        for ((s, tone, o), w) in all.iter().zip(w) {
+            let c = rect(x, r.y + 9.0, w, 32.0);
+            if seen(view, c) {
+                ui.button(p, c, s, *tone, Act::Hand(l.id, *o));
+            }
+            x += w + 6.0;
         }
     }
     #[allow(clippy::too_many_arguments)]
@@ -843,6 +886,10 @@ impl Crew {
         if let Some((w, h)) = window(l, tw) {
             self.draw_view(p, ui, l, rect(x, y + 6.0, w, h), view);
             y += h + 8.0;
+        }
+        if l.hand.0 != web::Hand::Agent {
+            self.draw_hands(p, ui, l, rect(x, y + 6.0, tw, HANDS), view);
+            y += HANDS + 8.0;
         }
         if let (Some(a), Some((_, long, para))) = (l.asks.first(), self.paras.get(&l.id)) {
             let cut = *long && !l.wide;
@@ -893,8 +940,9 @@ impl Crew {
             y = r.bottom();
         }
         y += 6.0;
-        let s = if l.asks.is_empty() { tr!("Trabalhando há {}", time(l.start.elapsed().as_secs() as u32)) } else { tr!("Esperando você").to_string() };
-        p.circle(x + 5.0, y + 11.0, 4.0, if l.asks.is_empty() { pal.good } else { pal.warn });
+        let free = l.asks.is_empty() && l.hand.0 == web::Hand::Agent;
+        let s = if free { tr!("Trabalhando há {}", time(l.start.elapsed().as_secs() as u32)) } else { tr!("Esperando você").to_string() };
+        p.circle(x + 5.0, y + 11.0, 4.0, if free { pal.good } else { pal.warn });
         let t = p.measure(&s, 12.0, 500);
         p.text(&s, rect(x + 16.0, y, t + 6.0, 22.0), style(12.0, 500, pal.dim, Align::Left));
         let c = rect(x + t + 30.0, y, p.measure(tr!("Parar"), 12.0, 600) + 20.0, 22.0);
