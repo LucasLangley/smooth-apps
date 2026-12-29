@@ -57,8 +57,6 @@ const SAVE: usize = MINE + 1;
 const TIDY: usize = MINE + 40;
 const CLOCK: usize = MINE + 2;
 const STAGE: usize = MINE + 4;
-/// Quantos trabalham ao mesmo tempo; os outros esperam a vez.
-const MOST: usize = 3;
 /// O quanto da conversa se lê ao abrir.
 const TAIL: u64 = 96 << 10;
 
@@ -888,12 +886,9 @@ impl Crew {
             d.say(tr!("O navegador não abriu"));
         }
     }
-    /// Põe para trabalhar quem está na fila, um por conversa de cada agente.
+    /// Põe para trabalhar quem foi chamado, sem limite de quantos. Só espera quem ainda trabalha nessa mesma conversa.
     fn pump(&mut self, d: &mut Desk<Self>) {
-        // Quem só espera, pela pessoa ou por um colega, não ocupa lugar.
-        while self.runs.iter().filter(|r| r.asks.is_empty() && r.hand.0 == web::Hand::Agent && !self.holds.iter().any(|h| h.run == r.id)).count() < MOST {
-            let busy = |w: &Wait| self.runs.iter().any(|r| (r.agent, r.room, r.thread) == (w.agent, w.room, w.thread));
-            let Some(i) = self.waits.iter().position(|w| !busy(w)) else { break };
+        while let Some(i) = self.waits.iter().position(|w| !self.runs.iter().any(|r| (r.agent, r.room, r.thread) == (w.agent, w.room, w.thread))) {
             let w = self.waits.remove(i);
             self.begin(d, w, false);
         }

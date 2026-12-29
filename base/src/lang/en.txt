@@ -5114,7 +5114,7 @@
 "A imagem não está mais aqui" = "The image is no longer here"
 "Diga o que precisa, e quem estiver aqui começa" = "Say what you need, and whoever is here gets started"
 "Mostrar as mais antigas" = "Show older messages"
-"{} está na fila" = "{} is waiting in line"
+"{} lê isto assim que terminar" = "{} will read this when done"
 "rotina “{}”" = "routine “{}”"
 "1 resposta no tópico" = "1 reply in thread"
 "{} respostas no tópico" = "{} replies in thread"

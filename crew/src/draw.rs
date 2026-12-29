@@ -826,7 +826,7 @@ impl Crew {
                 What::Wait(a) => {
                     let n = self.name(a);
                     face(p, rect(c.x + bx - 30.0, q.y + 7.0, 20.0, 20.0), &n, a);
-                    p.text(&tr!("{} está na fila", n), rect(c.x + bx + 2.0, q.y, tw, q.h), style(12.5, 450, pal.dim, Align::Left));
+                    p.text(&tr!("{} lê isto assim que terminar", n), rect(c.x + bx + 2.0, q.y, tw, q.h), style(12.5, 450, pal.dim, Align::Left));
                 }
             }
         }
