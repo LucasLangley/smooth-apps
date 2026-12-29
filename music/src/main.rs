@@ -516,8 +516,7 @@ impl Music {
     }
     fn send_volume(&self) {
         win::dial(self.volume, self.mute);
-        // O ouvido não é linear: a metade do botão deve soar como metade.
-        self.web.send(Do::Volume((self.volume * self.volume * 100.0).round() as u32, self.mute));
+        self.web.send(Do::Volume(web::loudness(self.volume), self.mute));
     }
     fn jump(&mut self, to: f64) {
         if self.len > 0.0 {

@@ -133,7 +133,7 @@
     const w = i.playlistPanelVideoWrapperRenderer, all = w ? [w.primaryRenderer, ...(w.counterpart || []).map(c => c.counterpartRenderer)] : [i];
     return all.map(r => r && r.playlistPanelVideoRenderer && r.playlistPanelVideoRenderer.videoId).filter(Boolean);
   };
-  let was = {}, tapped = false, fix = null, begun = '', settled = '', loud = null;
+  let was = {}, tapped = false, fix = null, begun = '', settled = '', loud = null, full = 1, soft = -1;
   const raw = i => { const s = store(), q = s && s.getState().queue; return q && (i < q.items.length ? q.items[i] : (q.automixItems || [])[i - q.items.length]); };
   const list = q => q.items.concat(q.automixItems || []);
   const queue = () => {
@@ -232,10 +232,20 @@ html.sm-film #movie_player video { position: absolute !important; left: 0 !impor
       if (want === false && !v.paused) a.pauseVideo();
     }, true);
   document.addEventListener('ended', () => { if (want === false) want = null; }, true);
-  const volume = () => { const a = api(); if (loud && a && a.setVolume) { a.setVolume(loud); a.unMute(); } };
+  // O player só aceita inteiros e não desce de 5 em 100. O que falta para o pedido se acerta no próprio vídeo.
+  const soften = () => {
+    const a = api(), v = $('video'); if (!loud || !a || !a.getVolume || !v) return;
+    if (v.volume !== soft) full = v.volume; // quem escreveu este foi o player
+    const at = Math.min(1, full * loud / (a.getVolume() || loud));
+    if (v.volume !== at) v.volume = at;
+    soft = at === full ? -1 : v.volume;
+  };
+  const volume = () => { const a = api(); if (loud && a && a.setVolume) { a.setVolume(loud); a.unMute(); soften(); } };
+  document.addEventListener('volumechange', x => { if (x.target.tagName === 'VIDEO') soften(); }, true);
   document.addEventListener('loadedmetadata', x => { if (x.target.tagName === 'VIDEO') volume(); }, true);
   document.addEventListener('timeupdate', x => {
     const v = x.target; if (v.tagName !== 'VIDEO' || !v.currentTime) return;
+    soften();
     const n = current(), a = api();
     if (n !== begun) {
       begun = n; volume(); state(); queue(); aim();

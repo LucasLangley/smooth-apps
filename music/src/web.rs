@@ -28,7 +28,8 @@ pub enum Do {
     Go(String),
     Play(bool),
     Seek(f64),
-    Volume(u32, bool),
+    /// De 0 a 100, com fração: ver `loudness`.
+    Volume(f32, bool),
     Next,
     Back,
     Repeat,
@@ -41,6 +42,11 @@ pub enum Do {
     Film(bool),
     Words(String),
 }
+/// O som de cada ponto do botão, de 0 a 100. O ouvido não é linear, e a metade do botão deve soar como metade;
+/// só que no quarto de baixo o quadrado sumiria com a música, e ali a descida é reta.
+pub fn loudness(dial: f32) -> f32 {
+    (dial * dial).max(dial * 0.25) * 100.0
+}
 impl Do {
     fn script(&self) -> String {
         let q = |s: &str| quote(s);
@@ -52,7 +58,7 @@ impl Do {
             Do::Go(e) => format!("SM.go(JSON.parse({}))", q(e)),
             Do::Play(on) => format!("SM.play({on})"),
             Do::Seek(t) => format!("SM.seek({t:.2})"),
-            Do::Volume(v, _) => format!("SM.volume({})", v.max(&1)),
+            Do::Volume(v, _) => format!("SM.volume({:.3})", v.max(loudness(0.01))),
             Do::Next => "SM.next()".into(),
             Do::Back => "SM.back()".into(),
             Do::Repeat => "SM.repeat()".into(),
@@ -433,7 +439,7 @@ impl Web {
         if let Do::Volume(v, m) = a {
             // O navegador pausa um vídeo mudo que ninguém vê: quem cala é o programa, e não a página.
             if let Some(Ok(w)) = self.0.web.borrow().as_ref().map(|w| w.cast::<ICoreWebView2_8>()) {
-                let _ = unsafe { w.SetIsMuted(m || v == 0) };
+                let _ = unsafe { w.SetIsMuted(m || v == 0.0) };
             }
         }
         self.0.run(&format!("{};0", a.script()), |_| {});
@@ -453,5 +459,18 @@ impl Drop for Web {
     fn drop(&mut self) {
         self.0.close();
         HERE.with(|s| s.borrow_mut().take());
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn todo_ponto_do_volume_soa() {
+        let v: Vec<f32> = (0..=100).map(|n| loudness(n as f32 / 100.0)).collect();
+        assert_eq!((v[0], v[50], v[100]), (0.0, 25.0, 100.0));
+        assert!(v.windows(2).all(|w| w[1] > w[0]));
+        assert_eq!(Do::Volume(v[7], false).script(), "SM.volume(1.750)");
+        // Zerado, quem cala é o programa: a página nunca recebe zero.
+        assert_eq!(Do::Volume(v[0], false).script(), "SM.volume(0.250)");
     }
 }
