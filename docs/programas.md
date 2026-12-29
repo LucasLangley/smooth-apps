@@ -917,4 +917,4 @@ O Look mostra fotos, vídeos, sons, textos, PDFs e o que há dentro de um zip se
 
 ## Smooth Update
 
-Busca a versão nova no GitHub, confere o arquivo, troca os programas e volta atrás se algo falhar. O Smooth Files avisa uma vez por dia quando há uma.
+Busca a versão nova no GitHub, confere o arquivo, troca os programas e volta atrás se algo falhar. As conversas do Claude Code e do Codex ligadas ao Smooth Crew não precisam fechar: seguem com a versão de antes até acabarem. O Smooth Files avisa uma vez por dia quando há uma.

@@ -245,13 +245,19 @@ function Set-Dialog([string]$path) {
         Set-Value "$classes\CLSID\$id\InprocServer32" 'ThreadingModel' 'Apartment'
     }
 }
-# Um programa aberto pode estar usando a biblioteca: ela sai do caminho e é apagada na próxima vez.
-function Clear-Dialog {
-    Get-ChildItem $Destino -Filter 'Smooth Dialog*.velha' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
-    $old = Join-Path $Destino $dll
+# Um arquivo em uso sai do caminho com outro nome, e é apagado na próxima vez.
+function Clear-Old { Get-ChildItem $Destino -Filter 'Smooth *.velha' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue }
+function Clear-File([string]$name) {
+    $old = Join-Path $Destino $name
     if (-not (Test-Path $old)) { return }
     Remove-Item $old -Force -ErrorAction SilentlyContinue
-    if (Test-Path $old) { Move-Item $old (Join-Path $Destino "Smooth Dialog $(Get-Date -Format yyyyMMddHHmmss).velha") }
+    if (Test-Path $old) { Move-Item $old (Join-Path $Destino "$([IO.Path]::GetFileNameWithoutExtension($name)) $(Get-Date -Format yyyyMMddHHmmss).velha") }
+}
+function Clear-Dialog { Clear-Old; Clear-File $dll }
+# O Smooth Crew que o Claude Code ou o Codex abriu, sem janela, para falar com a equipe.
+function Test-Bridge($p) {
+    if ($p.Name -ne 'Smooth Crew') { return $false }
+    [string](Get-CimInstance Win32_Process -Filter "ProcessId=$($p.Id)" -ErrorAction SilentlyContinue).CommandLine -match '\.exe"?\s+"?--mcp("|\s|$)'
 }
 
 # Se algo falhar no meio, os programas de antes voltam e o Smooth Update conta o que houve.
@@ -275,11 +281,15 @@ trap {
 if ($Atualizar -and $Espera) { Wait-Process -Id $Espera -Timeout 60 -ErrorAction SilentlyContinue }
 
 $open = @(Get-Process -Name 'Smooth *' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and (Split-Path $_.Path) -eq $Destino })
+# Esses não precisam fechar: seguem com o programa de antes até a conversa de lá acabar.
+$bridges = @($open | Where-Object { Test-Bridge $_ })
+if (-not $Remover) { $open = @($open | Where-Object { $bridges.Id -notcontains $_.Id }) }
 if ($open -and $Atualizar) { throw "$(Say 'Ainda estão abertos' 'Still open'): $((($open | ForEach-Object Name) | Sort-Object -Unique) -join ', ')" }
 if ($open) {
     Write-Host "$(Say 'Feche antes' 'Close first'): $((($open | ForEach-Object Name) | Sort-Object -Unique) -join ', ')"
     foreach ($n in 'Smooth Zones', 'Smooth Remap', 'Smooth Night') { if ($open | Where-Object Name -eq $n) { Write-Host (Say "O $n sai pelo botão direito no ícone dele, perto do relógio." "$n quits from the right-click menu of its icon, near the clock.") } }
     if ($open | Where-Object Name -eq 'Smooth Desk') { Write-Host (Say 'O Smooth Desk sai pelo botão direito num espaço vazio da área de trabalho, em "Voltar para a área do Windows".' 'Smooth Desk quits from the right-click menu on an empty spot of the desktop, "Back to the Windows desktop".') }
+    if ($Remover -and $bridges) { Write-Host (Say 'O Smooth Crew está em uso por uma conversa do Claude Code ou do Codex: feche-a antes.' 'Smooth Crew is in use by a Claude Code or Codex conversation: close it first.') }
     exit 1
 }
 
@@ -326,6 +336,7 @@ if ($Atualizar) {
 }
 $null = New-Item -ItemType Directory -Force $Destino, $Atalhos
 $com = New-Object -ComObject WScript.Shell
+if ($bridges -and $PSScriptRoot -ne $Destino) { Clear-File 'Smooth Crew.exe' }
 foreach ($a in $apps) {
     $exe = Join-Path $Destino "$($a.Name).exe"
     if ($PSScriptRoot -ne $Destino) { Copy-Item (Join-Path $PSScriptRoot "$($a.Name).exe") $exe -Force }

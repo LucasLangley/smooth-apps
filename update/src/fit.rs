@@ -6,6 +6,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use windows::core::*;
+use windows::Wdk::System::Threading::{NtQueryInformationProcess, ProcessCommandLineInformation};
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Diagnostics::ToolHelp::*;
 use windows::Win32::System::Threading::*;
@@ -51,7 +52,9 @@ fn unpack(b: &[u8], to: &Path) -> Said<PathBuf> {
 fn home() -> Option<PathBuf> {
     Some(std::env::current_exe().ok()?.parent()?.to_path_buf())
 }
-/// Os programas Smooth abertos que saíram da mesma pasta que este: nome e processo.
+/// Os programas Smooth abertos que saíram da mesma pasta que este: nome e processo. O Smooth Crew
+/// que o Claude Code ou o Codex abriu não conta: não tem janela para fechar, e o instalador troca
+/// o arquivo sem interromper a conversa de lá.
 pub fn open() -> Vec<(String, u32)> {
     let Some(home) = home() else { return vec![] };
     let mut out = vec![];
@@ -62,7 +65,7 @@ pub fn open() -> Vec<(String, u32)> {
         while go {
             let n = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(0);
             let name = String::from_utf16_lossy(&e.szExeFile[..n]);
-            if e.th32ProcessID != std::process::id() && name.starts_with("Smooth ") && path(e.th32ProcessID).is_some_and(|p| p.parent().is_some_and(|d| d.as_os_str().eq_ignore_ascii_case(&home))) {
+            if e.th32ProcessID != std::process::id() && name.starts_with("Smooth ") && path(e.th32ProcessID).is_some_and(|p| p.parent().is_some_and(|d| d.as_os_str().eq_ignore_ascii_case(&home))) && !(name == "Smooth Crew.exe" && line(e.th32ProcessID).is_some_and(|l| bridge(&l))) {
                 out.push((name.trim_end_matches(".exe").to_string(), e.th32ProcessID));
             }
             go = Process32NextW(s, &mut e).is_ok();
@@ -79,6 +82,25 @@ fn path(id: u32) -> Option<PathBuf> {
         let _ = CloseHandle(h);
         r.ok().map(|_| PathBuf::from(String::from_utf16_lossy(&b[..n as usize])))
     }
+}
+/// Com o que um processo foi aberto.
+fn line(id: u32) -> Option<String> {
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id).ok()?;
+        // Alinhado como o texto do Windows pede: ele vem no começo, e as letras logo depois.
+        let mut b = vec![0u64; 8200];
+        let mut n = 0;
+        let r = NtQueryInformationProcess(h, ProcessCommandLineInformation, b.as_mut_ptr() as _, (b.len() * 8) as u32, &mut n);
+        let _ = CloseHandle(h);
+        r.ok().ok()?;
+        let s = &*(b.as_ptr() as *const UNICODE_STRING);
+        (!s.Buffer.is_null()).then(|| String::from_utf16_lossy(std::slice::from_raw_parts(s.Buffer.0, s.Length as usize / 2)))
+    }
+}
+fn bridge(line: &str) -> bool {
+    let l = line.to_ascii_lowercase();
+    let Some((_, rest)) = l.split_once(".exe") else { return false };
+    rest.trim_start_matches('"').split_whitespace().next().is_some_and(|a| a.trim_matches('"') == "--mcp")
 }
 /// Os que trabalham no fundo: a pessoa espera que continuem depois.
 pub fn behind(open: &[(String, u32)]) -> Vec<String> {
@@ -132,6 +154,15 @@ pub fn install(dir: &Path, again: &[String]) -> Said<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_ponte_nao_conta_como_aberta() {
+        assert!(bridge(r#""C:\Programs\Smooth Apps\Smooth Crew.exe" --mcp claude"#));
+        assert!(bridge(r#"C:\x\Smooth Crew.exe "--mcp" codex"#));
+        for l in [r#""C:\x\Smooth Crew.exe""#, r#""C:\x\Smooth Crew.exe" --fundo"#, r#""C:\x\Smooth Crew.exe" --navegador --mcp"#, r#""C:\x\Smooth Crew.exe" --mcp-config"#, ""] {
+            assert!(!bridge(l), "{l}");
+        }
+        assert!(line(std::process::id()).unwrap().contains("smooth_update"));
+    }
     /// Baixa a versão publicada de verdade: precisa de internet.
     #[test]
     #[ignore]
