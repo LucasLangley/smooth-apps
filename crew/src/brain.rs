@@ -163,7 +163,8 @@ fn args(j: &Job) -> Vec<String> {
         Brain::Claude => {
             put(&["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--permission-prompt-tool", "stdio"]);
             // Perguntas com opções só fazem sentido na tela dele; aqui ele pergunta escrevendo.
-            put(&["--disallowedTools", "AskUserQuestion"]);
+            // A porta de fora também não é para ele: já fala com os colegas por dentro.
+            put(&["--disallowedTools", &format!("AskUserQuestion,{MCP}{}", chief::OUT_NAME)]);
             put(&["--permission-mode", if a.leave == Leave::Edit { "acceptEdits" } else { "default" }]);
             if a.leave == Leave::Read {
                 put(&["--tools", "Read,Glob,Grep"]);
@@ -211,6 +212,9 @@ fn args(j: &Job) -> Vec<String> {
                     put(&["-c", &format!("mcp_servers.{n}.enabled=false")]);
                 }
             }
+            if a.full && servers(&std::fs::read_to_string(Path::new(&codex_home()).join("config.toml")).unwrap_or_default()).iter().any(|n| n == chief::OUT_NAME) {
+                put(&["-c", &format!("mcp_servers.{}.enabled=false", chief::OUT_NAME)]);
+            }
             // Um texto e uma lista em JSON se escrevem igual em TOML.
             let me = J::from(me());
             for (name, w) in [(mind::NAME, &j.mind), (chief::NAME, &j.chief)].into_iter().filter(|x| !x.1.is_empty()) {
@@ -244,6 +248,7 @@ pub fn start(j: Job, out: impl Fn(Out) + Send + 'static) -> Result<Line, String>
     for k in ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SSE_PORT"] {
         c.env_remove(k);
     }
+    c.env(chief::INSIDE, "1");
     let mut p = c.spawn().map_err(|e| e.to_string())?;
     let Some(cage) = Cage::new(&p) else {
         let _ = p.kill();
@@ -383,6 +388,7 @@ fn browse(t: &str, i: &J) -> String {
         "escrever" => format!("{}\n\n{}{}", tr!("Escrever em \"{}\" · {}", what, on), s("texto"), if i.get("enter").yes() { " ⏎" } else { "" }),
         "escolher" => format!("{}\n\n{}", tr!("Escolher em \"{}\" · {}", what, on), s("texto")),
         "tecla" => tr!("Apertar {} · {}", s("tecla"), on),
+        "enviar_arquivo" => format!("{}\n\n{}", tr!("Enviar arquivo em \"{}\" · {}", what, on), i.get("arquivos").list().iter().map(J::str).collect::<Vec<_>>().join("\n")),
         _ => format!("{t}\n\n{}", i.write()),
     }
 }

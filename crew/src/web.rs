@@ -3,7 +3,7 @@
 //! abre uma página, sem janela, com um perfil que é só daquele agente, e fecha com a resposta.
 //! A conversa com o Edge vai por canos do Windows: nenhuma porta fica aberta no computador.
 use crate::json::J;
-use crate::store::{base64, Web};
+use crate::store::{base64, Leave, Web};
 use smooth_base::lock::swap;
 use smooth_base::pic::Image;
 use std::fs::File;
@@ -24,7 +24,7 @@ pub const FLAG: &str = "--navegador";
 pub const NAME: &str = "navegador";
 /// As que só olham e as que mexem na página.
 pub const LOOK: [&str; 6] = ["abrir", "ler", "rolar", "voltar", "esperar", "foto"];
-pub const TOUCH: [&str; 4] = ["clicar", "escrever", "escolher", "tecla"];
+pub const TOUCH: [&str; 5] = ["clicar", "escrever", "escolher", "tecla", "enviar_arquivo"];
 const JS: &str = include_str!("page.js");
 /// Quantas letras de uma página vão de cada vez: ao ler, e depois de mexer.
 const LONG: usize = 14_000;
@@ -36,10 +36,38 @@ pub fn browser() -> Option<PathBuf> {
     let all = [("ProgramFiles(x86)", "Microsoft/Edge/Application/msedge.exe"), ("ProgramFiles", "Microsoft/Edge/Application/msedge.exe"), ("ProgramFiles", "Google/Chrome/Application/chrome.exe"), ("LOCALAPPDATA", "Google/Chrome/Application/chrome.exe")];
     all.iter().filter_map(|(k, p)| Some(var(k)?.join(p))).find(|p| p.is_file())
 }
-/// Os argumentos com que o agente abre este programa como navegador.
-pub fn args(profile: &Path, view: &Path, web: Web, read: bool) -> Option<Vec<String>> {
+/// Os argumentos com que o agente abre este programa como navegador. `from` são as pastas de que
+/// ele pode enviar arquivos.
+pub fn args(profile: &Path, view: &Path, web: Web, leave: Leave, from: &[PathBuf]) -> Option<Vec<String>> {
     let b = browser().filter(|_| web != Web::Off)?;
-    Some(vec![FLAG.into(), profile.to_string_lossy().into(), view.to_string_lossy().into(), b.to_string_lossy().into(), if read { "ler" } else { "usar" }.into()])
+    let mode = match leave {
+        Leave::Read => "ler",
+        Leave::All => ALL,
+        _ => "usar",
+    };
+    let mut v: Vec<String> = vec![FLAG.into(), profile.to_string_lossy().into(), view.to_string_lossy().into(), b.to_string_lossy().into(), mode.into()];
+    v.extend(from.iter().map(|p| p.to_string_lossy().into_owned()));
+    Some(v)
+}
+/// Com acesso total, ele envia arquivos de qualquer pasta.
+const ALL: &str = "tudo";
+/// Quantos arquivos vão de uma vez.
+const MANY: usize = 20;
+/// Os arquivos que ele quer enviar, conferidos: um site não recebe o que o agente não poderia abrir.
+fn parcel(want: &J, from: Option<&[PathBuf]>) -> R<Vec<String>> {
+    let v: Vec<&str> = want.list().iter().map(J::str).filter(|s| !s.trim().is_empty()).collect();
+    if v.is_empty() || v.len() > MANY {
+        return Err(format!("Diga de 1 a {MANY} arquivos, pelo caminho inteiro."));
+    }
+    v.into_iter().map(|s| {
+        // O caminho de verdade: um atalho ou um ".." não leva para fora da pasta.
+        let p = std::fs::canonicalize(s.trim()).ok().filter(|p| p.is_file()).ok_or(format!("Não há o arquivo {s}."))?;
+        if from.is_some_and(|f| !f.iter().filter_map(|f| std::fs::canonicalize(f).ok()).any(|f| p.starts_with(f))) {
+            return Err(format!("{s} está fora da sua pasta. Copie para a sua pasta e envie a cópia."));
+        }
+        let p = p.to_string_lossy();
+        Ok(p.strip_prefix(r"\\?\UNC\").map(|r| format!(r"\\{r}")).unwrap_or(p.trim_start_matches(r"\\?\").into()))
+    }).collect()
 }
 /// Um perfil novo nasce sem entrar sozinho na conta da pessoa no Windows.
 fn prepare(profile: &Path) {
@@ -159,6 +187,8 @@ struct Edge {
     /// O que aconteceu sem o agente pedir, para contar a ele.
     notes: Vec<String>,
     world: Option<f64>,
+    /// O campo que pediu um arquivo, e se ele aceita vários.
+    chooser: Option<(J, bool)>,
     /// Responder sim se a página perguntar "Tem certeza?".
     sure: bool,
     profile: PathBuf,
@@ -208,7 +238,7 @@ impl Edge {
                 }
             }
         });
-        let mut e = Edge { child, to, from, id: 0, tab: String::new(), session: String::new(), fresh: None, notes: vec![], world: None, sure: false, profile: profile.into(), last: String::new(), view: view.into(), shot: None, mark: None };
+        let mut e = Edge { child, to, from, id: 0, tab: String::new(), session: String::new(), fresh: None, notes: vec![], world: None, chooser: None, sure: false, profile: profile.into(), last: String::new(), view: view.into(), shot: None, mark: None };
         e.call("Browser.setDownloadBehavior", J::map([("behavior", "deny".into())]))?;
         e.call("Target.setDiscoverTargets", J::map([("discover", true.into())]))?;
         let tab = e.pages()?.into_iter().next().ok_or(NO)?;
@@ -250,6 +280,8 @@ impl Edge {
             "Target.targetDestroyed" if p.get("targetId").str() == self.tab => self.tab.clear(),
             "Inspector.targetCrashed" => self.notes.push("A página travou. Abra de novo.".into()),
             "Page.frameNavigated" if matches!(p.at("frame.parentId"), J::Null) => (self.world, self.mark) = (None, None),
+            // A janela de escolher arquivo do Windows não abre: quem responde é enviar_arquivo.
+            "Page.fileChooserOpened" => self.chooser = Some((p.get("backendNodeId").clone(), p.get("mode").str() == "selectMultiple")),
             // Uma pergunta da página pararia tudo: avisos se fecham, e o resto se nega.
             "Page.javascriptDialogOpening" => {
                 let yes = ["alert", "beforeunload"].contains(&p.get("type").str()) || self.sure && p.get("type").str() == "confirm";
@@ -270,6 +302,7 @@ impl Edge {
         self.world = None;
         self.call("Page.enable", J::map([]))?;
         let _ = self.call("Inspector.enable", J::map([]));
+        let _ = self.call("Page.setInterceptFileChooserDialog", J::map([("enabled", true.into())]));
         if !old.is_empty() {
             // Uma aba só de cada vez: a de trás gastaria memória à toa.
             let _ = self.call("Target.closeTarget", J::map([("targetId", old.into())]));
@@ -421,7 +454,49 @@ impl Edge {
             e => Err(format!("A página não abriu: {e}.")),
         }
     }
-    fn act(&mut self, name: &str, a: &J) -> R<J> {
+    fn click(&mut self, n: J, what: J) -> R<()> {
+        let r = self.ask("place", &[n.clone(), what.clone()])?;
+        if r.get("hidden").yes() {
+            self.ask("press", &[n, what])?;
+        } else {
+            let (x, y) = (r.get("x").num(), r.get("y").num());
+            // Antes de clicar: depois, a página pode ser outra.
+            self.mark = Some((x, y));
+            self.show();
+            let one = [("button", "left".into()), ("clickCount", 1.0.into())];
+            self.mouse("mouseMoved", x, y, &[])?;
+            self.mouse("mousePressed", x, y, &one)?;
+            self.mouse("mouseReleased", x, y, &one)?;
+        }
+        Ok(())
+    }
+    /// Clica no botão que pede o arquivo e entrega os arquivos no lugar da janela do Windows.
+    fn attach(&mut self, n: J, what: J, files: Vec<String>) -> R<()> {
+        self.chooser = None;
+        self.click(n, what)?;
+        let end = Instant::now() + Duration::from_secs(3);
+        while self.chooser.is_none() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(100));
+            self.js("0")?;
+        }
+        let list = J::List(files.iter().map(|f| f.as_str().into()).collect());
+        let to = match self.chooser.take() {
+            Some((_, false)) if files.len() > 1 => return Err("Aqui a página só aceita um arquivo de cada vez.".into()),
+            Some((id, _)) => ("backendNodeId", id),
+            // Uma área de arrastar não abre janela nenhuma, mas costuma ter um campo escondido.
+            None => {
+                let Some(w) = self.world else { return Err(GONE.into()) };
+                let r = self.call("Runtime.evaluate", J::map([("expression", format!("{JS}\ncrew.only({})", files.len() > 1).into()), ("contextId", w.into())]))?;
+                let id = r.at("result.objectId").clone();
+                if id.str().is_empty() {
+                    return Err("A página não pediu nenhum arquivo. Use o número do botão ou do campo de escolher arquivo.".into());
+                }
+                ("objectId", id)
+            }
+        };
+        self.call("DOM.setFileInputFiles", J::map([("files", list), to])).map(drop)
+    }
+    fn act(&mut self, name: &str, a: &J, from: Option<&[PathBuf]>) -> R<J> {
         let (n, what, text) = (a.get("numero").clone(), a.get("nome").clone(), a.get("texto").str());
         self.sure = false;
         self.mark = None;
@@ -467,19 +542,11 @@ impl Edge {
             }
             "clicar" => {
                 self.sure = a.get("aceitar").yes();
-                let r = self.ask("place", &[n.clone(), what.clone()])?;
-                if r.get("hidden").yes() {
-                    self.ask("press", &[n, what])?;
-                } else {
-                    let (x, y) = (r.get("x").num(), r.get("y").num());
-                    // Antes de clicar: depois, a página pode ser outra.
-                    self.mark = Some((x, y));
-                    self.show();
-                    let one = [("button", "left".into()), ("clickCount", 1.0.into())];
-                    self.mouse("mouseMoved", x, y, &[])?;
-                    self.mouse("mousePressed", x, y, &one)?;
-                    self.mouse("mouseReleased", x, y, &one)?;
-                }
+                self.click(n, what)?;
+            }
+            "enviar_arquivo" => {
+                let v = parcel(a.get("arquivos"), from)?;
+                self.attach(n, what, v)?;
             }
             "escrever" => {
                 if !self.ask("ready", &[n, what, text.into()])?.get("done").yes() {
@@ -500,6 +567,9 @@ impl Edge {
         let r = self.settle(8);
         self.sure = false;
         r?;
+        if self.chooser.take().is_some() {
+            self.notes.push("A página pediu um arquivo. Use enviar_arquivo nesse mesmo botão, com o caminho dele.".into());
+        }
         Ok(self.page(0, BRIEF)?.into())
     }
     /// Fecha com calma, para o que se entrou nos sites ficar guardado.
@@ -529,6 +599,7 @@ fn tools(read: bool) -> J {
         ("foto", "Uma foto da parte visível da página. A pessoa a vê logo abaixo da sua resposta. Use quando o texto não bastar ou quando ela pedir para ver.", vec![], 0),
         ("clicar", "Clica em algo da última leitura.", vec![site.clone(), num.clone(), name.clone(), ("aceitar", kind("boolean", "Responde sim se a página perguntar se tem certeza. Só quando a pessoa pediu exatamente isso"))], 3),
         ("escrever", "Troca o que está escrito num campo.", vec![site.clone(), num.clone(), name.clone(), ("texto", kind("string", "O que escrever")), ("enter", kind("boolean", "Aperta Enter depois"))], 4),
+        ("enviar_arquivo", "Envia arquivos do computador para a página: fotos, vídeos, documentos. Aponte o botão ou o campo que pede o arquivo (\"Selecionar do computador\", \"Anexar\"), sem clicar nele antes: esta ferramenta clica e entrega os arquivos. Envio grande demora: depois, use esperar ou ler até a página mostrar que recebeu, sem enviar de novo.", vec![site.clone(), num.clone(), name.clone(), ("arquivos", J::map([("type", "array".into()), ("items", J::map([("type", "string".into())])), ("description", "O caminho inteiro de cada arquivo, na ordem".into())]))], 4),
         ("escolher", "Escolhe uma opção de uma lista.", vec![site.clone(), num, name, ("texto", kind("string", "A opção, igual à da leitura"))], 4),
         ("tecla", "Aperta uma tecla na página.", vec![site, ("tecla", J::map([("type", "string".into()), ("enum", J::List(KEYS.iter().map(|k| (*k).into()).collect()))]))], 2),
     ];
@@ -540,6 +611,8 @@ struct Desk {
     profile: PathBuf,
     view: PathBuf,
     read: bool,
+    /// As pastas de que ele envia arquivos; `None` é qualquer uma.
+    from: Option<Vec<PathBuf>>,
     edge: Option<Edge>,
 }
 impl Desk {
@@ -565,7 +638,7 @@ impl Desk {
             });
         }
         let r = self.edge.as_mut().map_or(Err(GONE.into()), |e| {
-            let r = e.act(name, a);
+            let r = e.act(name, a, self.from.as_deref());
             if r.as_ref().err().is_none_or(|e| e != GONE) {
                 e.show();
             }
@@ -633,7 +706,7 @@ pub fn listen(name: &str, tools: impl Fn() -> J, mut run: impl FnMut(&str, &J) -
 /// O programa como navegador de um agente. Devolve `false` quando não foi aberto para isso.
 pub fn serve() -> bool {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    let [flag, profile, view, browser, mode] = a.as_slice() else { return false };
+    let [flag, profile, view, browser, mode, from @ ..] = a.as_slice() else { return false };
     if flag != FLAG {
         return false;
     }
@@ -643,8 +716,8 @@ pub fn serve() -> bool {
             mine(h);
         }
     }
-    let mut d = Desk { browser: browser.into(), profile: profile.into(), view: view.into(), read: mode != "usar", edge: None };
-    listen(NAME, || tools(mode != "usar"), |n, a| d.run(n, a));
+    let mut d = Desk { browser: browser.into(), profile: profile.into(), view: view.into(), read: mode == "ler", from: (mode != ALL).then(|| from.iter().map(PathBuf::from).collect()), edge: None };
+    listen(NAME, || tools(mode == "ler"), |n, a| d.run(n, a));
     if let Some(e) = d.edge.take() {
         e.close();
     }
@@ -689,10 +762,24 @@ mod tests {
         assert_eq!(unpack(b"so isto"), None);
     }
     #[test]
+    fn so_envia_o_que_pode() {
+        let d = std::env::temp_dir().join(format!("smooth-crew-envio-{}", std::process::id()));
+        let (own, out) = (d.join("dele"), d.join("fora"));
+        [&own, &out].into_iter().for_each(|p| std::fs::create_dir_all(p).unwrap());
+        [own.join("a.png"), out.join("b.png")].iter().for_each(|p| std::fs::write(p, "x").unwrap());
+        let ask = |p: PathBuf| J::List(vec![p.to_string_lossy().as_ref().into()]);
+        let from = [own.clone()];
+        let ok = parcel(&ask(own.join("a.png")), Some(&from)).unwrap();
+        assert!(ok[0].ends_with(r"\dele\a.png") && !ok[0].starts_with(r"\"), "{ok:?}");
+        assert!(parcel(&ask(out.join("b.png")), Some(&from)).is_err() && parcel(&ask(own.join("..").join("fora").join("b.png")), Some(&from)).is_err());
+        assert!(parcel(&ask(out.join("b.png")), None).is_ok() && parcel(&ask(own.clone()), None).is_err() && parcel(&J::Null, None).is_err());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
     fn quem_so_le_nao_recebe_o_que_mexe() {
         assert_eq!(tools(true).list().len(), LOOK.len());
         assert_eq!(tools(false).list().len(), LOOK.len() + TOUCH.len());
-        let mut d = Desk { browser: PathBuf::new(), profile: PathBuf::new(), view: PathBuf::new(), read: true, edge: None };
+        let mut d = Desk { browser: PathBuf::new(), profile: PathBuf::new(), view: PathBuf::new(), read: true, from: None, edge: None };
         assert!(d.run("clicar", &J::Null).is_err());
         assert!(hear(NAME, &|| tools(true), &mut |n, a| d.run(n, a), &J::map([("method", "notifications/initialized".into())])).is_none());
     }

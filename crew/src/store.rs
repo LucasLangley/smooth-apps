@@ -7,6 +7,12 @@ use std::path::{Path, PathBuf};
 
 /// Quem usa o programa.
 pub const ME: u32 = 0;
+/// Quem escreve de fora, pelo MCP: o número com que assina, como se apresenta e o nome dele.
+/// Não é a pessoa nem alguém da equipe.
+pub const GUESTS: [(u32, &str, &str); 3] = [(u32::MAX - 4, "claude", "Claude Code"), (u32::MAX, "codex", "Codex"), (u32::MAX - 1, "outro", "Outro programa")];
+pub fn guest(id: u32) -> bool {
+    GUESTS.iter().any(|g| g.0 == id)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub enum Brain {

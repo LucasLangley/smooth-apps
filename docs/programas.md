@@ -259,11 +259,22 @@ Uma equipe de agentes que usa o Claude Code e o Codex já instalados no seu comp
 - **Anexos**: o clipe ao lado do campo escolhe arquivos, e dá para arrastar ou colar na conversa, até 12 por mensagem e 100 MB cada. Os agentes leem imagens, PDF, textos e documentos do Word, do Excel e do PowerPoint sem pedir permissão. O programa guarda uma cópia, e apagar a mensagem apaga a cópia; o seu arquivo fica como está.
 - **Permissões**: antes de mudar um arquivo, rodar um comando ou mexer num site, ele mostra o que vai fazer e espera. Dá para deixar um agente só ler, mudar a pasta dele sozinho ou ter **acesso total**. Com acesso total ele não pergunta nada: roda comandos, mexe em qualquer arquivo seu, usa os conectores e publica em sites. Um erro dele, ou um texto mal-intencionado numa página ou num e-mail, pode apagar arquivos ou gastar dinheiro sem você ver, então escolha só para quem precisa trabalhar sozinho.
 - **Agente principal**: cuida da equipe por conversa. Peça "põe todos no Opus e com acesso total", "cria um agente para responder e-mails" ou "desliga as rotinas do fim de semana", e ele muda, inclusive a si mesmo. Só obedece a quem escreve na conversa: rotinas, páginas, e-mails e colegas não mudam a equipe por ele. Para apagar alguém, a confirmação aparece para você.
-- **Navegador próprio**: cada agente tem o seu, separado do que você usa, sem janela e só aberto enquanto trabalha. O globo no alto da conversa o abre na tela, para você entrar nas contas que ele vai usar. Usa o Microsoft Edge ou, na falta dele, o Google Chrome.
+- **Navegador próprio**: cada agente tem o seu, separado do que você usa, sem janela e só aberto enquanto trabalha. O globo no alto da conversa o abre na tela, para você entrar nas contas que ele vai usar. Ele também envia fotos, vídeos e documentos para os sites: só da pasta dele, dos seus anexos e das imagens que fez, ou de qualquer lugar com acesso total. Usa o Microsoft Edge ou, na falta dele, o Google Chrome.
 - **Memória e habilidades**: cada agente guarda sozinho o que serve para outro dia, e isso vale em todas as conversas dele. O livro no alto da conversa mostra tudo o que ele guardou, e você apaga o que quiser. Uma habilidade é o passo a passo de um trabalho que se repete.
 - **Espaços**: separam assuntos, como trabalho e pessoal. O botão no alto da lista escolhe qual aparece, e o menu de cada conversa a leva para outro.
 - **Rotinas**: um pedido que se repete numa ou mais horas do dia, ou de tempos em tempos. Com "Só falar quando houver novidade", ela não aparece na conversa quando não há nada a contar. Só rodam com o programa aberto, e ele pode abrir escondido com o Windows. Para uma rotina mexer em sites sem ninguém olhando, escolha "Usar sozinho" no navegador do agente.
 - **Conectores (MCP)**: com "Usar as suas regras e conectores" ligado, o agente usa os que você já tem no Claude Code ou no Codex. Cada ferramenta pede licença, e "Permitir sempre esta ferramenta" libera só ela, só para aquele agente. Para voltar atrás, edite o agente e clique em "Rever".
+- **Falar com a equipe pelo Claude Code ou pelo Codex**: em qualquer conversa deles, peça "pergunte ao Instagram como foi o post de hoje". Eles veem a lista de agentes, mandam a mensagem e trazem a resposta, e tudo aparece também na conversa do agente, com o nome de quem escreveu. Para o agente, eles não são você: um pedido deles para comprar, publicar ou apagar fica esperando a sua confirmação na conversa. O Smooth Crew precisa estar aberto, mesmo escondido. Para ligar, rode uma vez cada linha:
+
+  ```powershell
+  claude mcp add --scope user smooth-crew -- "$env:LOCALAPPDATA\Programs\Smooth Apps\Smooth Crew.exe" --mcp claude
+  ```
+
+  ```powershell
+  codex mcp add smooth-crew -- "$env:LOCALAPPDATA\Programs\Smooth Apps\Smooth Crew.exe" --mcp codex
+  ```
+
+  Para desligar: `claude mcp remove --scope user smooth-crew` e `codex mcp remove smooth-crew`.
 - **Imagens** que o Codex cria e as fotos das páginas aparecem na conversa.
 - **T3 Code**: traz uma conversa de lá e continua com a mesma memória, e abre a pasta do agente lá. Só lê os dados do T3 Code, nunca escreve neles.
 - As conversas ficam só no seu computador, em `%LOCALAPPDATA%\Smooth Crew`. O que você pede vai para a Anthropic ou a OpenAI, como nos programas delas.

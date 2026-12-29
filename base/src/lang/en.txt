@@ -5244,6 +5244,8 @@
 "Escrever em \"{}\" · {}" = "Type in \"{}\" · {}"
 "Escolher em \"{}\" · {}" = "Choose in \"{}\" · {}"
 "Apertar {} · {}" = "Press {} · {}"
+"Enviar arquivo em \"{}\" · {}" = "Upload file to \"{}\" · {}"
+"Outro programa" = "Another program"
 "Abrir o navegador dele" = "Open its browser"
 "Espere ele terminar o que está fazendo" = "Wait for it to finish what it is doing"
 "O navegador não abriu" = "The browser did not open"

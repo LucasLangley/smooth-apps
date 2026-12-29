@@ -39,6 +39,8 @@ globalThis.crew ??= (() => {
       if (n.nodeType === 3) { const c = n.parentElement?.closest("label")?.control; if (!c || !acts(c) || !shown(c)) cur += n.data; return; }
       if (n.nodeType !== 1 && n.nodeType !== 11 && n.nodeType !== 9) return;
       if (n.nodeType === 1) {
+        // O campo de arquivo costuma ficar escondido atrás de um botão bonito.
+        if (n.tagName === "INPUT" && n.type === "file" && !shown(n)) { flush(); out.push(line(n)); return; }
         if (SKIP.includes(n.tagName.toUpperCase()) || n.getAttribute("aria-hidden") === "true" && !acts(n) || !shown(n)) return;
         if (n.tagName === "IFRAME") {
           flush();
@@ -119,5 +121,12 @@ globalThis.crew ??= (() => {
     tell(e);
     return {};
   };
-  return { read, place, press, ready, pick };
+  // O campo de arquivo da página, se há um só.
+  const only = many => {
+    const all = [];
+    const look = r => r.querySelectorAll("*").forEach(e => { if (e.tagName === "INPUT" && e.type === "file" && !e.disabled) all.push(e); if (e.shadowRoot) look(e.shadowRoot); });
+    look(document);
+    return all.length === 1 && (!many || all[0].multiple) ? all[0] : null;
+  };
+  return { read, place, press, ready, pick, only };
 })();
