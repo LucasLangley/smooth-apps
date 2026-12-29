@@ -1,7 +1,7 @@
 [package]
 name = "smooth-lens"
 description = "Aumenta um pedaço da tela"
-version = "1.18.0"
+version = "1.18.1"
 edition = "2021"
 license = "GPL-3.0-only"
 publish = false
