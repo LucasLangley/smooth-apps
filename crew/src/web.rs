@@ -140,7 +140,9 @@ pub struct View {
     at: SystemTime,
 }
 /// O tamanho da janela do navegador, e a menor pausa entre duas fotos.
-pub const SIZE: (f32, f32) = (1280.0, 900.0);
+pub const SIZE: (f32, f32) = (1440.0, 900.0);
+/// A borda da janela, que a página não ocupa. Com menos que 1440, o Instagram abre outro editor.
+const EDGE: f32 = 24.0;
 const PAUSE: Duration = Duration::from_millis(500);
 const VIEW: &str = "vista-";
 pub fn view(dir: &Path, run: &str) -> PathBuf {
@@ -217,7 +219,7 @@ impl Edge {
         mine(ours_out);
         mine(ours_in);
         let mut c = command(browser, profile);
-        c.args(["--headless=new", "--remote-debugging-pipe", &format!("--window-size={},{}", SIZE.0, SIZE.1), "--mute-audio", "--disable-gpu", "--disable-extensions", "--disable-background-networking", "--disable-component-update"]);
+        c.args(["--headless=new", "--remote-debugging-pipe", &format!("--window-size={},{}", SIZE.0 + EDGE, SIZE.1), "--mute-audio", "--disable-gpu", "--disable-extensions", "--disable-background-networking", "--disable-component-update"]);
         c.arg(format!("--remote-debugging-io-pipes={},{}", theirs_in.0 as usize, theirs_out.0 as usize)).arg("about:blank").creation_flags(0x0800_0000);
         let child = c.spawn();
         // As pontas dele ficam só com ele; assim, se ele cair, a leitura aqui termina.
@@ -518,7 +520,7 @@ impl Edge {
             "ler" => return Ok(self.page(a.get("desde").num().max(0.0) as usize, LONG)?.into()),
             "rolar" => {
                 let up = a.get("para").str() == "cima";
-                self.mouse("mouseWheel", 640.0, 450.0, &[("deltaX", 0.0.into()), ("deltaY", if up { -800.0 } else { 800.0 }.into())])?;
+                self.mouse("mouseWheel", 720.0, 450.0, &[("deltaX", 0.0.into()), ("deltaY", if up { -800.0 } else { 800.0 }.into())])?;
             }
             "voltar" => {
                 let h = self.call("Page.getNavigationHistory", J::map([]))?;
