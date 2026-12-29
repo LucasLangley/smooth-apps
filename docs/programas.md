@@ -267,11 +267,11 @@ Uma equipe de agentes que usa o Claude Code e o Codex já instalados no seu comp
 - **Falar com a equipe pelo Claude Code ou pelo Codex**: em qualquer conversa deles, peça "pergunte à Nina como está o site". Eles veem a lista de agentes, mandam a mensagem e trazem a resposta, e tudo aparece também na conversa do agente, com o nome de quem escreveu. Para o agente, eles não são você: um pedido deles para comprar, publicar ou apagar fica esperando a sua confirmação na conversa. O Smooth Crew precisa estar aberto, mesmo escondido. Para ligar, rode uma vez cada linha:
 
   ```powershell
-  claude mcp add --scope user smooth-crew -- "$env:LOCALAPPDATA\Programs\Smooth Apps\Smooth Crew.exe" --mcp claude
+  claude mcp add --scope user smooth-crew '--' "$env:LOCALAPPDATA\Programs\Smooth Apps\Smooth Crew.exe" --mcp claude
   ```
 
   ```powershell
-  codex mcp add smooth-crew -- "$env:LOCALAPPDATA\Programs\Smooth Apps\Smooth Crew.exe" --mcp codex
+  codex mcp add smooth-crew '--' "$env:LOCALAPPDATA\Programs\Smooth Apps\Smooth Crew.exe" --mcp codex
   ```
 
   Para desligar: `claude mcp remove --scope user smooth-crew` e `codex mcp remove smooth-crew`.
