@@ -1,5 +1,5 @@
 //! O desenho: a lista da esquerda, a conversa, o tópico e as telas de editar.
-use crate::store::{Agent, Brain, Kind, Leave, Msg, Room, State, Step, ME};
+use crate::store::{Agent, Brain, Chat, Kind, Leave, Msg, Room, State, Step, ME};
 use crate::text::{Page, Types};
 use crate::when::{clock, date, day, time};
 use crate::*;
@@ -66,6 +66,29 @@ const HANDS: f32 = 50.0;
 pub fn live(run: usize) -> u64 {
     run as u64 | 1 << 63
 }
+/// O texto `n` do que se falou com colegas numa mensagem: ele tem uma página só dele.
+fn piece(id: u64, n: usize) -> u64 {
+    id | 1 << 62 | (n as u64) << 40
+}
+/// A mensagem e o número de um texto desses.
+pub fn part(key: u64) -> Option<(u64, usize)> {
+    (key & 1 << 62 != 0).then_some((key & (1 << 63 | (1 << 40) - 1), (key >> 40 & 0x3f_ffff) as usize))
+}
+/// Os colegas com quem se falou, na ordem.
+fn mates(v: &[Chat]) -> Vec<u32> {
+    v.iter().fold(vec![], |mut a, c| {
+        if !a.contains(&c.with) {
+            a.push(c.with);
+        }
+        a
+    })
+}
+/// A linha que diz com quem ele falou, e o que se leu abrindo ela.
+const PILL: f32 = 34.0;
+const TOLD: f32 = 620.0;
+/// O vão entre as imagens de um grupo, e quantas aparecem antes de abrir.
+const SLIT: f32 = 4.0;
+const FEW: usize = 4;
 
 /// O que tem um nome só, sem número, ganha sempre a mesma cor.
 fn hash(name: &str) -> u32 {
@@ -544,11 +567,12 @@ impl Crew {
             }
             let head = last.is_none_or(|l| l.from != m.from || m.at - l.at > 300) || m.from != ME || !m.by.is_empty();
             let tw = if m.from == ME { mw } else { tw };
-            let body = if m.text.is_empty() { 0.0 } else { page(m.id, &m.text, tw) } + self.pics_h(&self.shown(m), tw) + others(m).count() as f32 * FILE;
+            let body = if m.text.is_empty() { 0.0 } else { page(m.id, &m.text, tw) } + self.group(m.id, &self.shown(m), tw).1.1 + others(m).count() as f32 * FILE;
             let mut h = if head { 30.0 } else { 2.0 } + if body > 0.0 { body + GAP.1 * 2.0 } else { 0.0 };
             if !m.steps.is_empty() {
                 h += 26.0 + if self.open.contains(&m.id) { m.steps.iter().map(|s| step_h(p, s, tw)).sum::<f32>() + 4.0 } else { 0.0 };
             }
+            h += self.told_h(m.id, &m.chats, tw, &mut page);
             if !side && self.msgs.iter().any(|r| r.thread == m.id) {
                 h += 34.0;
             }
@@ -560,7 +584,8 @@ impl Crew {
             if !r.text.trim().is_empty() {
                 h += page(live(r.id), &r.text, tw);
             }
-            let pics = self.pics_h(&self.made(r), tw);
+            h += self.told_h(live(r.id), &r.chats, tw, &mut page);
+            let pics = self.group(live(r.id), &self.made(r), tw).1.1;
             h += pics + if pics > 0.0 || !r.text.trim().is_empty() { GAP.1 * 2.0 + 4.0 } else { 0.0 };
             h += window(r, tw).map_or(0.0, |v| v.1 + 8.0) + if r.hand.0 == web::Hand::Agent { 0.0 } else { HANDS + 8.0 };
             if let Some(a) = r.asks.first() {
@@ -601,34 +626,63 @@ impl Crew {
     fn made(&self, r: &Run) -> Vec<PathBuf> {
         r.pics.iter().map(|n| store::pic(&self.dir, n)).collect()
     }
-    fn pics_h(&self, v: &[PathBuf], w: f32) -> f32 {
-        v.iter().map(|n| self.pic_size(n, w).1 + 10.0).sum()
+    /// Onde fica cada imagem de uma mensagem, e o tamanho do grupo. Uma aparece inteira; várias dividem
+    /// um quadro, e o que passa de quatro espera a pessoa abrir.
+    fn group(&self, id: u64, v: &[PathBuf], w: f32) -> (Vec<Rect>, (f32, f32)) {
+        if v.len() < 2 {
+            let Some((a, b)) = v.first().map(|n| self.pic_size(n, w)) else { return Default::default() };
+            return (vec![rect(0.0, 6.0, a, b)], (a, b + 10.0));
+        }
+        let w = w.min(PIC);
+        let all = v.len() > FEW && self.spread.contains(&id);
+        let cols = if all { 3 } else { 2 };
+        let cell = |cols: usize| (w - SLIT * (cols - 1) as f32) / cols as f32;
+        let (a, b) = (cell(cols), (cell(cols) * 0.7).round());
+        // Três: a primeira em cima, de ponta a ponta.
+        let lead = v.len() == 3;
+        let first = if lead { (w * 0.56).round() + SLIT } else { 0.0 };
+        let n = if all { v.len() } else { v.len().min(FEW) };
+        let at = |i: usize| match i.checked_sub(lead as usize) {
+            None => rect(0.0, 6.0, w, first - SLIT),
+            Some(i) => rect((i % cols) as f32 * (a + SLIT), 6.0 + first + (i / cols) as f32 * (b + SLIT), a, b),
+        };
+        let spots: Vec<Rect> = (0..n).map(at).collect();
+        let end = spots.last().map_or(0.0, |r| r.bottom());
+        (spots, (w, end + 4.0 + if all { 30.0 } else { 0.0 }))
     }
     #[allow(clippy::too_many_arguments)]
-    fn draw_pics(&self, p: &Painter, ui: &mut Ui<Act>, id: u64, v: &[PathBuf], x: f32, mut y: f32, w: f32, view: Option<Rect>) {
-        for (i, n) in v.iter().enumerate() {
-            let (a, b) = self.pic_size(n, w);
-            let r = rect(x, y + 6.0, a, b);
-            y += b + 10.0;
+    fn draw_pics(&self, p: &Painter, ui: &mut Ui<Act>, id: u64, v: &[PathBuf], x: f32, y: f32, w: f32, view: Option<Rect>) {
+        let (spots, (wide, high)) = self.group(id, v, w);
+        let q = if v.len() > 1 { 9.0 } else { 14.0 };
+        let rest = v.len() - spots.len();
+        for (i, (n, at)) in v.iter().zip(&spots).enumerate() {
+            let r = rect(x + at.x, y + at.y, at.w, at.h);
             if !p.sees(r) {
                 continue;
             }
+            let (w, h) = ((r.w * p.scale).round().max(1.0) as u32, (r.h * p.scale).round().max(1.0) as u32);
+            let key = (n.clone(), w, h);
             let mut all = self.pics.borrow_mut();
-            if all.len() > 12 && !all.contains_key(n) {
+            if all.len() > 60 && !all.contains_key(&key) {
                 // Só as que estão por perto ficam na memória.
                 all.clear();
             }
-            let pic = all.entry(n.clone()).or_insert_with(|| {
+            let pic = all.entry(key).or_insert_with(|| {
                 let i = Image::load(n).ok()?;
-                let (w, h) = ((a * p.scale).round() as u32, (b * p.scale).round() as u32);
-                Some(if w < i.w { i.resize(w.max(1), h.max(1)).ok()? } else { i }.bitmap())
+                // Num grupo, o que sobra da imagem fica de fora do quadro dela.
+                let (iw, ih) = (i.w as f32, i.h as f32);
+                let k = (iw / r.w).min(ih / r.h);
+                let (cw, ch) = ((r.w * k).round().clamp(1.0, iw), (r.h * k).round().clamp(1.0, ih));
+                let i = if v.len() > 1 { i.crop(((iw - cw) / 2.0) as i32, ((ih - ch) / 3.0) as i32, cw as i32, ch as i32)? } else { i };
+                Some(if w < i.w { i.resize(w, h).ok()? } else { i }.bitmap())
             });
+            let more = rest > 0 && i + 1 == spots.len();
             match pic {
                 Some(m) => {
-                    p.image(m, r, 14.0, 1.0);
-                    p.stroke(r, 14.0, 1.0, ui.pal.line);
-                    if seen(view, r) {
-                        ui.round(r, 14.0, Act::Pic(id, i as u8));
+                    p.image(m, r, q, 1.0);
+                    p.stroke(r, q, 1.0, ui.pal.line);
+                    if !more && seen(view, r) {
+                        ui.round(r, q, Act::Pic(id, i as u8));
                     }
                 }
                 None => {
@@ -637,8 +691,99 @@ impl Crew {
                     p.text(tr!("A imagem não está mais aqui"), rect(r.x + 42.0, r.y, r.w - 48.0, r.h), style(12.5, 500, ui.pal.dim, Align::Left));
                 }
             }
+            if more {
+                // A que está embaixo do número também conta: ela mal se vê.
+                p.fill(r, q, rgb(0).alpha(0.58));
+                p.text(&format!("+{}", rest + 1), r, style(26.0, 650, Color::WHITE, Align::Center));
+                if seen(view, r) {
+                    ui.round(r, q, Act::Spread(id));
+                }
+            }
             self.spots.borrow_mut().push((view.is_some(), id, i as u8, r));
         }
+        if v.len() > FEW && rest == 0 {
+            let c = rect(x, y + high - 28.0, wide, 26.0);
+            p.text(tr!("Mostrar menos"), c, style(12.5, 600, ui.pal.accent, Align::Center));
+            if seen(view, c) {
+                ui.round(c, 8.0, Act::Spread(id));
+            }
+        }
+    }
+    /// A altura das conversas com colegas de uma mensagem, fechadas ou abertas.
+    fn told_h(&self, id: u64, v: &[Chat], tw: f32, page: &mut impl FnMut(u64, &str, f32) -> f32) -> f32 {
+        let w = tw.min(TOLD) - 56.0;
+        mates(v).into_iter().map(|a| {
+            if !self.told.contains(&(id, a)) {
+                return PILL;
+            }
+            let each = v.iter().enumerate().filter(|(_, c)| c.with == a).map(|(i, c)| {
+                let said = if c.said.is_empty() { 20.0 } else { page(piece(id, i * 2 + 1), &c.said, w) };
+                page(piece(id, i * 2), &c.sent, w) + said + 60.0
+            });
+            PILL + 12.0 + each.sum::<f32>() + 34.0 + 8.0
+        }).sum()
+    }
+    /// Com quem ele falou enquanto respondia; aberta, mostra o que se disse. Devolve a altura.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_told(&self, p: &mut Painter, ui: &mut Ui<Act>, (id, from): (u64, u32), v: &[Chat], (x, top, tw): (f32, f32, f32), side: bool, view: Option<Rect>) -> f32 {
+        let (pal, mut y) = (ui.pal, top);
+        let now = id >> 63 == 1;
+        for a in mates(v) {
+            let open = self.told.contains(&(id, a));
+            let (me, mate) = (self.name(from), self.name(a));
+            let silent = v.iter().any(|c| c.with == a && c.said.is_empty());
+            let s = match (silent, now) {
+                (true, true) => tr!("{} está falando com {}", me, mate),
+                (true, false) => tr!("{} escreveu para {}", me, mate),
+                _ => tr!("{} conversou com {}", me, mate),
+            };
+            let c = rect(x, y + 2.0, (p.measure(&s, 12.5, 600) + 74.0).min(tw), PILL - 6.0);
+            p.fill(c, 14.0, pal.accent.alpha(if pal.dark { 0.2 } else { 0.13 }));
+            face(p, rect(c.x + 21.0, c.y + 5.0, 18.0, 18.0), &mate, a);
+            face(p, rect(c.x + 7.0, c.y + 5.0, 18.0, 18.0), &me, from);
+            p.text(&s, rect(c.x + 46.0, c.y, c.w - 68.0, c.h), style(12.5, 600, pal.text, Align::Left));
+            p.icon(if open { '\u{E70D}' } else { '\u{E76C}' }, rect(c.right() - 23.0, c.y, 16.0, c.h), 9.0, pal.dim);
+            if seen(view, c) {
+                ui.round(c, 14.0, Act::Told(id, a));
+            }
+            y += PILL;
+            if !open {
+                continue;
+            }
+            let w = tw.min(TOLD);
+            let get = |n: usize| self.pages.get(&(piece(id, n), side));
+            let mine: Vec<(usize, &Chat)> = v.iter().enumerate().filter(|(_, c)| c.with == a).collect();
+            let h = 12.0 + 34.0 + mine.iter().map(|(i, c)| get(i * 2).map_or(0.0, |g| g.h) + if c.said.is_empty() { 20.0 } else { get(i * 2 + 1).map_or(0.0, |g| g.h) } + 60.0).sum::<f32>();
+            let b = rect(x, y, w, h);
+            p.fill(b, 15.0, pal.track);
+            p.stroke(b, 15.0, 1.0, pal.line);
+            y += 12.0;
+            for (i, c) in mine {
+                for (n, who, name, s) in [(i * 2, from, &me, &c.sent), (i * 2 + 1, a, &mate, &c.said)] {
+                    face(p, rect(x + 12.0, y, 20.0, 20.0), name, who);
+                    p.text(name, rect(x + 42.0, y, w - 56.0, 20.0), style(12.5, 700, pal.text, Align::Left));
+                    y += 21.0;
+                    let g = get(n).filter(|_| !s.is_empty());
+                    if let Some(g) = g {
+                        self.wordy(ui, side, piece(id, n), g, (x + 42.0, y), view);
+                        g.draw(p, &pal, x + 42.0, y, self.marks(piece(id, n), side), |r, c| if seen(view, r) { ui.round(r, 7.0, Act::Click(piece(id, n), side, c)) });
+                    } else {
+                        p.text(tr!("Ainda não respondeu"), rect(x + 42.0, y, w - 56.0, 20.0), style(12.5, 450, pal.dim, Align::Left));
+                    }
+                    y += g.map_or(20.0, |g| g.h) + 9.0;
+                }
+            }
+            if let Some(r) = v.iter().find(|c| c.with == a).map(|c| c.room).filter(|r| self.book.room(*r).is_some()) {
+                let s = tr!("Abrir a conversa com {}", mate);
+                let c = rect(x + 34.0, y - 1.0, (p.measure(&s, 12.5, 600) + 16.0).min(w - 40.0), 26.0);
+                p.text(&s, c, style(12.5, 600, pal.accent, Align::Center));
+                if seen(view, c) {
+                    ui.round(c, 8.0, Act::Room(r));
+                }
+            }
+            y = b.bottom() + 8.0;
+        }
+        y - top
     }
     pub fn paint_feed(&self, p: &mut Painter, ui: &mut Ui<Act>, side: bool, (x, y): (f32, f32), view: Option<Rect>) {
         let pal = ui.pal;
@@ -744,8 +889,9 @@ impl Crew {
         // O balão tem a largura do que há de mais largo nele.
         let tw = if own { self.inner(q.w, side).2 } else { tw };
         let file = |p: &Painter, n: &str| (p.measure(n, 13.0, 550) + 58.0).min(tw);
-        let wide = pics.iter().map(|n| self.pic_size(n, tw).0).chain(others(m).map(|x| file(p, x.1))).fold(page.map_or(0.0, |g| g.wide), f32::max);
-        let high = page.map_or(0.0, |g| g.h) + self.pics_h(&pics, tw) + others(m).count() as f32 * FILE;
+        let (_, (pw, ph)) = self.group(m.id, &pics, tw);
+        let wide = std::iter::once(pw).chain(others(m).map(|x| file(p, x.1))).fold(page.map_or(0.0, |g| g.wide), f32::max);
+        let high = page.map_or(0.0, |g| g.h) + ph + others(m).count() as f32 * FILE;
         let left = if own { q.right() - if side { 14.0 } else { 22.0 } - wide - GAP.0 * 2.0 } else { q.x + bx };
         let right = left + wide + GAP.0 * 2.0;
         let mut y = q.y + if r.head { 30.0 } else { 2.0 };
@@ -782,6 +928,7 @@ impl Crew {
                 y += 4.0;
             }
         }
+        y += self.draw_told(p, ui, (m.id, m.from), &m.chats, (left, y, tw), side, view);
         let b = rect(left, y, right - left, high + GAP.1 * 2.0);
         if high > 0.0 {
             p.fill(b, 16.0, if m.state == State::Failed { pal.warn.alpha(0.13) } else if own { pal.accent.alpha(if pal.dark { 0.34 } else { 0.2 }) } else { pal.track });
@@ -792,7 +939,7 @@ impl Crew {
                 y += g.h;
             }
             self.draw_pics(p, ui, m.id, &pics, x, y, tw, view);
-            y += self.pics_h(&pics, tw);
+            y += ph;
             for (i, n) in others(m) {
                 let c = rect(x, y + 4.0, file(p, n), FILE - 8.0);
                 draw_file(p, &pal, c, n);
@@ -911,10 +1058,12 @@ impl Crew {
         }
         let page = self.pages.get(&(live(l.id), side)).filter(|_| !l.text.trim().is_empty());
         let pics = self.made(l);
-        let high = page.map_or(0.0, |g| g.h) + self.pics_h(&pics, tw);
+        let (_, (pw, ph)) = self.group(live(l.id), &pics, tw);
+        let high = page.map_or(0.0, |g| g.h) + ph;
+        y += self.draw_told(p, ui, (live(l.id), l.agent), &l.chats, (x, y, tw), side, view);
         if high > 0.0 {
             y += 2.0;
-            let wide = pics.iter().map(|n| self.pic_size(n, tw).0).fold(page.map_or(0.0, |g| g.wide), f32::max);
+            let wide = page.map_or(0.0, |g| g.wide).max(pw);
             p.fill(rect(x, y, wide + GAP.0 * 2.0, high + GAP.1 * 2.0), 16.0, pal.track);
             if let Some(g) = page {
                 self.wordy(ui, side, live(l.id), g, (x + GAP.0, y + GAP.1), view);

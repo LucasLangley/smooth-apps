@@ -42,6 +42,12 @@ pub fn talk() -> Vec<Msg> {
         m(10, ME, 14, "@Téo faz uma imagem para a capa do site, com um pão saindo do forno"),
         m(12, ME, 20, "@Nina como foi a noite do site? Mostra numa tabela"),
         Msg { secs: 52, steps: vec![s(Kind::Run, "npm run resumo")], ..m(13, 1, 19, "Noite tranquila. Só o carrinho merece uma olhada:\n\n| Área | 27/12 | Pedidos | Situação |\n|---|---|---|---|\n| `carrinho` | 24 chamadas, todas certas; média de 1,5 s e máximo de 2,7 s | 41 | **olhar** |\n| Outras páginas | cardápio 8, encomendas 2, contato 1; todas certas | 11 | ok |\n| Entrar na conta | 34 cadastros (14 Google, 10 Apple, 5 por e-mail, 5 sem conta); 1 código por e-mail recusado | 34 | ok |\n| Banco | 104 MB de 500 MB | 1.284 | ok |\n\nOs cadastros dos últimos dias:\n\n```grafico\ntipo: colunas\ntítulo: Cadastros por dia\nséries: Google; Apple; E-mail\nseg: 14; 10; 5\nter: 9; 12; 4\nqua: 17; 11; 6\nqui: 21; 13; 3\nsex: 26; 15; 7\n```\n\n```grafico\ntipo: linha\ntítulo: Vendas da semana\nunidade: R$\nseg: 820\nter: 640\nqua: 910\nqui: 1180\nsex: 1540\nsáb: 2210\ndom: 1890\n```\n\n```grafico\ntipo: barras\ntítulo: O que mais saiu\nPão francês: 312\nBolo de cenoura: 96\nSonho de creme: 74\nTorta de frango: 41\n```") },
+        Msg {
+            secs: 96,
+            pics: (1..18).map(|n| format!("tela-{n}.png")).collect(),
+            chats: vec![Chat { with: 4, room: 15, msg: 90, sent: "Rui, qual fornecedor de farinha saiu mais em conta este mês? Preciso do nome e do preço para a página.".into(), said: "O **Moinho Azul**, a R$ 4,10 o quilo.\n\n- entrega às terças\n- pedido mínimo de 25 kg".into() }, Chat { with: 3, room: 14, msg: 91, sent: "Lia, escreve uma frase para a capa?".into(), said: String::new() }],
+            ..m(15, 1, 12, "Passei por todas as telas do site. O preço da farinha é o que o Rui achou.")
+        },
         Msg { secs: 38, pics: vec!["capa.png".into()], steps: vec![s(Kind::Pic, "um pão saindo do forno, luz quente")], ..m(11, 2, 13, "Pronta. Deixei espaço à esquerda para o título.") },
         m(9, ME, 1, "@Nina publica a versão de teste para eu ver no celular"),
     ]
@@ -71,4 +77,11 @@ pub fn pictures(dir: &std::path::Path) {
     }
     let _ = std::fs::create_dir_all(dir.join("imagens"));
     let _ = i.save(&dir.join("imagens").join("capa.png"));
+    // As telas do site, cada uma de uma cor e de um formato.
+    for n in 1..18u32 {
+        let (w, h) = [(720, 450), (450, 720), (600, 600)][n as usize % 3];
+        let mut s = i.crop(0, 0, 640, 640).and_then(|i| i.resize(w, h).ok()).unwrap_or(smooth_base::pic::Image::new(w, h, [90, 90, 90, 255]));
+        s.px.chunks_exact_mut(4).for_each(|c| (0..3).for_each(|k| c[k] = (c[k] as u32 * (110 + (n * (37 + 29 * k as u32)) % 140) / 200).min(255) as u8));
+        let _ = s.save(&dir.join("imagens").join(format!("tela-{n}.png")));
+    }
 }

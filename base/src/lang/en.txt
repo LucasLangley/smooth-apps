@@ -5343,3 +5343,8 @@
 "O navegador está com você, e {} espera" = "You have the browser, and {} is waiting"
 "O navegador de {}" = "{}'s browser"
 "Abrindo o navegador…" = "Opening the browser…"
+"{} está falando com {}" = "{} is talking with {}"
+"{} escreveu para {}" = "{} wrote to {}"
+"{} conversou com {}" = "{} talked with {}"
+"Ainda não respondeu" = "No reply yet"
+"Abrir a conversa com {}" = "Open the conversation with {}"

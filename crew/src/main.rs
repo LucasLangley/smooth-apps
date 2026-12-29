@@ -35,7 +35,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use store::{Agent, Book, Brain, Kind, Leave, Msg, Room, Routine, State, Step, Web, ME};
+use store::{Agent, Book, Brain, Chat, Kind, Leave, Msg, Room, Routine, State, Step, Web, ME};
 use text::{Click, Page, Spot};
 use windows::core::Result;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -135,6 +135,10 @@ pub enum Act {
     /// Tira o navegador da conversa.
     Fold,
     Steps(u64),
+    /// Todas as imagens de uma mensagem, ou só as quatro primeiras.
+    Spread(u64),
+    /// O que quem respondeu nesta mensagem falou com um colega.
+    Told(u64, u32),
     Thread(u64),
     CloseThread,
     Older,
@@ -203,6 +207,7 @@ struct Run {
     text: String,
     steps: Vec<(String, Step)>,
     pics: Vec<String>,
+    chats: Vec<Chat>,
     asks: Vec<Ask>,
     start: Instant,
     /// A mensagem da rotina calada que o chamou; 0 é nenhuma.
@@ -309,7 +314,7 @@ pub struct Crew {
     t3: bool,
     opened: (Sender<bool>, Receiver<bool>),
     /// As imagens à vista, do tamanho em que aparecem.
-    pics: RefCell<HashMap<PathBuf, Option<Rc<Bitmap>>>>,
+    pics: RefCell<HashMap<(PathBuf, u32, u32), Option<Rc<Bitmap>>>>,
     sizes: RefCell<HashMap<PathBuf, (f32, f32)>>,
     /// Onde cada uma está, no tópico ou fora dele.
     spots: RefCell<Vec<(bool, u64, u8, Rect)>>,
@@ -319,6 +324,9 @@ pub struct Crew {
     rows: [Vec<Line>; 2],
     tall: [f32; 2],
     open: HashSet<u64>,
+    /// As mensagens com todas as imagens à vista, e as conversas com colegas abertas.
+    spread: HashSet<u64>,
+    told: HashSet<(u64, u32)>,
     /// O quanto rolaram a lista da esquerda, o tópico e a lista de quem está no canal.
     slide: [f32; 3],
     slack: [f32; 3],
@@ -417,7 +425,10 @@ impl Crew {
         self.quotes.get(&(self.room, if f == REPLY { self.thread.unwrap_or(0) } else { 0 }))
     }
     fn cite(&mut self, d: &mut Desk<Self>, id: u64, side: bool, s: String) {
-        let from = self.msgs.iter().find(|m| m.id == id).map(|m| m.from).or_else(|| self.runs.iter().find(|r| draw::live(r.id) == id).map(|r| r.agent));
+        let (at, n) = draw::part(id).map_or((id, None), |(m, n)| (m, Some(n)));
+        let from = self.msgs.iter().find(|m| m.id == at).map(|m| (m.from, &m.chats)).or_else(|| self.runs.iter().find(|r| draw::live(r.id) == at).map(|r| (r.agent, &r.chats)));
+        // Numa conversa com um colega, as pares são de quem escreveu e as ímpares, do colega.
+        let from = from.map(|(a, v)| n.filter(|n| n % 2 == 1).and_then(|n| v.get(n / 2)).map_or(a, |c| c.with));
         let Some(from) = from.filter(|_| !s.trim().is_empty()) else { return };
         // As colunas de uma tabela não se alinham numa citação.
         let s = s.replace('\t', " · ");
@@ -429,6 +440,14 @@ impl Crew {
         }
         self.focus = f;
         self.follow(d, was);
+    }
+    /// A resposta que chegou depois de a mensagem ser gravada está na conversa do colega.
+    fn catch_up(&mut self, id: u64) {
+        let Some(m) = self.msgs.iter_mut().find(|m| m.id == id) else { return };
+        for c in m.chats.iter_mut().filter(|c| c.said.is_empty()) {
+            let v = store::tail(&self.dir, c.room, TAIL * 6).0;
+            c.said = v.into_iter().find(|m| m.id > c.msg && m.from == c.with && m.thread == 0).map(|m| m.text).unwrap_or_default();
+        }
     }
     /// O trecho marcado neste balão.
     fn marks(&self, id: u64, side: bool) -> Option<(Spot, Spot)> {
@@ -525,7 +544,7 @@ impl Crew {
         self.pics = Default::default();
         self.sizes = Default::default();
         self.paras.clear();
-        self.open = HashSet::new();
+        (self.open, self.spread, self.told) = Default::default();
         self.load();
         self.sync(d);
         self.seen(d);
@@ -913,7 +932,7 @@ impl Crew {
         let prompt = out.map_or(prompt.clone(), |n| prompt + &team::outside(&n));
         self.count += 1;
         let id = self.count;
-        let mut run = Run { id, agent: w.agent, room: w.room, thread: w.thread, hop: w.hop, quiet: w.quiet, mine: w.mine, upto, line: None, text: String::new(), steps: vec![], pics: vec![], asks: vec![], start: Instant::now(), ended: false, stopped: false, again, wide: false, view: None, lens: Default::default(), big: false, hand: Default::default() };
+        let mut run = Run { id, agent: w.agent, room: w.room, thread: w.thread, hop: w.hop, quiet: w.quiet, mine: w.mine, upto, line: None, text: String::new(), steps: vec![], pics: vec![], chats: vec![], asks: vec![], start: Instant::now(), ended: false, stopped: false, again, wide: false, view: None, lens: Default::default(), big: false, hand: Default::default() };
         let mut fail = None;
         if self.real {
             let _ = std::fs::create_dir_all(&agent.folder);
@@ -1043,6 +1062,9 @@ impl Crew {
         for &agent in who {
             let (room, msg) = (chief::direct(&mut self.book, agent), self.book.id());
             self.push(d, room, Msg { id: msg, from: me, at: store::now(), text: text.into(), ..Msg::default() });
+            if let Some(r) = self.runs.iter_mut().find(|r| r.id == run) {
+                r.chats.push(Chat { with: agent, room, msg, sent: long(text, 12_000), said: String::new() });
+            }
             if owed {
                 self.owed.push(Owed { run, agent, room, msg, said: None });
             }
@@ -1232,8 +1254,20 @@ impl Crew {
                     // Se quem é de fora não ficou esperando, a pessoa é que precisa saber.
                     told |= o.run < chief::GUEST || self.holds.iter().any(|h| h.run == o.run);
                 }
+                if thread == 0 && !text.is_empty() {
+                    // Quem escreveu para ele mostra a resposta na própria conversa, tenha esperado ou não.
+                    let mine = |c: &&mut Chat| c.said.is_empty() && (c.with, c.room) == (agent, room) && c.msg <= upto;
+                    self.runs.iter_mut().flat_map(|r| &mut r.chats).filter(mine).for_each(|c| c.said = long(&text, 12_000));
+                    self.msgs.iter_mut().flat_map(|m| &mut m.chats).filter(mine).for_each(|c| c.said = long(&text, 12_000));
+                }
+                // O que a pessoa abriu enquanto ele trabalhava continua aberto.
+                if self.spread.remove(&draw::live(id)) {
+                    self.spread.insert(mid);
+                }
+                self.told = std::mem::take(&mut self.told).into_iter().map(|(m, a)| (if m == draw::live(id) { mid } else { m }, a)).collect();
+                let chats = std::mem::take(&mut self.runs[i].chats);
                 let head = format!("{}: {}", self.name(agent), trim(if text.is_empty() && !pics.is_empty() { tr!("fez uma imagem") } else { &text }, 120));
-                self.push(d, room, Msg { id: mid, from: agent, at: store::now(), text, thread, steps, state, secs, pics, ..Msg::default() });
+                self.push(d, room, Msg { id: mid, from: agent, at: store::now(), text, thread, steps, state, secs, pics, chats, ..Msg::default() });
                 self.queue(next.into_iter().map(|agent| Wait { agent, room, thread, hop: hop + 1, quiet: 0, mine: false }));
                 // O que vai para o principal, é ele quem conta.
                 if state != State::Stopped && !told {
@@ -1244,7 +1278,7 @@ impl Crew {
             Out::Gone => {
                 let r = self.runs.remove(i);
                 self.paras.remove(&id);
-                self.pages.retain(|k, _| k.0 != draw::live(id));
+                self.pages.retain(|k, _| k.0 != draw::live(id) && draw::part(k.0).is_none_or(|p| p.0 != draw::live(id)));
                 web::clean(&web::view(&self.dir, &pass(id)));
                 if r.hand.0 == web::Hand::Person && !r.hand.1.is_empty() {
                     if let Some(s) = self.stage.as_mut().filter(|s| s.agent == agent) {
@@ -1538,7 +1572,7 @@ impl Program for Crew {
         let mut s = Crew {
             broken: book.is_none(), book: book.unwrap_or_default(), dir, real, look: Look::Chat, room: 0, msgs: vec![], more: false, read: TAIL, thread: None, runs: vec![], waits: vec![], owed: vec![], holds: vec![], stage: None, knock: Default::default(), count: 0, always: HashSet::new(), tx, rx,
             fields: Default::default(), left: [0.0; FIELDS], areas: Default::default(), focus: SAY, held: false, drafts: HashMap::new(), clips: HashMap::new(), quotes: HashMap::new(), mark: None, words: Default::default(), agent: Agent::default(), place: Room::default(), pages: HashMap::new(), types: None, paras: HashMap::new(),
-            rows: Default::default(), tall: [0.0; 2], routine: Routine::default(), talks: vec![], space: d.saved("espaco").unwrap_or_default().to_string(), naming: Default::default(), mind: Default::default(), mind_h: Default::default(), t3: t3::here(), opened: channel(), pics: Default::default(), sizes: Default::default(), spots: Default::default(), open: HashSet::new(), slide: [0.0; 3], slack: [0.0; 3], say_h: [42.0; 2], high: 0.0, drawn: 0, over: None, active: true, called: None, tray: false, have: [Brain::Claude, Brain::Codex].map(|b| brain::exe(b).is_some()),
+            rows: Default::default(), tall: [0.0; 2], routine: Routine::default(), talks: vec![], space: d.saved("espaco").unwrap_or_default().to_string(), naming: Default::default(), mind: Default::default(), mind_h: Default::default(), t3: t3::here(), opened: channel(), pics: Default::default(), sizes: Default::default(), spots: Default::default(), open: HashSet::new(), spread: HashSet::new(), told: HashSet::new(), slide: [0.0; 3], slack: [0.0; 3], say_h: [42.0; 2], high: 0.0, drawn: 0, over: None, active: true, called: None, tray: false, have: [Brain::Claude, Brain::Codex].map(|b| brain::exe(b).is_some()),
         };
         #[cfg(debug_assertions)]
         if !real {
@@ -1882,6 +1916,17 @@ impl Program for Crew {
             Act::Steps(id) => {
                 if !self.open.remove(&id) {
                     self.open.insert(id);
+                }
+            }
+            Act::Spread(id) => {
+                if !self.spread.remove(&id) {
+                    self.spread.insert(id);
+                }
+            }
+            Act::Told(id, with) => {
+                if !self.told.remove(&(id, with)) {
+                    self.told.insert((id, with));
+                    self.catch_up(id);
                 }
             }
             Act::Thread(id) => {
@@ -2385,7 +2430,11 @@ impl Crew {
         Ok(())
     }
     fn pic(&self, id: u64, n: u8) -> Option<PathBuf> {
-        self.shown(self.msgs.iter().find(|m| m.id == id)?).into_iter().nth(n as usize)
+        let v = match self.msgs.iter().find(|m| m.id == id) {
+            Some(m) => self.shown(m),
+            None => self.runs.iter().find(|r| draw::live(r.id) == id)?.pics.iter().map(|n| store::pic(&self.dir, n)).collect(),
+        };
+        v.into_iter().nth(n as usize)
     }
     fn pic_at(&self, d: &Desk<Self>, id: u64) -> Option<u8> {
         let (x, y) = d.mouse?;

@@ -148,6 +148,14 @@ pub enum State {
     Good,
     Failed,
     Stopped,
+}/// Uma mensagem a um colega, e o que ele respondeu, se já respondeu.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Chat {
+    pub with: u32,
+    pub room: u32,
+    pub msg: u64,
+    pub sent: String,
+    pub said: String,
 }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Msg {
@@ -162,6 +170,8 @@ pub struct Msg {
     pub secs: u32,
     /// Imagens feitas pelo agente, na pasta `imagens`.
     pub pics: Vec<String>,
+    /// O que ele falou com os colegas enquanto respondia.
+    pub chats: Vec<Chat>,
     /// Os arquivos que a pessoa mandou, na pasta desta mensagem em `anexos`.
     pub files: Vec<String>,
     /// A rotina que mandou.
@@ -285,6 +295,9 @@ impl Msg {
         if !self.pics.is_empty() {
             v.push(("imagens", J::List(self.pics.iter().map(|p| p.as_str().into()).collect())));
         }
+        if !self.chats.is_empty() {
+            v.push(("conversas", J::List(self.chats.iter().map(|c| J::map([("com", n(c.with)), ("sala", n(c.room)), ("mensagem", n(c.msg)), ("disse", c.sent.as_str().into()), ("respondeu", c.said.as_str().into())])).collect())));
+        }
         if !self.files.is_empty() {
             v.push(("anexos", J::List(self.files.iter().map(|p| p.as_str().into()).collect())));
         }
@@ -305,6 +318,7 @@ impl Msg {
             secs: j.get("segundos").num() as u32,
             // Só o nome: um arquivo mexido não aponta para fora da pasta.
             pics: names(j.get("imagens")),
+            chats: j.get("conversas").list().iter().map(|c| Chat { with: c.get("com").num() as u32, room: c.get("sala").num() as u32, msg: c.get("mensagem").num() as u64, sent: c.get("disse").str().into(), said: c.get("respondeu").str().into() }).collect(),
             files: names(j.get("anexos")),
             by: j.get("rotina").str().into(),
         }
@@ -500,6 +514,12 @@ mod tests {
         std::fs::write(d.join("equipe.json"), "{quebrado").unwrap();
         assert_eq!(Book::load(&d), None);
         let _ = std::fs::remove_dir_all(&d);
+    }
+    #[test]
+    fn what_was_said_to_a_mate_comes_back() {
+        let m = Msg { id: 3, chats: vec![Chat { with: 2, room: 9, msg: 1, sent: "oi \"você\"\n1".into(), said: String::new() }, Chat { with: 4, room: 8, msg: 2, sent: "e aí".into(), said: "tudo".into() }], ..Msg::default() };
+        assert_eq!(Msg::read(&m.json()), m);
+        assert!(Msg::read(&Msg { id: 1, ..Msg::default() }.json()).chats.is_empty(), "as mensagens de antes não têm");
     }
     #[test]
     fn as_imagens_vao_com_a_mensagem() {

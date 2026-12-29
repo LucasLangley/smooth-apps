@@ -76,12 +76,19 @@ fn parcel(want: &J, from: Option<&[PathBuf]>) -> R<Vec<String>> {
         Ok(p.strip_prefix(r"\\?\UNC\").map(|r| format!(r"\\{r}")).unwrap_or(p.trim_start_matches(r"\\?\").into()))
     }).collect()
 }
-/// Um perfil novo nasce sem entrar sozinho na conta da pessoa no Windows.
+/// O Edge oferece traduzir num balão solto, que surge na tela da pessoa.
+const CALM: &str = r#""translate":{"enabled":false},"#;
+/// Um perfil novo nasce sem entrar sozinho na conta da pessoa no Windows, e nenhum oferece traduzir.
 fn prepare(profile: &Path) {
     let f = profile.join("Default").join("Preferences");
-    if !f.exists() {
+    if let Ok(s) = std::fs::read_to_string(&f) {
+        // Com o navegador aberto, quem escreve neste arquivo é ele.
+        if let Some(rest) = s.strip_prefix('{').filter(|r| r.len() > 2 && !s.contains(r#""translate":"#) && !busy(profile)) {
+            swap(&f, format!("{{{CALM}{rest}").as_bytes());
+        }
+    } else if !f.exists() {
         let _ = std::fs::create_dir_all(profile.join("Default"));
-        let _ = std::fs::write(f, r#"{"signin":{"allowed":false,"allowed_on_next_startup":false},"credentials_enable_service":false,"sync":{"requested":false}}"#);
+        let _ = std::fs::write(f, r#"{"translate":{"enabled":false},"signin":{"allowed":false,"allowed_on_next_startup":false},"credentials_enable_service":false,"sync":{"requested":false}}"#);
     }
 }
 /// O perfil já está aberto em algum lugar: o Edge segura este arquivo enquanto usa a pasta, e o
@@ -210,8 +217,9 @@ fn tuck(pid: u32) {
         let mut r = RECT::default();
         unsafe {
             let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
-            let main = GetWindowTextLengthW(h) > 0;
-            if GetWindowRect(h, &mut r).is_err() || r.right <= r.left || main && ex & WS_EX_TOOLWINDOW.0 as isize != 0 || !main && r.right < AWAY / 2 {
+            // Um balão também pode ter título, como o de traduzir; mas tem dono.
+            let main = GetWindowTextLengthW(h) > 0 && GetWindow(h, GW_OWNER).map_or(true, |o| o.is_invalid());
+            if GetWindowRect(h, &mut r).is_err() || r.right <= r.left || r.right < AWAY / 2 && (!main || ex & WS_EX_TOOLWINDOW.0 as isize != 0) {
                 continue;
             }
             // Escondida por um instante, ela solta o foco e sai da barra de tarefas.
