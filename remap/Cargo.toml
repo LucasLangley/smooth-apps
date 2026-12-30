@@ -1,7 +1,7 @@
 [package]
 name = "smooth-remap"
 description = "Teclas, atalhos e textos rápidos"
-version = "1.18.3"
+version = "1.18.4"
 edition = "2021"
 license = "GPL-3.0-only"
 publish = false

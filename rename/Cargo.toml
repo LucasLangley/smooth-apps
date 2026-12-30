@@ -1,7 +1,7 @@
 [package]
 name = "smooth-rename"
 description = "Troca o nome de vários arquivos de uma vez, mostrando antes como fica"
-version = "1.18.3"
+version = "1.18.4"
 edition = "2021"
 license = "GPL-3.0-only"
 publish = false

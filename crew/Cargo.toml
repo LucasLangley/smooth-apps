@@ -1,7 +1,7 @@
 [package]
 name = "smooth-crew"
 description = "Agentes do Claude Code e do Codex trabalhando em equipe, no estilo do Smooth"
-version = "1.18.3"
+version = "1.18.4"
 edition = "2021"
 license = "GPL-3.0-only"
 publish = false
